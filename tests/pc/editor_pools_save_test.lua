@@ -91,15 +91,96 @@ local function is_true(value) return value ~= nil and (value[1] == "true" or (va
 local function letters(text) return (text:lower():gsub("[^a-z0-9]", "")) end
 local function is_all(name) return letters(name) == "all" end
 
-local function opponent_named(name)
-    if name:match("^%d+$") then
-        local id = tonumber(name)
+-- The duelists the file's "duelists" makes (duelists.c read_one_duelist, with no other mod on): {{at = its place in
+-- the list, id =, key = its identity, base =, name =, replaces =}, ...}, in
+-- the order of their places: those that ask for a "slot" first. One without an id is known by its place in the list.
+local function stock_named(value)
+    if not value or value[1] ~= "text" then return nil end
+    if value[2]:match("^%d+$") then
+        local id = tonumber(value[2])
         return id >= 1 and id <= yfm.pools.count and id or nil
     end
+    for id = 1, yfm.pools.count do if letters(yfm.pools.names[id]) == letters(value[2]) then return id end end
+    return nil
+end
+
+-- A text as strtol reads it whole, -1 when it is no number (json.c Json_Number): digits one by one, after spaces, a
+-- sign and a "0x", and spaces after them.
+local function text_number(text)
+    local at, sign, base, value, any = 1, 1, 10, 0, false
+    while text:sub(at, at):find("%s") do at = at + 1 end
+    if text:sub(at, at) == "-" then sign = -1 end
+    if text:sub(at, at):find("[+-]") then at = at + 1 end
+    if text:sub(at, at + 1):lower() == "0x" then base, at = 16, at + 2 end
+    while at <= #text do
+        local digit = ("0123456789abcdef"):find(text:sub(at, at):lower(), 1, true)
+        if not digit or digit > base then break end
+        value, any, at = value * base + digit - 1, true, at + 1
+    end
+    while text:sub(at, at):find("%s") do at = at + 1 end
+    return any and at > #text and sign * value or -1
+end
+
+local function duelists_of(file)
+    local out, taken, list = {}, {}, member(file, "duelists")
+    for at, entry in ipairs(list and list[1] == "list" and list[2] or {}) do
+        local id, over, name = member(entry, "id"), member(entry, "replace"), member(entry, "name")
+        id = id and id[1] == "text" and id[2] or nil
+        local base
+        if over then base = stock_named(over) else base = stock_named(member(entry, "copy")) end
+        local key = "pools-mod:" .. (id or "#" .. (at - 1))
+        if base and not taken[key] then
+            taken[key] = true
+            name = name and name[1] == "text" and name[2] ~= "" and name[2] or yfm.pools.names[base]
+            local slot = member(entry, "slot")
+            if slot and slot[1] == "text" then slot = {"number", text_number(slot[2])} end
+            slot = slot and slot[1] == "number" and slot[2] >= 40 and slot[2] < 128 and slot[2] or nil
+            out[#out + 1] = {at = at, id = id, key = key, base = base, name = name:sub(1, 31), full = name,
+                             replaces = over ~= nil, asks = slot}
+        end
+    end
+    local places = {}
+    for _, each in ipairs(out) do
+        if not each.replaces and each.asks and not places[each.asks] then places[each.asks], each.place = true, each.asks end
+    end
+    for i, each in ipairs(out) do
+        if each.replaces then each.place = i - 1000
+        elseif not each.place then
+            each.place = 40
+            while places[each.place] do each.place = each.place + 1 end
+            places[each.place] = true
+        end
+    end
+    table.sort(out, function(a, b) return a.place < b.place end)
+    return out
+end
+
+-- Whom a name of the file means (Duelists_Named): a stock number, an added duelist's identity, or nil. A number past
+-- the stock ones depends on the other mods: "number".
+local function opponent_named(name, duelists)
+    if name:match("^%d+$") then
+        local id = tonumber(name)
+        if id > yfm.pools.count then return "number" end
+        return id >= 1 and id or nil
+    end
+    local shown, latest = {}, {}
+    for _, each in ipairs(duelists) do if each.replaces then shown[each.base], latest[each.base] = each.name, each.key end end
+    for _, each in ipairs(duelists) do
+        if each.key == name and (not each.replaces or latest[each.base] == name) then return each.replaces and each.base or each.key end
+    end
+    if letters(name) == "unused" then return nil end -- 0's, which is no opponent
     for id = 1, yfm.pools.count do
-        if letters(yfm.pools.names[id]) == letters(name) then return id end
+        if letters(shown[id] or yfm.pools.names[id]) == letters(name) or letters(yfm.pools.names[id]) == letters(name) then return id end
+    end
+    for _, each in ipairs(duelists) do
+        if not each.replaces and letters(each.name) == letters(name) then return each.key end
     end
     return nil
+end
+
+local function base_of(opponent, duelists)
+    for _, each in ipairs(duelists) do if each.key == opponent then return each.base end end
+    return opponent
 end
 
 local SPELLINGS = {pow = "pow", sapow = "pow", bcd = "bcd", tec = "tec", satec = "tec"}
@@ -175,7 +256,8 @@ end
 -- The pool the game deals an opponent, and whether that is a fixed deck; `others` leaves the opponent's own entries out.
 local function game_pool(file, opponent, pool, others)
     local deck = pool == "deck"
-    local now, fixed = yfm.pools.disc(opponent, pool), nil
+    local duelists = duelists_of(file)
+    local now, fixed = yfm.pools.disc(base_of(opponent, duelists), pool), nil
     local table_ = member(file, deck and "decks" or "drops")
     local function apply(body)
         local edit = read_pool(body)
@@ -184,7 +266,7 @@ local function game_pool(file, opponent, pool, others)
     end
     for _, entry in ipairs(table_ and table_[2] or {}) do
         local all = is_all(entry[1])
-        if (all or (opponent_named(entry[1]) == opponent and not others)) and entry[2][1] == "object" then
+        if (all or (opponent_named(entry[1], duelists) == opponent and not others)) and entry[2][1] == "object" then
             if deck then
                 local flag = member(entry[2], "fixed")
                 if flag and flag[1] ~= "true" and flag[1] ~= "false" and flag[1] ~= "number" then -- left out
@@ -251,7 +333,13 @@ local function fixed_text()
     return "{" .. table.concat(out, ", ") .. "}"
 end
 
+local IDS = {"a", "b", "c"}
+local LONG = "A name of more than thirty-one letters"
+local NAMES = {"Dark Simon", "dark simon", "Zed", "Teana", "Seto", "Unused", "pools-mod:#1"}
+
 local function name_text(opponent)
+    if chance(30) then return "pools-mod:" .. pick(IDS) end
+    if chance(5) then return pick({"Dark Simon", "Zed", "40", "pools-mod:#1", "Unused", LONG, LONG:sub(1, 31)}) end
     local name = yfm.pools.names[opponent]
     return pick({name, name, name, name:upper(), name:lower(), (name:gsub(" ", "-")), name .. "!", (name:gsub("^.", "%0\u{2013}")), tostring(opponent),
                  "0" .. opponent})
@@ -287,9 +375,37 @@ local function file_text()
     local out = {'"id": "pools-mod"', '"name": "Pools"'}
     if chance(90) then table.insert(out, random(#out + 1), '"drops": ' .. table_text(false)) end
     if chance(80) then table.insert(out, random(#out + 1), '"decks": ' .. table_text(true)) end
+    if chance(75) then
+        local list = {}
+        for _ = 1, random(4) do
+            local each = {}
+            if chance(90) then each[#each + 1] = '"id": "' .. pick(IDS) .. '"' end
+            each[#each + 1] = string.format('"%s": "%s"', chance(75) and "copy" or "replace",
+                                            chance(95) and pick({yfm.pools.names[pick(OPPONENTS)], tostring(pick(OPPONENTS))}) or "Nobody")
+            if chance(60) then each[#each + 1] = '"name": "' .. (chance(10) and LONG or pick(NAMES)) .. '"' end
+            if chance(20) then each[#each + 1] = '"slot": ' .. pick({"39", "41", "41", "50", "127", "128", '"41"', '" 41 "', '"0x29"', '"50.0"', '"5e1"', '"-41"', '"41 x"', '""', "true"}) end
+            if chance(20) then each[#each + 1] = '"ai": 3' end
+            list[#list + 1] = "{" .. table.concat(each, ", ") .. "}"
+        end
+        table.insert(out, random(#out + 1), '"duelists": [' .. table.concat(list, ", ") .. "]")
+    end
     if chance(30) then table.insert(out, random(#out + 1), '"mine": {"a": [1, {"b": null}]}') end
     return "{" .. table.concat(out, ", ") .. "}"
 end
+
+-- Files that a random one is seldom like, each a few times with other edits, before the random ones.
+local HAND = {
+    -- A "replace" of the opponent's own takes out a card the disc lacks that an "all" gives.
+    '{"id": "pools-mod", "name": "Pools", "drops": {"all": {"pow": {"New Card": 100, "Card 1": 200}, "tec": {"New Card": 94}}, ' ..
+        '"Simon Muran": {"pow": {"replace": true, "Card 2": 2048}, "tec": {"replace": true, "Card 59": 700, "Card 106": 300}}}}',
+    -- An own entry that goes past an "all" with the same card.
+    '{"id": "pools-mod", "name": "Pools", "drops": {"Simon Muran": {"pow": {"New Card": 100, "Card 1": 200}, "bcd": {"Card 9": 30}}, ' ..
+        '"all": {"pow": {"New Card": 300, "Card 2": 400}, "bcd": {"Card 9": 60}}}}',
+    -- A stock duelist given the name of another, and one added with a name and an entry under it.
+    '{"id": "pools-mod", "name": "Pools", "duelists": [{"id": "a", "replace": "Simon Muran", "name": "Seto"}, ' ..
+        '{"id": "b", "copy": "Teana", "name": "Zed"}], "decks": {"Seto": {"Card 1": 300}, "Zed": {"Card 2": 300}}}',
+}
+local HAND_TIMES = 12
 
 -- --- the checks ---------------------------------------------------------------
 
@@ -328,28 +444,56 @@ local function same_pool(a, b, what, where)
     check(Pools.same(a, b), what, where .. "\n  " .. say(a) .. "\n  " .. say(b))
 end
 
-local function every_pool(each)
-    for _, opponent in ipairs({1, 2, 3, 4, 39}) do
-        for _, pool in ipairs(POOLS) do each(opponent, pool, yfm.pools.names[opponent] .. " " .. pool) end
+local function label(opponent) return yfm.pools.names[opponent] or opponent end
+
+-- The opponents the editor lists of a file: the stock ones the files are about, and those it adds that have an id.
+local function opponents_of(file, some)
+    local out = {}
+    for _, id in ipairs(some and OPPONENTS or {1, 2, 3, 4, 39}) do out[#out + 1] = id end
+    for _, each in ipairs(duelists_of(file)) do if each.id and not each.replaces then out[#out + 1] = each.key end end
+    return out
+end
+
+-- Whether the drops or the deck of an added duelist are under a name or number that another mod may take: only shown
+-- then. Under a number what they deal is not known here.
+local function unsure(file, opponent, pool)
+    if type(opponent) ~= "string" then return false end
+    local duelists, named, number = duelists_of(file), false, false
+    local table_ = member(file, pool == "deck" and "decks" or "drops")
+    for _, entry in ipairs(table_ and table_[2] or {}) do
+        local whose = not is_all(entry[1]) and opponent_named(entry[1], duelists)
+        if whose == "number" then number = true end
+        if whose == opponent and entry[1] ~= opponent then named = true end
+    end
+    return named or number, number
+end
+
+local function every_pool(file, each)
+    for _, opponent in ipairs(opponents_of(file)) do
+        for _, pool in ipairs(POOLS) do
+            local _, number = unsure(file, opponent, pool)
+            if not number then each(opponent, pool, label(opponent) .. " " .. pool) end
+        end
     end
 end
 
 -- The own entries of an opponent in a table of a file, {place, name, value}, and whether an "all" comes after the last.
-local function own_entries(table_, opponent)
+local function own_entries(table_, opponent, duelists)
     local out, after = {}, false
     for at, entry in ipairs(table_ and table_[2] or {}) do
-        if opponent_named(entry[1]) == opponent and not is_all(entry[1]) then out[#out + 1], after = {at, entry[1], entry[2]}, false
+        if opponent_named(entry[1], duelists) == opponent and not is_all(entry[1]) then out[#out + 1], after = {at, entry[1], entry[2]}, false
         elseif is_all(entry[1]) then after = true end
     end
     return out, after
 end
 
--- What Save may change of the file: the edited pools of the edited opponents, and nothing else.
+-- What Save may change of the file: the edited pools of the edited opponents, and nothing else. Whose an entry is, is
+-- asked of the duelists the file has now.
 local function check_file(before, after, edited)
-    local rest = {{}, {}}
+    local rest, duelists = {{}, {}}, duelists_of(after)
     for i, file in ipairs({before, after}) do
         for _, each in ipairs(file[2]) do
-            if each[1] ~= "drops" and each[1] ~= "decks" then table.insert(rest[i], each[1] .. canon(each[2])) end
+            if each[1] ~= "drops" and each[1] ~= "decks" and each[1] ~= "duelists" then table.insert(rest[i], each[1] .. canon(each[2])) end
         end
     end
     check(table.concat(rest[1], "\n") == table.concat(rest[2], "\n"), "the rest of the file is as it was")
@@ -358,7 +502,7 @@ local function check_file(before, after, edited)
         local lists = {{}, {}}
         for i = 1, 2 do
             for _, entry in ipairs(tables[i] and tables[i][2] or {}) do
-                local opponent = not is_all(entry[1]) and opponent_named(entry[1])
+                local opponent = not is_all(entry[1]) and opponent_named(entry[1], duelists)
                 if not (opponent and edited[name][opponent]) then
                     table.insert(lists[i], string.format("%q ", entry[1]) .. canon(entry[2]))
                 end
@@ -366,11 +510,14 @@ local function check_file(before, after, edited)
         end
         check(table.concat(lists[1], "\n") == table.concat(lists[2], "\n"), "the entries not edited are as they were, in order")
         for opponent, which in pairs(edited[name]) do
-            local old, moves = own_entries(tables[1], opponent)
-            local new = own_entries(tables[2], opponent)
-            check(#new <= math.max(#old, 1), "an opponent gets one entry at most", yfm.pools.names[opponent])
+            local old, moves = own_entries(tables[1], opponent, duelists)
+            local new = own_entries(tables[2], opponent, duelists)
+            check(#new <= math.max(#old, 1), "an opponent gets one entry at most", label(opponent))
+            for _, entry in ipairs(type(opponent) == "string" and new or {}) do
+                check(entry[2] == opponent, "an added duelist's edits are under its identity", entry[2])
+            end
             if #old == 0 then
-                for _, entry in ipairs(new) do check(entry[2] == yfm.pools.names[opponent], "a new entry has the stock name") end
+                for _, entry in ipairs(new) do check(entry[2] == label(opponent) or entry[2] == tostring(opponent), "a new entry has the stock name or number, or the identity") end
             end
             local kept, times = {{}, {}}, {}
             for i, list in ipairs({old, new}) do
@@ -390,15 +537,16 @@ local function check_file(before, after, edited)
                 end
             end
             check(table.concat(kept[1], "\n") == table.concat(kept[2], "\n"), "an edited opponent's other members are as they were",
-                  yfm.pools.names[opponent])
-            for pool, n in pairs(times) do check(n == 1, "an edited pool is in the file once", yfm.pools.names[opponent] .. " " .. pool) end
+                  label(opponent))
+            for pool, n in pairs(times) do check(n == 1, "an edited pool is in the file once", label(opponent) .. " " .. pool) end
         end
     end
 end
 
 -- The weight the file gives "New Card", a card the disc lacks, in a pool: the last one written, less what a "replace"
 -- after it takes out; 0 for none.
-local function unknown_card(file, opponent, pool)
+-- `duelists` are those the names are asked of.
+local function unknown_card(file, opponent, pool, duelists)
     local weight, table_ = 0, member(file, pool == "deck" and "decks" or "drops")
     local function read(body)
         if body[1] ~= "object" then return end
@@ -408,7 +556,7 @@ local function unknown_card(file, opponent, pool)
         end
     end
     for _, entry in ipairs(table_ and table_[2] or {}) do
-        if (is_all(entry[1]) or opponent_named(entry[1]) == opponent) and entry[2][1] == "object" then
+        if (is_all(entry[1]) or opponent_named(entry[1], duelists) == opponent) and entry[2][1] == "object" then
             local flag = member(entry[2], "fixed")
             if pool ~= "deck" then
                 for _, each in ipairs(entry[2][2]) do if pool_named(each[1]) == pool then read(each[2]) end end
@@ -420,80 +568,164 @@ local function unknown_card(file, opponent, pool)
     return weight
 end
 
+-- A change of the mod's duelists, as the Duelists tab makes it, and the file as it would be with it (nothing is
+-- written): nil when the editor says no, which it must not do for nothing.
+local function change_duelists(p, file, unsaved)
+    local duelists, rows = duelists_of(file), {}
+    for _, each in ipairs(duelists) do if each.id then rows[#rows + 1] = each end end
+    local changed = {"object", {}}
+    for i, each in ipairs(file[2]) do changed[2][i] = each end
+    local list, at = {"list", {}}, #changed[2] + 1
+    for i, each in ipairs(changed[2]) do if each[1] == "duelists" then list, at = {"list", {table.unpack(each[2][2])}}, i end end
+    local what, good, why = random(3), nil, nil
+    if what == 1 or #rows == 0 then
+        local base, id, name = pick(OPPONENTS), pick(IDS), chance(60) and pick(NAMES) or nil
+        log[#log + 1] = string.format("a duelist added: %s, a copy of %s, %s", id, yfm.pools.names[base], tostring(name))
+        good, why = p:add_duelist(base, id, name)
+        local entry = {{"id", {"text", id}}, {"copy", {"text", yfm.pools.names[base]}}}
+        if name then entry[3] = {"name", {"text", name}} end
+        table.insert(list[2], {"object", entry})
+    else
+        local row = pick(rows)
+        if what == 2 then
+            local name = chance(80) and pick(NAMES) or nil
+            log[#log + 1] = string.format("%s renamed: %s", row.key, tostring(name))
+            good, why = p:set_duelist_name(row.id, name)
+            local entry = {"object", {}}
+            for _, each in ipairs(list[2][row.at][2]) do if each[1] ~= "name" then table.insert(entry[2], each) end end
+            if name then table.insert(entry[2], {"name", {"text", name}}) end
+            list[2][row.at] = entry
+        else
+            log[#log + 1] = row.key .. " removed"
+            good, why = p:remove_duelist(row.id)
+            table.remove(list[2], row.at)
+        end
+    end
+    if not good then
+        log[#log] = log[#log] .. " -- refused: " .. tostring(why)
+        if why then check(unsaved, "a change of the duelists is refused for an edit not saved only", why) end
+        return nil
+    end
+    changed[2][at] = {"duelists", list}
+    return changed
+end
+
 local function run()
-    text, log = file_text(), {}
+    local hand = HAND[(mod - SEED) // HAND_TIMES + 1]
+    text, log = hand or file_text(), {}
     assert(mod_write(text))
     local file, p = parse(text), open()
     for round = 1, 3 do
-        every_pool(function(opponent, pool, where)
+        every_pool(file, function(opponent, pool, where)
             same_pool(p:pool(opponent, pool), (game_pool(file, opponent, pool)),
                       round == 1 and "a file opened shows what the game deals" or "the next edits start from what the game deals", where)
         end)
         check(not p:unsaved(), "nothing is unsaved before an edit")
         -- The edits: the weights set on a pool since it was opened or reset hold together, over what it was.
-        local shown = {}
-        for _ = 1, random(5) do
-            local opponent, pool = pick(OPPONENTS), pick(POOLS)
-            local key, where = opponent .. pool, yfm.pools.names[opponent] .. " " .. pool
+        local was, shown, others = file, {}, false
+        local function changes(edit) return not edit.locked and not edit.over and not Pools.same(edit.want, (game_pool(file, edit.opponent, edit.pool))) end
+        for _ = 1, random(6) do
+            if chance(25) then
+                local unsaved = false
+                for _, edit in pairs(shown) do unsaved = unsaved or changes(edit) end
+                local changed = change_duelists(p, file, unsaved)
+                if changed then
+                    others = true
+                    -- What the screen set without an effect may be forgotten: those pools are left alone from now on.
+                    local there = {}
+                    for _, opponent in ipairs(opponents_of(changed)) do there[opponent] = true end
+                    for key, edit in pairs(shown) do
+                        if not there[edit.opponent] then shown[key] = nil
+                        elseif not changes(edit) then edit.over = true end
+                    end
+                    file = changed
+                end
+            end
+            local opponent, pool = pick(opponents_of(file, true)), pick(POOLS)
+            local key, where = opponent .. pool, label(opponent) .. " " .. pool
             local now, fixed = game_pool(file, opponent, pool)
             local base = game_pool(file, opponent, pool, true)
+            local locked, number = unsure(file, opponent, pool)
+            check((p:pool_lock(opponent, pool) ~= nil) == locked, "a pool under a name that is not sure is only shown", where)
             shown[key] = shown[key] or {from = now, set = {}, opponent = opponent, pool = pool}
             local edit = shown[key]
+            if edit.over then goto next end
             if chance(20) then
                 log[#log + 1] = where .. ": as on the disc"
                 p:reset_pool(opponent, pool)
-                edit.from, edit.set = yfm.pools.disc(opponent, pool), {}
+                edit.from, edit.set = yfm.pools.disc(base_of(opponent, duelists_of(file)), pool), {}
                 if not Pools.same(base, edit.from) then -- it has to be written, and the game scales what it reads
                     local chosen = {}
                     for card in pairs(edit.from) do chosen[card] = true end
                     scale(edit.from, chosen, 2048)
                 end
             else
-                local card = card_named(card_text(opponent, pool))
+                local card = card_named(card_text(base_of(opponent, duelists_of(file)), pool))
                 if chance(30) and next(p:pool(opponent, pool)) then card = p:cards_of(p:pool(opponent, pool))[1] or card end
                 local weight = pick({0, random(60), random(400), random(400), random(2047), 2048, 5000})
                 log[#log + 1] = where .. ": card " .. card .. " = " .. weight
                 if weight == 0 then p:take_out(opponent, pool, card) else p:set_weight(opponent, pool, card, weight) end
                 edit.set[card] = weight
             end
-            local want = edit.from
-            if next(edit.set) then want = applied(edit.from, edit.set, false, pool == "deck") or edit.from end
-            if fixed then want = now end -- a fixed deck the game uses is only shown
-            edit.want = want
-            same_pool(p:pool(opponent, pool), want, "an edit does what the game would", where)
+            do
+                local want = edit.from
+                if next(edit.set) then want = applied(edit.from, edit.set, false, pool == "deck") or edit.from end
+                if fixed or locked then want = now end -- only shown
+                edit.want, edit.locked = want, locked
+                if not number then same_pool(p:pool(opponent, pool), want, "an edit does what the game would", where) end
+            end
+            ::next::
         end
-        local edited, differs = {drops = {}, decks = {}}, false
+        local edited, differs = {drops = {}, decks = {}}, others
         for _, edit in pairs(shown) do
-            local changed = not Pools.same(edit.want, (game_pool(file, edit.opponent, edit.pool)))
-            differs = differs or changed
-            if changed then
+            if changes(edit) then
+                differs = true
                 local table_ = edited[edit.pool == "deck" and "decks" or "drops"]
                 table_[edit.opponent] = table_[edit.opponent] or {}
                 table_[edit.opponent][edit.pool] = true
             end
         end
-        check(p:unsaved() == differs, "unsaved when a pool is not the file's, and only then")
+        -- A duelist added and taken out again leaves nothing to save: only the pools are sure then.
+        if differs and not others or not differs then
+            check(p:unsaved() == differs, "unsaved when a pool is not the file's, and only then")
+        end
         local before = {}
-        every_pool(function(opponent, pool) before[opponent .. pool] = p:pool(opponent, pool) end)
-        local was = file
+        every_pool(file, function(opponent, pool) before[opponent .. pool] = p:pool(opponent, pool) end)
+        for key, edit in pairs(shown) do
+            if changes(edit) and before[key] then same_pool(before[key], edit.want, "an edit is still there at the Save", key) end
+        end
         log[#log + 1] = "Save"
         local ok, why = p:save(yfm.project.save)
         check(ok, "the Save is made", tostring(why))
+        local wanted = member(file, "duelists")
         file = parse(mod_read())
+        if others then -- the duelists are the Duelists tab's: pc_editor_project has its own check of them
+            local list = {}
+            for i, each in ipairs({wanted, member(file, "duelists")}) do
+                list[i] = {}
+                for _, row in ipairs(duelists_of({"object", {{"duelists", each}}})) do
+                    table.insert(list[i], row.key .. " " .. row.base .. " " .. row.full .. tostring(row.replaces) .. row.place)
+                end
+                list[i] = table.concat(list[i], "\n")
+            end
+            check(list[1] == (list[2] or ""), "the duelists are written as they were changed")
+        end
         local again = open()
-        every_pool(function(opponent, pool, where)
+        every_pool(file, function(opponent, pool, where)
             local want = before[opponent .. pool]
             same_pool((game_pool(file, opponent, pool)), want, "the game deals from the saved file what was shown", where)
             same_pool(p:pool(opponent, pool), want, "the Save changes nothing shown", where)
             same_pool(again:pool(opponent, pool), want, "the saved file opened again shows the same", where)
             check(p:fixed_why(opponent) == again:fixed_why(opponent) and p:deck_read_only(opponent) == again:deck_read_only(opponent),
                   "what is said of a fixed deck is the same", where)
+            check(p:opponent_name(opponent) == again:opponent_name(opponent), "an opponent has the same name", where)
         end)
         check(not p:unsaved() and not again:unsaved(), "nothing is unsaved after a Save")
         check_file(was, file, edited)
-        every_pool(function(opponent, pool, where)
-            check(unknown_card(file, opponent, pool) == unknown_card(was, opponent, pool), "a card the disc lacks has the weight it had",
-                  where .. ": " .. unknown_card(was, opponent, pool) .. ", now " .. unknown_card(file, opponent, pool))
+        local duelists = duelists_of(file)
+        every_pool(file, function(opponent, pool, where)
+            local had, has = unknown_card(was, opponent, pool, duelists), unknown_card(file, opponent, pool, duelists)
+            check(has == had, "a card the disc lacks has the weight it had", where .. ": " .. had .. ", now " .. has)
         end)
         if chance(50) then p = again; log[#log + 1] = "opened again" end
     end

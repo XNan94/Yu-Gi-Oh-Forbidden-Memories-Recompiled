@@ -272,9 +272,15 @@ What it does, and what it writes:
   makes a new entry (a copy or, of a stock duelist's id, a replacement) with an id of its own; **Remove** takes one
   away -- an entry of the file is left out of the list Save writes, an added one is dropped whole.
 - What it keeps: every entry it did not edit, byte for byte, a non-object one and one the game refuses too; every
-  other key of `mod.json`. Hand-written pools of a duelist under `"<mod>:<id>"` in `"drops"` and `"decks"` are not
-  touched either: an added duelist plays with its base's deck and drops, and the detail says to edit them in
-  `mod.json` under that key for now.
+  other key of `mod.json`.
+- The deck and the drops of a duelist it adds are in the Decks and Drops tabs, after the stock opponents, by the name
+  the game shows. They start as its base's, and an edit is written under its identity, `"<mod>:<id>"`, so one without
+  an `"id"` is not listed. When `mod.json` has drops (or a deck) under its shown name, or under a number past the stock
+  ones, its drops (or its deck) are only shown: with other mods on, that name or place may be another duelist's. A replacement's pools are its stock
+  duelist's, which answers to its new name, its old one and its identity.
+- Names decide whose an entry of `"drops"` or `"decks"` is, so adding, renaming or removing a duelist can give a pool
+  other entries. One with a change not saved yet would no longer be what the screen showed: the tab then says no, and
+  to save first.
 - It is locked (nothing is read, nothing is written) when `"duelists"` names a file (`"duelists": "d.json"`) or is
   not a list (an object, a list with a hole): the note says to edit the duelists in `mod.json`. A Save that cannot
   apply the edits to such a member fails with a reason rather than writing the old member back.
@@ -293,10 +299,11 @@ Each step ends with the FM Editor still working and able to open what this one s
    it opens and starts the first mod on it. A touch on the card itself, opening the editor from it, is what is left.
 3. **Drops**: the opponents' pools. The proof is our own `mods/drop-missing-cards`, made again with this editor alone.
    Done: Drops is a second screen, `editor/drops.lua` (`yfm.pools` in `editor_data.h`).
-4. **Fusions, equips, rituals and the opponents' decks**, then the duelists. Fusions, equips, rituals and the
-   decks are done (`editor/fusions.lua`, `editor/equips.lua` and `editor/rituals.lua`, below; the decks are
-   `editor/drops.lua` with `kind = "decks"`: the deck is one pool, weighted or fixed, shown and saved as the drops
-   are); the duelists are what is left.
+4. **Fusions, equips, rituals and the opponents' decks**, then the duelists. Done: `editor/fusions.lua`,
+   `editor/equips.lua`, `editor/rituals.lua` and `editor/duelists.lua`, below; the decks are `editor/drops.lua` with
+   `kind = "decks"` (the deck is one pool, weighted or fixed, shown and saved as the drops are), and a duelist the mod
+   adds has its deck and drops there too. Of a duelist, its name is what the tab edits: its other keys (a portrait, an
+   unlock, its AI) are kept as the file has them.
 5. **New cards and pictures**.
 6. **The map**, edited on the map.
 7. **The desktop editor goes** once every screen of it has its place here. Its checks and its importer of modded discs
@@ -313,7 +320,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | File | What it is |
 |---|---|
 | `editor/main.lua` | the functions the game calls, the bar at the top, the questions |
-| `editor/mods.lua`, `editor/cards.lua`, `editor/drops.lua`, `editor/fusions.lua`, `editor/equips.lua`, `editor/rituals.lua` | the screens (Decks is `drops.lua` with `kind = "decks"`) |
+| `editor/mods.lua`, `editor/cards.lua`, `editor/drops.lua`, `editor/fusions.lua`, `editor/equips.lua`, `editor/rituals.lua`, `editor/duelists.lua` | the screens (Decks is `drops.lua` with `kind = "decks"`) |
 | `editor/project.lua` | one mod being edited: the disc's cards with its changes over them |
 | `editor/widgets.lua` | buttons, lists and text fields |
 | `editor/names.lua` | the disc's names of types, attributes and stars |

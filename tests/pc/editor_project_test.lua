@@ -162,7 +162,7 @@ local DISC_POOLS = {
         [4] = 204, [5] = 204, [6] = 204, [7] = 204, [8] = 204, [9] = 204, [10] = 208}},
 }
 local disc_reads = 0
-local pools = pools_path and {count = 3, names = {[1] = "Simon Muran", [2] = "Teana", [3] = "Jono"},
+local pools = pools_path and {count = 3, names = {[0] = "Unused", [1] = "Simon Muran", [2] = "Teana", [3] = "Jono"},
     apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,
     disc = function(opponent, pool)
         disc_reads = disc_reads + 1
@@ -289,6 +289,44 @@ local function drops_tests()
     untouched:reset_pool(1, "pow")
     untouched:save(function(folder, name, cards, drops) untouched_writes[#untouched_writes + 1] = drops return true end)
     assert(untouched_writes[2][1].body["New Card"] == 100, "as on the disc again, the card the disc lacks stays")
+end
+
+-- A change of the mod's duelists gives names to others: it is refused while it would undo a pool edit not saved.
+local function duelist_pools_tests()
+    local p = pooled({id = "x", duelists = {{id = "r", replace = "Simon Muran"}, {id = "a", copy = "Jono", name = "Zed"}},
+                      drops = {Teana = {pow = {[1] = 300}}, ["x:a"] = {pow = {[2] = 400}}}})
+    assert(same(p:opponent_list(), {1, 2, 3, "x:a"}) and p:opponent_name("x:a") == "Zed", "the added one is listed last")
+    assert(p:pool("x:a", "pow")[2] == 400 and p:pool("x:a", "bcd")[1] == 2048, "its own pool, and its base's")
+    p:set_weight(2, "pow", 3, 500)
+    local shown = p:pool(2, "pow")
+    local done, why = p:set_duelist_name("r", "Teana")
+    assert(done == false and why and why:find("Teana", 1, true), "Teana's entry would be Simon Muran's: refused, with why")
+    assert(p:opponent_name(1) == "Simon Muran" and same(p:pool(2, "pow"), shown) and p:unsaved(), "and all is as it was")
+    assert(p:set_duelist_name("r", "Other"), "a name that moves no entry is taken")
+    assert(p:save(function() return true end), "saved")
+    assert(p:set_duelist_name("r", "Teana"), "with nothing unsaved it is taken")
+    assert(p:pool(1, "pow")[3] == 500 and p:pool(2, "pow")[4] == 2048, "and the entry is Simon Muran's, as the game reads it")
+    -- An identity with the letters of "all" is every opponent's to the game, so that duelist has no pools of its own.
+    assert(#pooled({id = "a", duelists = {{id = "ll", copy = "Jono"}}}):opponent_list() == 3, "a:ll is not listed")
+    -- A name two of them have is the one's that gets the lower place, and the game keeps 31 bytes of a name.
+    local long = string.rep("n", 40)
+    local placed = pooled({id = "x", duelists = {{id = "a", copy = "Jono", name = "Boss", slot = "50"},
+                                                 {id = "b", copy = "Teana", name = "Boss"}, {id = "c", copy = "Jono", name = long}}})
+    assert(placed:opponent_of("Boss") == "x:b", "one that asks for a high place comes after the others")
+    for slot, first in pairs({["50.0"] = "x:a", ["5e1"] = "x:a", ["50 x"] = "x:a", [" 0x32 "] = "x:b", ["+50"] = "x:b"}) do
+        local asked = pooled({id = "x", duelists = {{id = "a", copy = "Jono", name = "Boss", slot = slot},
+                                                    {id = "b", copy = "Teana", name = "Boss"}}})
+        assert(asked:opponent_of("Boss") == first, "a slot in quotes is a whole number or none: " .. slot)
+    end
+    assert(placed:opponent_of(long:sub(1, 31)) == "x:c" and placed:opponent_of(long) == nil, "a name cut short")
+    -- Deck Build's name is its own, and so is the identity of an entry without an id, which the screens do not list.
+    local own = pooled({id = "x", duelists = {{copy = "Jono", name = "Shadow"}, {id = "a", copy = "Jono", name = "Unused"},
+                                              {id = "b", copy = "Jono", name = "x:#0"}}})
+    assert(own:opponent_of("Unused") == nil and own:opponent_of("x:#0") == nil, "neither is the added one's of that name")
+    -- One that goes takes its edits with it; made again, it has what the file has.
+    p:set_weight("x:a", "pow", 3, 600)
+    assert(p:remove_duelist("a") and #p:opponent_list() == 3, "the added one is removed, its edit too")
+    assert(p:add_duelist(3, "a") and p:pool("x:a", "pow")[3] == nil and p:pool("x:a", "pow")[2] == 400, "and added again")
 end
 
 -- Names as the C compares them: a card's, a type's and an opponent's by their ASCII letters and digits; an attribute's
@@ -1220,7 +1258,7 @@ local function decks_tests()
     local kept_fixed = pooled({decks = then_null})
     assert(kept_fixed:fixed_used(2) and kept_fixed:pool(2, "deck")[3] == 40,
            "\"all\" made Teana's fixed deck, and the dropped entry after it leaves it: " ..
-           tostring(kept_fixed["fixed"][2]) .. " " .. tostring(kept_fixed:pool(2, "deck")[3]))
+           tostring(kept_fixed:pool(2, "deck")[3]))
     assert(kept_fixed:fixed_why(2) == nil, "the dropped entry is no fixed deck, so none says why not")
     assert(fixed:fixed_why(2) == nil and fixed:fixed_used(2), "a fixed deck of 40 is used")
     -- A card with no copies is not a card of the deck shown (tables.c read_fixed_deck skips it)...
@@ -2276,7 +2314,7 @@ end
 
 for _, test in ipairs({test1, test2, test3, test4, test5, test6, test7, test8, test9}) do test() end
 names_tests()
-if pools_path then drops_tests() decks_tests() end
+if pools_path then drops_tests() decks_tests() duelist_pools_tests() end
 if fusion_path then fusion_tests() ritual_tests() ritual_merge_tests() ritual_effect_tests() ritual_unread_tests() ritual_retype_tests() end
 -- The Rituals tab against the game's reading, over random mods (tests/pc/editor_ritual_random_test.lua).
 if fusion_path and ritual_random_path then dofile(ritual_random_path)(Project, Names) end

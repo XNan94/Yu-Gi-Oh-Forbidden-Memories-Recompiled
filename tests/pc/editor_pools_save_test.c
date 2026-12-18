@@ -29,6 +29,7 @@
 
 /* 0 is no opponent, 1 to 39 the opponents (disc_pools.h DUELISTS is 39), in the disc's order. */
 const char *const Tables_DuelistNames[TABLES_DUELIST_COUNT] = {
+    [0] = "Unused",
     [1] = "Simon Muran", [2] = "Teana",        [3] = "Jono",       [4] = "Seto",     [5] = "Heishin",
     [6] = "Pegasus",     [7] = "Weevil",       [8] = "Rex",        [9] = "Mai",      [10] = "Mako",
     [11] = "Keith",      [12] = "Bakura",      [13] = "Yugi",      [14] = "Kaiba",   [15] = "Joey",
