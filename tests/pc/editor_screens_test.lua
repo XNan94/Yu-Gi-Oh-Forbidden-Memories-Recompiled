@@ -82,7 +82,13 @@ function project.read(name)
 end
 function project.save(name, title, changed, drops, fusions, equips, rituals, duelists)
     if save_fails then return nil, "disk full" end
-    saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = drops, fusions = fusions,
+    -- The pool edits are a list (project.lua pool_edits); the checks here ask for one by its opponent and pool.
+    local by_opponent = {}
+    for _, edit in ipairs(drops) do
+        by_opponent[edit.opponent] = by_opponent[edit.opponent] or {}
+        by_opponent[edit.opponent][edit.pool] = edit.body
+    end
+    saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = by_opponent, fusions = fusions,
                         equips = equips, rituals = rituals, duelists = duelists}
     return true
 end

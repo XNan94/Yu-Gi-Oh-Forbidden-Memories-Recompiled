@@ -41,12 +41,20 @@ each opens what the other saved.
   deck given as a file (`"decks": "my-decks.json"`) are shown read-only: the fixed deck's own cards and copies, with
   "a fixed deck: edit it in mod.json" (a file's is not read at all). A fixed deck the game does not use (its copies
   are not 40, or `"fixed"` is not true) is not shown as the deck: the weighted deck the game really deals is, with a
-  line saying why the fixed one is not used. Its entry is kept as written.
+  line saying why the fixed one is not used. Its entry is kept as written until that deck is edited: a duelist has one
+  entry, and it is then the weighted one.
 - The entries of `"drops"` and `"decks"` are read in the file's order, as the game reads them (so an "all" entry
   written after a duelist's applies after it), and so are the pools of one opponent's object (a "pow" and an
   "S/A-POW" are one pool, applied one after the other). Lua's table does not keep that order: `yfm.project.read`
-  puts it in the table's metatable (`__order`, a list of the names, memory kept for the life of the table), and
-  `editor/project.lua` reads it.
+  puts it in the table's metatable (`__order`, a list of the names, memory kept for the life of the table, and
+  `__again`, the later values of a name the file has twice, which the game applies too), and `editor/project.lua`
+  reads it.
+- An edited pool is written once. `editor/project.lua` is the only place that decides whose an entry is, from the
+  file alone (never from the mods that are on): Save hands C the exact names of the opponent's own entries (`own`)
+  and of the others' that reach it (`also`: "all"), and C (`mod_project.c`) looks for those texts and no others. The
+  pool goes in the opponent's last own entry, or a new one under the stock name, is taken out of its other ones, and
+  that entry goes after every "all". So what is written is worked out from the disc's pool with the "all" entries
+  applied, not from the disc's alone.
 - **Save** can fail (the folder is not writable, the body refused): the bar says what happened ("Not saved: ...")
   and the editor keeps the mod as it is, with the change still unsaved.
 - The game is paused while the editor is open. Escape (Back on a phone) goes back one step, and asks first when
@@ -329,6 +337,10 @@ read or write another mod. They themselves can write one file, `mods/<folder>/mo
   `pc_json_write` and `pc_mod_project` check the file it writes; `pc_lua_runtime` the calls with arguments.
 - `pc_editor_save` is Save end to end: the real `editor/project.lua` reads a mod.json, a pool is changed, and the
   save goes through the real C writer (`yfm.project.save`, `src/pc/platform/editor_data.c`) and `ModProject_Merge`.
+- `pc_editor_pools_save` is the same for random files of drops and decks: 150 mods, each edited and saved three
+  times. The test has its own reading of the file and of the game's rules, and the screen, the saved file opened
+  again and that reading must agree on every pool. To run others:
+  `memories_editor_pools_save_test editor/ tests/pc/editor_pools_save_test.lua <mods> <first seed>`.
 - In the game, a script of input (`MEMORIES_SDL_SCRIPT`, where `+300:` is 300 ms after the event before it, since a
   paused game's frames stand still) opens the editor, makes a mod, changes a card, saves and restarts with it. The
   Decks screen was checked the same way: its edit of Simon Muran's deck was saved, and a duel then dealt him the

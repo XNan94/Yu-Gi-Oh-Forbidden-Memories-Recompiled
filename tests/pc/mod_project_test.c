@@ -14,12 +14,20 @@ static int named(const char *name)
 
 static int failures;
 
-/* A duelist name met on the disc under another spelling: the disc adds a number, the file may not have it. */
-static int same_duelist(const char *written, const char *duelist)
+/* A list of key texts as the script gives them, ending with NULL (the edit counts them). */
+#define KEYS(...) (const char *const[]){ __VA_ARGS__, NULL }
+
+/* One pool edit as the editor's script hands it to C: `own` the file's key texts for the duelist, in
+ * the file's order (NULL: none, so the edit's entry is appended under the stock name), and `also` the
+ * entries of others that reach it too ("all"). Both end with NULL. */
+static ModProjectPool pool_edit(const char *key, const char *duelist, const char *pool, const char *body,
+                                const char *const *own, const char *const *also)
 {
-    size_t n = strlen(duelist);
-    if (strcmp(written, duelist) == 0) return 1;
-    return strncmp(written, duelist, n) == 0 && strncmp(written + n, " 2nd", 4) == 0;
+    ModProjectPool edit = { .key = key, .duelist = duelist, .pool = pool, .body = body, .own = own, .also = also };
+    /* The lists end with NULL, but KEYS makes a temporary: one read here is all they get. */
+    while (own && own[edit.own_count]) edit.own_count++;
+    while (also && also[edit.also_count]) edit.also_count++;
+    return edit;
 }
 
 /* Merges `old` with `cards` (and no pool) and compares the text, written out in full, with `expected`. */
@@ -37,7 +45,6 @@ static void check(const char *what, const char *old, const ModProjectCard *cards
     project.card_named = named;
     project.pools = NULL;
     project.pool_count = 0;
-    project.same_duelist = same_duelist;
     ok = ModProject_Merge(old, &project, &out, why, sizeof why);
     if (!ok) {
         printf("FAIL %s: refused (%s)\n", what, why);
@@ -68,7 +75,6 @@ static void refuse(const char *what, const char *old, const ModProjectCard *card
     project.card_named = named;
     project.pools = NULL;
     project.pool_count = 0;
-    project.same_duelist = same_duelist;
     if (ModProject_Merge(old, &project, &out, why, sizeof why)) {
         printf("FAIL %s: accepted\n", what);
         failures++;
@@ -93,7 +99,6 @@ static void check_pools(const char *what, const char *old, const ModProjectPool 
     project.card_named = named;
     project.pools = pools;
     project.pool_count = pool_count;
-    project.same_duelist = same_duelist;
     if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
         printf("FAIL %s: refused (%s)\n", what, why);
         failures++;
@@ -123,7 +128,6 @@ static void refuse_pools(const char *what, const char *old, const ModProjectPool
     project.card_named = named;
     project.pools = pools;
     project.pool_count = pool_count;
-    project.same_duelist = same_duelist;
     if (ModProject_Merge(old, &project, &out, why, sizeof why)) {
         printf("FAIL %s: accepted\n", what);
         failures++;
@@ -147,7 +151,6 @@ static void check_fusions(const char *what, const char *old, const ModProjectFus
     project.card_named = named;
     project.pools = NULL;
     project.pool_count = 0;
-    project.same_duelist = same_duelist;
     project.fusions = fusions;
     project.fusion_count = fusion_count;
     project.fusion_removed = removed;
@@ -181,7 +184,6 @@ static void refuse_fusions(const char *what, const char *old, const ModProjectFu
     project.card_named = named;
     project.pools = NULL;
     project.pool_count = 0;
-    project.same_duelist = same_duelist;
     project.fusions = fusions;
     project.fusion_count = fusion_count;
     project.fusion_removed = removed;
@@ -266,7 +268,6 @@ static void check_written_pool(const char *what, const char *old, const ModProje
     project.card_named = named;
     project.pools = pools;
     project.pool_count = pool_count;
-    project.same_duelist = same_duelist;
     if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
         printf("FAIL %s: refused (%s)\n", what, why);
         failures++;
@@ -307,7 +308,6 @@ static void check_equips(const char *what, const char *old, const ModProjectEqui
     int i;
     project.id = "mod";
     project.card_named = named;
-    project.same_duelist = same_duelist;
     project.equips = equips;
     project.equip_count = equip_count;
     if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
@@ -345,7 +345,6 @@ static void refuse_equips(const char *what, const char *old, const ModProjectEqu
     char why[256] = "";
     project.id = "mod";
     project.card_named = named;
-    project.same_duelist = same_duelist;
     project.equips = equips;
     project.equip_count = equip_count;
     if (ModProject_Merge(old, &project, &out, why, sizeof why)) {
@@ -476,39 +475,40 @@ int main(void)
               "{\n    \"cards\": [{\"replace\": 5, \"level\": 4}],\n    \"cards\": [7]\n}\n");
     }
     {
-        static const ModProjectPool heishin_tec[] = { { "drops", "Heishin", "tec",
-                                                         "{\"Shadow Spell\": 70, \"Dark Hole\": 10}" } };
+        ModProjectPool heishin_tec[] = { pool_edit("drops", "Heishin", "tec",
+                                                   "{\"Shadow Spell\": 70, \"Dark Hole\": 10}",
+                                                   KEYS("Heishin"), NULL) };
         check_pools("a pool changed in place", "{\"drops\": {\"Heishin\": {\"pow\": {\"Summoned Skull\": 20}, "
                     "\"tec\": {\"Shadow Spell\": 64}}}}", heishin_tec, 1,
                     "{\n    \"drops\": {\n        \"Heishin\": {\"pow\": {\"Summoned Skull\": 20}, "
                     "\"tec\": {\"Shadow Spell\": 70, \"Dark Hole\": 10}}\n    }\n}\n");
     }
     {
-        static const ModProjectPool new_pool[] = { { "drops", "Heishin", "bcd", "{\"Summoned Skull\": 5}" } };
+        ModProjectPool new_pool[] = { pool_edit("drops", "Heishin", "bcd", "{\"Summoned Skull\": 5}", KEYS("Heishin"), NULL) };
         check_pools("a new pool goes at the end", "{\"drops\": {\"Heishin\": {\"pow\": {\"Summoned Skull\": 20}, "
                     "\"tec\": {\"Shadow Spell\": 64}}}}", new_pool, 1,
                     "{\n    \"drops\": {\n        \"Heishin\": {\"pow\": {\"Summoned Skull\": 20}, "
                     "\"tec\": {\"Shadow Spell\": 64}, \"bcd\": {\"Summoned Skull\": 5}}\n    }\n}\n");
     }
     {
-        static const ModProjectPool new_pools[] = {
-            { "drops", "Heishin", "tec", "{\"Shadow Spell\": 64}" },
-            { "drops", "Heishin", "pow", "{\"Summoned Skull\": 20}" },
-            { "drops", "Heishin", "bcd", "{\"Summoned Skull\": 5}" }
+        ModProjectPool new_pools[] = {
+            pool_edit("drops", "Heishin", "tec", "{\"Shadow Spell\": 64}", KEYS("Heishin"), NULL),
+            pool_edit("drops", "Heishin", "pow", "{\"Summoned Skull\": 20}", KEYS("Heishin"), NULL),
+            pool_edit("drops", "Heishin", "bcd", "{\"Summoned Skull\": 5}", KEYS("Heishin"), NULL)
         };
         check_pools("new pools in the order pow, bcd, tec", "{\"drops\": {\"Heishin\": {\"notes\": 1}}}", new_pools,
                     3, "{\n    \"drops\": {\n        \"Heishin\": {\"notes\": 1, \"pow\": {\"Summoned Skull\": 20}, "
                     "\"bcd\": {\"Summoned Skull\": 5}, \"tec\": {\"Shadow Spell\": 64}}\n    }\n}\n");
     }
     {
-        static const ModProjectPool away[] = { { "drops", "Heishin", "tec", "{}" } };
+        ModProjectPool away[] = { pool_edit("drops", "Heishin", "tec", "{}", KEYS("Heishin"), NULL) };
         check_pools("a pool taken away", "{\"drops\": {\"Heishin\": {\"pow\": {\"Summoned Skull\": 20}, "
                     "\"tec\": {\"Shadow Spell\": 64}}}}", away, 1,
                     "{\n    \"drops\": {\n        \"Heishin\": {\"pow\": {\"Summoned Skull\": 20}}\n    }\n}\n");
     }
     {
-        static const ModProjectPool away[] = { { "drops", "Heishin", "pow", "{}" },
-                                               { "drops", "Heishin", "tec", "{}" } };
+        ModProjectPool away[] = { pool_edit("drops", "Heishin", "pow", "{}", KEYS("Heishin"), NULL),
+                                               pool_edit("drops", "Heishin", "tec", "{}", KEYS("Heishin"), NULL) };
         check_pools("a duelist with no pools is removed", "{\"id\": \"m\", \"drops\": {\"Heishin\": {\"pow\": "
                     "{\"Summoned Skull\": 20}, \"tec\": {\"Shadow Spell\": 64}}, \"Kaiba\": {\"pow\": "
                     "{\"Sonic Maid\": 40}}}}", away, 2,
@@ -516,17 +516,17 @@ int main(void)
                     "    }\n}\n");
     }
     {
-        static const ModProjectPool away[] = { { "drops", "Heishin", "pow", "{}" } };
+        ModProjectPool away[] = { pool_edit("drops", "Heishin", "pow", "{}", KEYS("Heishin"), NULL) };
         check_pools("a table with no duelists is removed", "{\"id\": \"m\", \"drops\": {\"Heishin\": {\"pow\": "
                     "{\"Summoned Skull\": 20}}}}", away, 1, "{\n    \"id\": \"m\"\n}\n");
     }
     {
-        static const ModProjectPool away[] = { { "drops", "Heishin", "pow", "{}" } };
+        ModProjectPool away[] = { pool_edit("drops", "Heishin", "pow", "{}", KEYS("Heishin"), NULL) };
         check_pools("an empty table that was there stays", "{\"id\": \"m\", \"drops\": {}}", away, 1,
                     "{\n    \"id\": \"m\",\n    \"drops\": {}\n}\n");
     }
     {
-        static const ModProjectPool add[] = { { "drops", "Heishin", "pow", "{\"Summoned Skull\": 20}" } };
+        ModProjectPool add[] = { pool_edit("drops", "Heishin", "pow", "{\"Summoned Skull\": 20}", KEYS("Heishin"), NULL) };
         check_pools("a missing table goes after cards", "{\"id\": \"m\", \"cards\": [], \"name\": \"M\"}", add, 1,
                     "{\n    \"id\": \"m\",\n    \"cards\": [],\n    \"drops\": {\n        \"Heishin\": {\"pow\": "
                     "{\"Summoned Skull\": 20}}\n    },\n    \"name\": \"M\"\n}\n");
@@ -542,7 +542,7 @@ int main(void)
                     "    \"drops\": {\n        \"Heishin\": {\"pow\": {\"Summoned Skull\": 20}}\n    }\n}\n");
     }
     {
-        static const ModProjectPool add[] = { { "drops", "Kaiba", "pow", "{\"Sonic Maid\": 40}" } };
+        ModProjectPool add[] = { pool_edit("drops", "Kaiba", "pow", "{\"Sonic Maid\": 40}", KEYS("Kaiba"), NULL) };
         check_pools("a new duelist goes at the end", "{\"drops\": {\"Heishin\": {\"pow\": {\"Summoned Skull\": "
                     "20}}, \"Rex\": {\"pow\": {\"Armored Lizard\": 30}}}}", add, 1,
                     "{\n    \"drops\": {\n        \"Heishin\": {\"pow\": {\"Summoned Skull\": 20}},\n        \"Rex\": "
@@ -550,7 +550,7 @@ int main(void)
                     "}\n}\n");
     }
     {
-        static const ModProjectPool edit[] = { { "drops", "Jono 2nd", "pow", "{\"Thousand Dragon\": 20}" } };
+        ModProjectPool edit[] = { pool_edit("drops", "Jono 2nd", "pow", "{\"Thousand Dragon\": 20}", KEYS("Jono 2nd"), NULL) };
         check_pools("another spelling keeps its place", "{\"drops\": {\"Heishin\": {\"pow\": {\"Summoned Skull\": "
                     "20}}, \"Jono 2nd\": {\"pow\": {\"Thousand Dragon\": 10}}, \"Kaiba\": {\"pow\": {\"Sonic Maid\": "
                     "40}}}}", edit, 1,
@@ -559,7 +559,7 @@ int main(void)
                     "{\"Sonic Maid\": 40}}\n    }\n}\n");
     }
     {
-        static const ModProjectPool edit[] = { { "drops", "Jono", "pow", "{\"Winged Dragon #1\": 50}" } };
+        ModProjectPool edit[] = { pool_edit("drops", "Jono", "pow", "{\"Winged Dragon #1\": 50}", KEYS("Jono 2nd"), NULL) };
         check_pools("the file's spelling is kept for a pool added", "{\"drops\": {\"Jono 2nd\": {\"pow\": "
                     "{\"Thousand Dragon\": 10}}}}", edit, 1,
                     "{\n    \"drops\": {\n        \"Jono 2nd\": {\"pow\": {\"Winged Dragon #1\": 50}}\n    }\n}\n");
@@ -567,7 +567,7 @@ int main(void)
     {
         /* "pow" and "S/A-POW" are one pool to the game, applied in turn: the editor's last edit of it is what
          * the screen showed, written once, where the first spelling is. */
-        static const ModProjectPool edit[] = { { "drops", "Jono", "pow", "{\"Winged Dragon #1\": 50}" } };
+        ModProjectPool edit[] = { pool_edit("drops", "Jono", "pow", "{\"Winged Dragon #1\": 50}", KEYS("Jono"), NULL) };
         check_pools("two spellings of one pool are written once", "{\"drops\": {\"Jono\": {\"S/A-POW\": "
                     "{\"Thousand Dragon\": 10}, \"pow\": {\"Thousand Dragon\": 20}, \"bcd\": {\"Dark Hole\": 5}}}}",
                     edit, 1,
@@ -575,20 +575,20 @@ int main(void)
                     "{\"Dark Hole\": 5}}\n    }\n}\n");
     }
     {
-        static const ModProjectPool edit[] = { { "decks", "Heishin", NULL, "{\"Summoned Skull\": 2}" } };
+        ModProjectPool edit[] = { pool_edit("decks", "Heishin", NULL, "{\"Summoned Skull\": 2}", KEYS("Heishin"), NULL) };
         check_pools("a decks body is the duelist's value", "{\"decks\": {\"Heishin\": {\"Summoned Skull\": 1, "
                     "\"Dark Hole\": 1}, \"Kaiba\": {\"Sonic Maid\": 3}}}", edit, 1,
                     "{\n    \"decks\": {\n        \"Heishin\": {\"Summoned Skull\": 2},\n        \"Kaiba\": "
                     "{\"Sonic Maid\": 3}\n    }\n}\n");
     }
     {
-        static const ModProjectPool add[] = { { "decks", "Kaiba", NULL, "{\"Sonic Maid\": 3}" } };
+        ModProjectPool add[] = { pool_edit("decks", "Kaiba", NULL, "{\"Sonic Maid\": 3}", KEYS("Kaiba"), NULL) };
         check_pools("a new decks duelist", "{\"decks\": {\"Heishin\": {\"Summoned Skull\": 1}}}", add, 1,
                     "{\n    \"decks\": {\n        \"Heishin\": {\"Summoned Skull\": 1},\n        \"Kaiba\": "
                     "{\"Sonic Maid\": 3}\n    }\n}\n");
     }
     {
-        static const ModProjectPool away[] = { { "decks", "Heishin", NULL, "{}" } };
+        ModProjectPool away[] = { pool_edit("decks", "Heishin", NULL, "{}", KEYS("Heishin"), NULL) };
         check_pools("a decks duelist taken away", "{\"decks\": {\"Heishin\": {\"Summoned Skull\": 1}, \"Kaiba\": "
                     "{\"Sonic Maid\": 3}}}", away, 1,
                     "{\n    \"decks\": {\n        \"Kaiba\": {\"Sonic Maid\": 3}\n    }\n}\n");
@@ -596,8 +596,9 @@ int main(void)
     {
         /* A decks pool is the duelist's whole value: what the file has beside the pool (a
          * card the edit does not name) stays, and the cards the edit lists are written. */
-        static const ModProjectPool edit[] = { { "decks", "Heishin", NULL,
-                                                 "{\"replace\": true, \"Summoned Skull\": 1000, \"Dark Hole\": 1048}" } };
+        ModProjectPool edit[] = { pool_edit("decks", "Heishin", NULL,
+                                            "{\"replace\": true, \"Summoned Skull\": 1000, \"Dark Hole\": 1048}",
+                                            KEYS("Heishin"), NULL) };
         check_pools("a decks pool written with replace", "{\"decks\": {\"Heishin\": {\"Summoned Skull\": 1, "
                     "\"Dark Hole\": 1, \"notes\": 3}, \"Kaiba\": {\"Sonic Maid\": 3}}}", edit, 1,
                     "{\n    \"decks\": {\n        \"Heishin\": {\"replace\": true, \"Summoned Skull\": 1000, "
@@ -605,7 +606,7 @@ int main(void)
     }
     {
         /* A fixed deck is kept byte for byte while the editor has nothing to say of it. */
-        static const ModProjectPool none[] = { { NULL, NULL, NULL, NULL } };
+        ModProjectPool none[] = { pool_edit(NULL, NULL, NULL, NULL, NULL, NULL) };
         check_pools("a fixed deck kept as written", "{\"decks\": {\"Heishin\": {\"fixed\": true, \"Summoned Skull\": 20, "
                     "\"Dark Hole\": 20}}}", none, 0,
                     "{\n    \"decks\": {\n        \"Heishin\": {\"fixed\": true, \"Summoned Skull\": 20, "
@@ -613,7 +614,7 @@ int main(void)
     }
     {
         /* And it stays so when another opponent's deck is edited: the fixed entry is not a pool to merge. */
-        static const ModProjectPool edit[] = { { "decks", "Kaiba", NULL, "{\"Sonic Maid\": 3}" } };
+        ModProjectPool edit[] = { pool_edit("decks", "Kaiba", NULL, "{\"Sonic Maid\": 3}", KEYS("Kaiba"), NULL) };
         check_pools("a fixed deck kept while another opponent's is edited", "{\"decks\": {\"Heishin\": {\"fixed\": "
                     "true, \"Summoned Skull\": 20, \"Dark Hole\": 20}}}", edit, 1,
                     "{\n    \"decks\": {\n        \"Heishin\": {\"fixed\": true, \"Summoned Skull\": 20, "
@@ -621,41 +622,41 @@ int main(void)
     }
     {
         /* The same for a table given as a file name: it is not read, and stays the name. */
-        static const ModProjectPool none[] = { { NULL, NULL, NULL, NULL } };
+        ModProjectPool none[] = { pool_edit(NULL, NULL, NULL, NULL, NULL, NULL) };
         check_pools("a decks file name kept when untouched", "{\"decks\": \"my-decks.json\", \"id\": \"m\"}", none, 0,
                     "{\n    \"decks\": \"my-decks.json\",\n    \"id\": \"m\"\n}\n");
     }
     {
-        static const ModProjectPool heishin[] = { { "decks", "Heishin", NULL, "{\"Summoned Skull\": 2}" } };
+        ModProjectPool heishin[] = { pool_edit("decks", "Heishin", NULL, "{\"Summoned Skull\": 2}", KEYS("Heishin"), NULL) };
         refuse_pools("a decks edit over a table given as a file", "{\"decks\": \"my-decks.json\"}", heishin, 1);
     }
     {
-        static const ModProjectPool replace[] = { { "drops", "Heishin", "pow", "{\"replace\": true}" } };
+        ModProjectPool replace[] = { pool_edit("drops", "Heishin", "pow", "{\"replace\": true}", KEYS("Heishin"), NULL) };
         check_pools("\"replace\" is kept", "{\"drops\": {\"Heishin\": {\"pow\": {\"Summoned Skull\": 20}}}}",
                     replace, 1,
                     "{\n    \"drops\": {\n        \"Heishin\": {\"pow\": {\"replace\": true}}\n    }\n}\n");
     }
     {
-        static const ModProjectPool one[] = { { "drops", "Heishin", "pow", "{\"Summoned Skull\": 20}" } };
+        ModProjectPool one[] = { pool_edit("drops", "Heishin", "pow", "{\"Summoned Skull\": 20}", KEYS("Heishin"), NULL) };
         check_pools("no cards with a pool edit", "{\"id\": \"m\"}", one, 1,
                     "{\n    \"id\": \"m\",\n    \"drops\": {\n        \"Heishin\": {\"pow\": {\"Summoned Skull\": "
                     "20}}\n    }\n}\n");
     }
     {
-        static const ModProjectPool none[] = { { NULL, NULL, NULL, NULL } };
+        ModProjectPool none[] = { pool_edit(NULL, NULL, NULL, NULL, NULL, NULL) };
         check_pools("a string table kept when untouched", "{\"drops\": \"drops.json\"}", none, 0,
                     "{\n    \"drops\": \"drops.json\"\n}\n");
     }
     {
-        static const ModProjectPool bad_value[] = { { "drops", "Heishin", "pow", "{\"Summoned Skull\": -1}" } };
-        static const ModProjectPool bad_frac[] = { { "drops", "Heishin", "pow", "{\"Summoned Skull\": 1.5}" } };
-        static const ModProjectPool bad_text[] = { { "drops", "Heishin", "pow", "{\"Summoned Skull\": \"20\"}" } };
-        static const ModProjectPool bad_replace[] = { { "drops", "Heishin", "pow", "{\"replace\": 1}" } };
-        static const ModProjectPool bad_list[] = { { "drops", "Heishin", "pow", "[1]" } };
-        static const ModProjectPool bad_json[] = { { "drops", "Heishin", "pow", "{" } };
-        static const ModProjectPool bad_pool[] = { { "drops", "Heishin", "xyz", "{}" } };
-        static const ModProjectPool decks_pool[] = { { "decks", "Heishin", "pow", "{}" } };
-        static const ModProjectPool string_table[] = { { "drops", "Heishin", "pow", "{}" } };
+        ModProjectPool bad_value[] = { pool_edit("drops", "Heishin", "pow", "{\"Summoned Skull\": -1}", KEYS("Heishin"), NULL) };
+        ModProjectPool bad_frac[] = { pool_edit("drops", "Heishin", "pow", "{\"Summoned Skull\": 1.5}", KEYS("Heishin"), NULL) };
+        ModProjectPool bad_text[] = { pool_edit("drops", "Heishin", "pow", "{\"Summoned Skull\": \"20\"}", KEYS("Heishin"), NULL) };
+        ModProjectPool bad_replace[] = { pool_edit("drops", "Heishin", "pow", "{\"replace\": 1}", KEYS("Heishin"), NULL) };
+        ModProjectPool bad_list[] = { pool_edit("drops", "Heishin", "pow", "[1]", KEYS("Heishin"), NULL) };
+        ModProjectPool bad_json[] = { pool_edit("drops", "Heishin", "pow", "{", KEYS("Heishin"), NULL) };
+        ModProjectPool bad_pool[] = { pool_edit("drops", "Heishin", "xyz", "{}", KEYS("Heishin"), NULL) };
+        ModProjectPool decks_pool[] = { pool_edit("decks", "Heishin", "pow", "{}", KEYS("Heishin"), NULL) };
+        ModProjectPool string_table[] = { pool_edit("drops", "Heishin", "pow", "{}", KEYS("Heishin"), NULL) };
         refuse_pools("a negative count", "{}", bad_value, 1);
         refuse_pools("a fraction", "{}", bad_frac, 1);
         refuse_pools("a count as text", "{}", bad_text, 1);
@@ -781,8 +782,7 @@ int main(void)
     {
         /* A card the disc does not have, kept by name (editor/project.lua kept_cards): the written pool
          * keeps it, as "New Card": 100, beside the weights the editor gives. */
-        static const ModProjectPool kept[] = { { "drops", "Heishin", "pow",
-                                                 "{\"2\": 512, \"New Card\": 100}" } };
+        ModProjectPool kept[] = { pool_edit("drops", "Heishin", "pow", "{\"2\": 512, \"New Card\": 100}", KEYS("Heishin"), NULL) };
         check_written_pool("a card kept by name is written by name",
                            "{\"drops\": {\"Heishin\": {\"pow\": {\"New Card\": 100, \"2\": 512}}}}", kept, 1,
                            "drops", "Heishin", "pow", "{\"2\": 512, \"New Card\": 100}");
@@ -790,8 +790,9 @@ int main(void)
     {
         /* The edited duelist's entry goes last of the entries that apply to it: an "all" after it in
          * the file would apply over it, so the file's one is moved before it, keeping the others' order. */
-        static const ModProjectPool edit[] = { { "drops", "Heishin", "pow",
-                                                 "{\"replace\": true, \"Summoned Skull\": 100}" } };
+        ModProjectPool edit[] = { pool_edit("drops", "Heishin", "pow",
+                                            "{\"replace\": true, \"Summoned Skull\": 100}",
+                                            KEYS("Heishin"), KEYS("all")) };
         check_written_pool("the edited entry goes after \"all\"",
                            "{\"drops\": {\"Heishin\": {\"pow\": {\"Summoned Skull\": 20}}, \"all\": {\"pow\": "
                            "{\"Dark Hole\": 10}}, \"Kaiba\": {\"pow\": {\"Sonic Maid\": 40}}}}", edit, 1,
@@ -805,7 +806,7 @@ int main(void)
     }
     {
         /* The same for a deck: a later "all" is moved before the edited duelist's entry. */
-        static const ModProjectPool edit[] = { { "decks", "Kaiba", NULL, "{\"replace\": true, \"Sonic Maid\": 100}" } };
+        ModProjectPool edit[] = { pool_edit("decks", "Kaiba", NULL, "{\"replace\": true, \"Sonic Maid\": 100}", KEYS("Kaiba"), KEYS("all")) };
         check_pools("a deck's entry goes after \"all\" too",
                     "{\"decks\": {\"Kaiba\": {\"Sonic Maid\": 30}, \"all\": {\"Summoned Skull\": 10}}}", edit, 1,
                     "{\n    \"decks\": {\n        \"all\": {\"Summoned Skull\": 10},\n        \"Kaiba\": "

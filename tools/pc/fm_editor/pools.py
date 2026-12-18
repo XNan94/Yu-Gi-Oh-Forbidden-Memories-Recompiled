@@ -79,6 +79,10 @@ def edit_for(retail: dict, edited: dict, deck: bool = False):
         ratio = both[len(both) // 2]        # how much most cards, the unlisted ones, were scaled
         listed.update({cid: edited[cid] for cid in changed
                        if edited.get(cid) and retail.get(cid) and abs(edited[cid] - retail[cid] * ratio) > 1.5})
+    if not listed and edited:
+        # Scaling alone would do, but an edit that lists no card is none to the
+        # game (tables.c read_pool): one is listed.
+        listed[min(edited)] = edited[min(edited)]
     for _ in range(8):
         if len(listed) >= len(best[0]):
             break

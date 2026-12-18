@@ -14,9 +14,16 @@ extern const char *const ModProject_Fields[];   /* "name", "description", "attac
                                                    "attribute", "level", "stars" */
 
 /* One opponent's pool the editor changed: the edit's whole text, "{}" to take it away. `key` is "drops" or "decks",
- * `duelist` the opponent's name on the disc, `pool` "pow", "bcd" or "tec", and NULL in "decks", whose body is the
- * duelist's value itself. */
-typedef struct ModProjectPool { const char *key, *duelist, *pool, *body; } ModProjectPool;
+ * `duelist` the opponent's stock name, `pool` "pow", "bcd" or "tec", and NULL in "decks", whose body is the duelist's
+ * value itself. `own` are the names the opponent's own entries have in the file (none: an entry under `duelist` is
+ * added), and `also` those of the others' entries that reach it too ("all"), which the edit is to come after. The
+ * script decides whose an entry is; C looks for these texts and no others. Every edit of one opponent in one table
+ * has the same lists. */
+typedef struct ModProjectPool {
+    const char *key, *duelist, *pool, *body;
+    const char *const *own, *const *also; /* may be NULL when their count is 0 */
+    int own_count, also_count;
+} ModProjectPool;
 
 /* One fusion rule the editor set: the two cards of the pair (either order) and what they make, 0 to forbid it. */
 typedef struct ModProjectFusion { int a, b, result; } ModProjectFusion;
@@ -54,10 +61,8 @@ typedef struct ModProject {
     int count;
     int (*card_named)(const char *name);   /* a card's number by its disc name, 0 for none ("replace" may be a
                                              name); may be NULL */
-    const ModProjectPool *pools;
+    const ModProjectPool *pools;     /* no (opponent, table, pool) twice; may be NULL when pool_count is 0 */
     int pool_count;
-    int (*same_duelist)(const char *written, const char *duelist);   /* whether a name in the file is that
-                                                                       opponent; NULL: the same text */
     const ModProjectFusion *fusions;  /* no pair twice; may be NULL when fusion_count is 0 */
     int fusion_count;
     const int *fusion_removed;       /* results the editor took away (-1: every rule); may be NULL */

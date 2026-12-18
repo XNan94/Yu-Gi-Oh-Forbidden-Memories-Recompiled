@@ -206,21 +206,6 @@ local function drops_tests()
     assert(not Pools.same(big:pool(1, "pow"), Pools.apply(p:disc_pool(1, "pow"), {[1] = 70000, [2] = 30000}, false, false)),
            "not the number as it is written")
 
-    -- A written pool padded to 2048 keeps the game's 16 bits (tables.c read_pool, 0xFFFF): a weight past that
-    -- would be read smaller, and the pool would not deal what was shown. 203 adds up to 203, padded by 10.
-    local padded = p:padded({[1] = 200, [2] = 2, [3] = 1})
-    assert(padded[2] >= 20 and padded[3] >= 10, "the small weights padded: 203 is 2048 in 10.09...")
-    assert(padded[1] >= 2000, "and 200 by it: 2000 at least")
-    -- The cap is a guard: a weight is no more than the pool's total, so a padded one is never past 2048 (below).
-    local small = {}
-    for card = 1, 3 do small[card] = card * 100 end
-    local small_padded, sum = p:padded(small), 0
-    for card, weight in pairs(small_padded) do
-        sum = sum + weight
-        assert(weight <= 65535, "a padded weight is in the game's 16 bits")
-    end
-    assert(sum <= 2048, "and the padded pool is at most what the game scales to")
-
     -- The loader applies every entry in turn, in the file's order (tables.c read_pool_table, Json_At): "all" is no
     -- earlier than a named entry written before it. yfm.project.read gives that order in the table's metatable
     -- (editor_data.c push_json), as Lua's table does not keep it.
@@ -260,9 +245,16 @@ local function drops_tests()
     local writes = {}
     q:set_weight(2, "tec", 5, 200)
     q:save(function(folder, name, cards, drops) writes[#writes + 1] = {folder, name, cards, drops} return true end)
-    assert(writes[1][4][2] and writes[1][4][2].tec[5] == 200, "the drops are written with the cards")
-    assert(writes[1][4][1] == nil, "a pool left as the file has it is not written again")
-    assert(writes[1][4][2].pow == nil, "and another pool of the same opponent is not")
+    -- Save gives one item per pool edit: {opponent =, pool =, body =, own =, also =} (mod_project.c writes it).
+    local function written_pool(list, opponent, pool)
+        for _, item in ipairs(list or {}) do
+            if item.opponent == opponent and item.pool == pool then return item end
+        end
+    end
+    local tec = written_pool(writes[1][4], 2, "tec")
+    assert(tec and tec.body[5] == 200, "the drops are written with the cards")
+    assert(written_pool(writes[1][4], 1, "pow") == nil, "a pool left as the file has it is not written again")
+    assert(tec.pow == nil, "and another pool of the same opponent is not")
     assert(not q:unsaved(), "after a save nothing is unsaved")
 
     -- The game applies the file's entries in turn ("all", then the named one: tables.c read_pool_table and
@@ -274,7 +266,7 @@ local function drops_tests()
     for card, weight in pairs(s:pool(1, "pow")) do shown[card] = weight end
     local written
     s:save(function(folder, name, cards, drops) written = drops return true end)
-    local again = pooled({drops = {all = {pow = {replace = true, [1] = 2048}}, ["SIMON MURAN"] = {pow = written[1].pow}}})
+    local again = pooled({drops = {all = {pow = {replace = true, [1] = 2048}}, ["SIMON MURAN"] = {pow = written[1].body}}})
     assert(same(again:pool(1, "pow"), shown), "the written entry gives what was shown, after \"all\"")
 
     -- A card the disc lacks (a mod's card): the game may know it by name (tables.c read_pool, Cards_Named) and
@@ -285,8 +277,8 @@ local function drops_tests()
     local kept_writes = {}
     kept:set_weight(1, "pow", 2, 700)
     kept:save(function(folder, name, cards, drops) kept_writes[#kept_writes + 1] = drops return true end)
-    assert(kept_writes[1][1] and kept_writes[1][1].pow, "the pool is written")
-    assert(kept_writes[1][1].pow["New Card"] == 100, "and the card the disc lacks with it")
+    assert(kept_writes[1][1] and kept_writes[1][1].body, "the pool is written")
+    assert(kept_writes[1][1].body["New Card"] == 100, "and the card the disc lacks with it")
     -- Untouched, it writes nothing; put back as the disc has it, it is still kept.
     local untouched = pooled({drops = {["SIMON MURAN"] = {pow = {["New Card"] = 100}}}})
     local untouched_writes = {}
@@ -296,7 +288,23 @@ local function drops_tests()
     untouched:set_weight(1, "pow", 2, 0)
     untouched:reset_pool(1, "pow")
     untouched:save(function(folder, name, cards, drops) untouched_writes[#untouched_writes + 1] = drops return true end)
-    assert(untouched_writes[2][1].pow["New Card"] == 100, "as on the disc again, the card the disc lacks stays")
+    assert(untouched_writes[2][1].body["New Card"] == 100, "as on the disc again, the card the disc lacks stays")
+end
+
+-- Names as the C compares them: a card's, a type's and an opponent's by their ASCII letters and digits; an attribute's
+-- and a guardian star's by those of other alphabets too, or another mod's "Fir\u{e9}" would be saved as the disc's.
+local function names_tests()
+    local p = Project.new(game, Names, "mods/x", "x", {cards = {
+        {replace = 1, attribute = "Fire\u{e9}", stars = {"Sun\u{2605}", "Mars"}},
+        {replace = 2, attribute = "Non\u{e9}"}, {replace = 3, attribute = "fi-re"}}})
+    p:set(1, "attack", 1234)
+    p:set(2, "attack", 1234)
+    p:set(3, "attack", 1234)
+    local one, two, three = p:fields(1), p:fields(2), p:fields(3)
+    assert(one.attribute == "Fire\u{e9}" and one.stars[1] == "Sun\u{2605}", "another mod's attribute and star are kept")
+    assert(two.attribute == "Non\u{e9}", "and one that only looks like none")
+    assert(three.attribute ~= "fi-re", "while the disc's is known by its letters")
+    assert(p:number_of("time:wizard") == nil, "a name with a colon is a mod's card, never the disc's")
 end
 
 -- --- fusions --------------------------------------------------------------
@@ -1267,17 +1275,17 @@ local function decks_tests()
     assert(p:unsaved() and p:deck_changed(1), "a deck edited in the screen is unsaved")
     local writes = {}
     p:save(function(folder, name, cards, drops) writes[#writes + 1] = {folder, name, cards, drops} return true end)
-    assert(writes[1][4][1] and writes[1][4][1].deck, "the deck is written in the drops' third argument")
+    assert(writes[1][4][1] and writes[1][4][1].pool == "deck", "the deck is written in the drops' third argument")
     -- And it is the weight the screen shows: the game, applying it, deals that deck (not a scaled one).
-    local written = writes[1][4][1].deck
+    local written = writes[1][4][1].body
     assert(written[2] == p:pool(1, "deck")[2], "the card's weight as shown: " .. tostring(written[2]))
     assert(Pools.same(Pools.apply(DISC_POOLS[1].deck, written, written.replace == true, true), p:pool(1, "deck")),
            "the written deck, as the game applies it, is the one shown")
     assert(writes[1][4][2] == nil, "and a duelist changed nothing else is not written")
     assert(not p:unsaved(), "after a save nothing is unsaved")
 
-    -- A deck whose file already has an entry that applied, like a drop's: the shown deck is written whole,
-    -- replace, so that the game, applying it after that entry, deals what was shown.
+    -- A deck another's entry reaches: what is written is worked out from what that entry leaves, so that the
+    -- game, applying it after that entry, deals what was shown.
     local earlier = {replace = true}
     for card = 1, 14 do earlier[card] = 146 end   -- 14 cards the game scales to 2048
     local after = pooled({decks = {all = earlier}})
@@ -1287,8 +1295,8 @@ local function decks_tests()
     for card, weight in pairs(after:pool(1, "deck")) do after_shown[card] = weight end
     local after_writes = {}
     after:save(function(folder, name, cards, drops) after_writes[#after_writes + 1] = drops return true end)
-    assert(after_writes[1][1].deck.replace == true, "a deck after an applied entry is written whole, replace")
-    local after_again = pooled({decks = {all = earlier, ["SIMON MURAN"] = after_writes[1][1].deck}})
+    assert(after_writes[1][1].body[2] == 512 and after_writes[1][1].body.replace == nil, "the edit alone is written")
+    local after_again = pooled({decks = {all = earlier, ["SIMON MURAN"] = after_writes[1][1].body}})
     assert(same(after_again:pool(1, "deck"), after_shown), "and deals what was shown")
 end
 
@@ -2267,6 +2275,7 @@ local function duelists_tests()
 end
 
 for _, test in ipairs({test1, test2, test3, test4, test5, test6, test7, test8, test9}) do test() end
+names_tests()
 if pools_path then drops_tests() decks_tests() end
 if fusion_path then fusion_tests() ritual_tests() ritual_merge_tests() ritual_effect_tests() ritual_unread_tests() ritual_retype_tests() end
 -- The Rituals tab against the game's reading, over random mods (tests/pc/editor_ritual_random_test.lua).

@@ -836,6 +836,27 @@ if(BUILD_TESTING)
     add_test(NAME pc_editor_save COMMAND memories_editor_save_test editor/ WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(pc_editor_save PROPERTIES
         ENVIRONMENT "MEMORIES_USER_DIR=${CMAKE_BINARY_DIR}/editor-save-user")
+    # The Drops and Decks tabs of stock opponents, end to end: a random script (300 seeded mod.json files,
+    # edited, saved through the real writer, read back) on the same stand-in game.
+    add_executable(memories_editor_pools_save_test tests/pc/editor_pools_save_test.c src/pc/platform/editor_data.c
+        src/pc/mods/mod_project.c src/pc/mods/json_write.c src/pc/mods/json.c src/pc/platform/paths.c
+        src/pc/cards/disc_fusions.c src/pc/cards/disc_equips.c src/pc/cards/disc_rituals.c
+        ${MEMORIES_LUA_LIBRARY})
+    target_include_directories(memories_editor_pools_save_test PRIVATE src)
+    target_compile_definitions(memories_editor_pools_save_test PRIVATE _POSIX_C_SOURCE=200809L)
+    target_link_libraries(memories_editor_pools_save_test PRIVATE m)
+    if(WIN32)
+        target_link_libraries(memories_editor_pools_save_test PRIVATE memories_pc_fs)
+    endif()
+    if(NOT MSVC)
+        set_source_files_properties(src/pc/platform/editor_data.c PROPERTIES COMPILE_OPTIONS "-w")
+        target_compile_options(memories_editor_pools_save_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_editor_pools_save
+        COMMAND memories_editor_pools_save_test editor/ tests/pc/editor_pools_save_test.lua
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(pc_editor_pools_save PROPERTIES
+        ENVIRONMENT "MEMORIES_USER_DIR=${CMAKE_BINARY_DIR}/editor-pools-save-user")
     add_executable(memories_json_write_test tests/pc/json_write_test.c src/pc/mods/json_write.c src/pc/mods/json.c)
     add_executable(memories_mod_project_test tests/pc/mod_project_test.c src/pc/mods/mod_project.c
         src/pc/mods/json_write.c src/pc/mods/json.c)

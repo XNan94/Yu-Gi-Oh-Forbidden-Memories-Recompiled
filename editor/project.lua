@@ -30,23 +30,38 @@ local function is_null(table_, name)
     return type(meta) == "table" and type(meta.__null) == "table" and meta.__null[name] == true
 end
 
+-- Whether a value is a JSON object: a table that was no list in the file (`__list`, editor_data.c push_json).
+local function is_object(value)
+    local meta = type(value) == "table" and getmetatable(value)
+    return type(value) == "table" and not (type(meta) == "table" and meta.__list)
+end
+
+-- Whether a JSON value is true to the game: true, or a number but 0 (json.c Json_Bool).
+local function is_true(value) return value == true or (math.type(value) == "integer" and value ~= 0) end
+
 -- "Blue-Eyes" is "blueeyes": names are compared as the game compares them, by their letters and digits.
 local function letters(text)
     if type(text) ~= "string" then return "" end
-    return (text:lower():gsub("[%p%s]", ""))
+    return (text:lower():gsub("[^a-z0-9]", "")) -- tables.c same_letters, duelists.c: a dash of any alphabet is none
+end
+
+-- Attributes and guardian stars are told apart by the letters of other alphabets too (attributes.c, stars.c).
+local function all_letters(text)
+    return (text:lower():gsub("[^a-z0-9\x80-\xFF]", ""))
 end
 
 -- The number of a type, an attribute or a star given by number or name; a name the disc does not have (another mod's)
 -- stays as written, and what is neither a number nor a name is `fallback`.
-local function index_of(names, value, fallback)
+local function index_of(names, value, fallback, same)
+    same = same or letters
     if math.type(value) == "integer" then return value >= 0 and value < 1000 and value or fallback end
     if type(value) == "string" then
         for i, name in pairs(names) do
-            if letters(name) == letters(value) then return i end
+            if same(name) == same(value) then return i end
         end
         local number = math.tointeger(tonumber(value))
         if number then return number >= 0 and number < 1000 and number or fallback end
-        if letters(value) == "none" then return 0 end
+        if same(value) == "none" then return 0 end
         return utf8.len(value) and value or fallback
     end
     return fallback
@@ -92,7 +107,8 @@ end
 function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is the folder's, or mod.json's "id"
     local self = setmetatable({game = game, names = names, folder = folder, name = name, touched = {}, written = {}, entries = {},
                                changed = {}, disc_cards = {}, by_name = nil, is_new = manifest == nil,
-                               pools = pools, disc_pools = {}, drop_pools = {}, drop_written = {}, file_edits = {}, fixed = {},
+                               pools = pools, disc_pools = {}, drop_pools = {}, pool_entries = {drops = {}, decks = {}},
+                               pool_states = {}, fixed = {},
                                fixed_cards = {}, fixed_entry = {}, fixed_used_entry = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
                                equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {},
@@ -138,6 +154,7 @@ function Project:number_of(value)
         local id = math.tointeger(tonumber(value))
         return id and id >= 1 and id <= self.game.count and id or nil
     end
+    if value:find(":", 1, true) then return nil end -- a mod's card, by its identity (cards.c Cards_Named)
     if not self.by_name then
         self.by_name = {}
         for i = self.game.count, 1, -1 do self.by_name[letters(self:disc(i).name)] = i end
@@ -159,10 +176,10 @@ function Project:read_entry(id, entry)
     -- differs() does not mark an effect-only entry as a change of the card.
     local effect = self:number_of(entry.effect)
     if effect then self.card_effects[id] = effect end
-    card.attribute = index_of(self.names.attributes, entry.attribute, card.attribute)
+    card.attribute = index_of(self.names.attributes, entry.attribute, card.attribute, all_letters)
     if type(entry.stars) == "table" then
-        card.star1 = index_of(self.names.stars, entry.stars[1] or 0, card.star1)
-        card.star2 = index_of(self.names.stars, entry.stars[2] or 0, card.star2)
+        card.star1 = index_of(self.names.stars, entry.stars[1] or 0, card.star1, all_letters)
+        card.star2 = index_of(self.names.stars, entry.stars[2] or 0, card.star2, all_letters)
     end
     if type(entry.description) == "string" then card.description = entry.description end
     self.changed[id] = self:differs(card, disc) or nil
@@ -289,23 +306,36 @@ end
 
 -- --- the opponents' drops ---------------------------------------------------
 --
--- The pools of each opponent as the mod makes them: Pools.apply over the disc's row, from the pools written in the
--- manifest (or set here). `disc_pools[opponent][pool]` is the disc's, `drop_pools["opponent/pool"]` what the mod has
--- for it when it differs from the disc's, and `drop_written` what the file held when the mod was opened or saved.
+-- The pools of each opponent as the mod makes them. `pool_entries[table][opponent]` is what the file has for an
+-- opponent, in its order: {key = the entry's name as the file has it (nil when it has none C can look for), own =
+-- whether it is this opponent's own ("all" is not), pools = {pool = {edits}}, rest = whether it has anything else}.
+-- The game applies them all, in that order (tables.c read_pool_table, Tables_PoolFor).
+--
+-- Save takes an edited pool out of the opponent's own entries and writes it once, applied last (mod_project.c), so
+-- what it is worked out from is the pool's *base*: the disc's with the entries that are not the opponent's own.
+--
+-- `pool_states["opponent/pool"]` is a pool as it is now: `file` what the file makes of it, `from` and `listed` what
+-- the screen does to it (the weights in `listed` applied over `from`). `drop_pools` is what Save is to write of the pools the screen changed.
+
+local TABLE_OF = {pow = "drops", bcd = "drops", tec = "drops", deck = "decks"}
 
 local function key_of(opponent, pool) return opponent .. "/" .. pool end
 
 function Project:opponents() return self.pools.count or 0 end
 function Project:opponent_name(opponent) return (self.pools.names or {})[opponent] or tostring(opponent) end
 
--- The opponent a name or number means, as the game reads a name; nil for none.
+-- The opponent a name or number means, as the game reads a name (duelists.c Duelists_Named): a key of
+-- ASCII digits only is a number ("+1", "1.0", " 5" and "0x1" are nobody's); any other text is a name,
+-- compared by its letters.
 function Project:opponent_of(value)
     if math.type(value) == "integer" then
         return value >= 1 and value <= self:opponents() and value or nil
     end
     if type(value) ~= "string" then return nil end
-    local number = math.tointeger(tonumber(value))
-    if number then return self:opponent_of(number) end
+    if value:match("^%d+$") then
+        local number = math.tointeger(tonumber(value))
+        return number and self:opponent_of(number) or nil
+    end
     for id = 1, self:opponents() do
         if letters(self:opponent_name(id)) == letters(value) then return id end
     end
@@ -322,19 +352,11 @@ function Project:disc_pool(opponent, pool)
     return rows[pool]
 end
 
--- The mod's edits of an opponent's pools, {pool = {[card] = weight, replace =, shown =, replace_shown = }}, as the
--- file or the screen has them: `shown` is the pool the file's entries made so far, as the loader works it out, and
--- `replace_shown` whether an entry before them listed cards, which the game then scales the pool to 2048 after
--- (tables.c apply: given >= POOL_TOTAL or no rest).
-function Project:edits(opponent)
-    self.drop_entries = self.drop_entries or {}
-    self.drop_entries[opponent] = self.drop_entries[opponent] or {}
-    return self.drop_entries[opponent]
-end
-
--- What the file and the screen together say of one pool.
-function Project:pool_edits(opponent, pool)
-    return self:edits(opponent)[pool] or {replace = nil}
+-- The entries the file has that reach an opponent, in its order.
+function Project:entries_of(table_, opponent)
+    local by_opponent = self.pool_entries[table_]
+    by_opponent[opponent] = by_opponent[opponent] or {}
+    return by_opponent[opponent]
 end
 
 -- Whether a deck's entry is the whole deck by copies, a fixed deck.
@@ -345,18 +367,28 @@ function Project:is_fixed_deck(entry) return type(entry) == "table" and entry.fi
 -- (read_fixed_deck: every card the game can name counts, a count of 0 too, while a count past 40 or below 0 is left
 -- out). A fixed deck the game uses is the whole deck, and no weighted edit of it is used.
 function Project:fixed_why_of(entry)
-    local fixed = entry.fixed
-    if not (fixed == true or (math.type(fixed) == "integer" and fixed ~= 0)) then
-        return "\"fixed\" is not true"
-    end
+    if not is_true(entry.fixed) then return "\"fixed\" is not true" end
     local total = 0
-    for card, copies in pairs(entry) do
-        if card ~= "fixed" and card ~= "replace" and math.type(copies) == "integer" and copies >= 0 and copies <= 40 then
-            total = total + copies
-        end
-    end
+    for _, each in ipairs(self:fixed_copies(entry)) do total = total + each[2] end
     if total ~= 40 then return "it is " .. total .. " cards, not 40" end
     return nil
+end
+
+-- The copies a fixed deck lists, {{card, copies}, ...}, one for each time a card is written (the game adds them up).
+-- A card the disc lacks counts, under its name: it may be one the mod adds, and the deck is then one the game uses.
+function Project:fixed_copies(entry)
+    local out, members = {}, {}
+    if getmetatable(entry) then members = self:members_in_order(entry)
+    else
+        for card, copies in pairs(entry) do members[#members + 1] = {card, copies} end -- a script's table
+    end
+    for _, member in ipairs(members) do
+        local card, copies = member[1], member[2]
+        if card ~= "fixed" and card ~= "replace" and math.type(copies) == "integer" and copies >= 0 and copies <= 40 then
+            out[#out + 1] = {math.type(card) == "integer" and card or self:number_of(card) or card, copies}
+        end
+    end
+    return out
 end
 
 function Project:fixed_why(opponent)
@@ -387,38 +419,78 @@ function Project:disc_pool_capped(opponent, pool)
     return out
 end
 
--- What the game deals from one pool: the disc's pool with the mod's entries applied in turn, as Tables_PoolFor
--- does. `saved` is what the file holds for the pool, when Save is to write it. The game keeps a deck edit that
--- leaves fewer than 14 cards as the deck was (tables.c apply).
-function Project:shown_pool(opponent, pool, saved)
-    local now = self:disc_pool_capped(opponent, pool)
-    local edit = self:edits(opponent)[pool]
+-- One edit applied over a pool, as the game applies it: the pool after it, and whether the game refuses the edit and
+-- keeps the pool as it was (tables.c apply).
+function Project:applied(before, edit, pool)
     local listed = {}
-    if edit then
-        if edit.shown then return edit.shown, edit.replace_shown ~= nil and true or false end
-        for card, weight in pairs(edit) do
-            -- A string key is a card the disc lacks, kept for the file: it is no weight of this pool.
-            if math.type(card) == "integer" then listed[card] = capped(weight) end
-        end
-        local replace = edit.replace == true or nil
-        now = self.pools.apply(now, listed, replace, pool == "deck") or now
-        return now, replace
+    for card, weight in pairs(edit) do
+        -- A text is a card the disc lacks, kept for the file: it is no weight of this pool.
+        if math.type(card) == "integer" then listed[card] = capped(weight) end
     end
-    if pool == "deck" and saved then
-        for card, weight in pairs(saved) do
-            if math.type(card) == "integer" then listed[card] = capped(weight) end
+    local after = self.pools.apply(before, listed, edit.replace == true, pool == "deck")
+    return after or before, after == nil
+end
+
+-- Whether an edit read from the file is one to the game: it has a card, or a "replace" (tables.c read_pool).
+local function says_something(edit)
+    if edit.replace then return true end
+    for card in pairs(edit) do if math.type(card) == "integer" then return true end end
+    return false
+end
+
+-- What the file's entries make of a pool, applied in turn over the disc's: every one, or (`others`) those that are
+-- not the opponent's own. And whether the last was refused.
+function Project:file_pool(opponent, pool, others)
+    local now, refused = self:disc_pool_capped(opponent, pool), false
+    for _, entry in ipairs(self:entries_of(TABLE_OF[pool], opponent)) do
+        if not (others and entry.own) then
+            for _, edit in ipairs(entry.pools[pool] or {}) do
+                if says_something(edit) then now, refused = self:applied(now, edit, pool) end
+            end
         end
-        now = self.pools.apply(now, listed, saved.replace == true, true) or now
     end
-    return now, false
+    return now, refused
+end
+
+-- The cards the disc lacks that the file gives a pool, {card = {weight =, own = whether the opponent's own entry gave
+-- it}}, read in turn as the weights are: the last one written counts, and a "replace" takes out those before it. Every
+-- entry's, or (`others`) those of the entries that are not the opponent's own.
+function Project:unknown_cards(opponent, pool, others)
+    local out = {}
+    for _, entry in ipairs(self:entries_of(TABLE_OF[pool], opponent)) do
+        for _, edit in ipairs(not (others and entry.own) and entry.pools[pool] or {}) do
+            if edit.replace then out = {} end
+            for card, weight in pairs(edit) do
+                if type(card) == "string" and card ~= "replace" then out[card] = {weight = weight, own = entry.own} end
+            end
+        end
+    end
+    return out
+end
+
+-- A pool as it is now (pool_states, above).
+function Project:pool_state(opponent, pool)
+    local key = key_of(opponent, pool)
+    local state = self.pool_states[key]
+    if not state then
+        local file = self:file_pool(opponent, pool)
+        state = {file = file, from = file, listed = {}}
+        self.pool_states[key] = state
+    end
+    return state
+end
+
+-- The pool the game deals with what the screen set, and whether it would refuse that.
+function Project:shown_pool(opponent, pool)
+    local state = self:pool_state(opponent, pool)
+    if next(state.listed) == nil then return state.from, false end
+    return self:applied(state.from, state.listed, pool)
 end
 
 -- The pool as the screen shows it: what the game deals from it (a fixed deck the game uses is that deck).
 function Project:pool(opponent, pool)
     if self:pool_read_only(opponent, pool) then return self.fixed_cards[opponent] or self:disc_pool(opponent, pool) end
-    local edit = self:edits(opponent)[pool]
-    if edit and edit.shown then return edit.shown end
-    return (self:shown_pool(opponent, pool, self.drop_written[key_of(opponent, pool)]))
+    return (self:shown_pool(opponent, pool))
 end
 
 -- Whether a pool is not the disc's. A fixed deck is no weighted pool: it is never changed here.
@@ -444,23 +516,13 @@ function Project:deck_warning(opponent)
     return refused or #self:cards_of(tried) < Project.DECK_MIN_CARDS
 end
 
--- The deck the game would try for a duelist: the file's entries, then the screen's edit, applied in turn as the
--- loader does (tables.c read_pool_table, apply). `refused` when the last one was: the game then keeps the deck as
--- it was (under 14 cards).
+-- The deck the game has for a duelist, and whether it refused the last edit of it (under 14 cards) and kept the deck
+-- as it was: the screen's, or the file's last when the screen has none.
 function Project:deck_tried(opponent)
-    local now, refused = self:disc_pool_capped(opponent, "deck"), false
-    local entries = {}
-    for _, entry in ipairs(self.file_edits[key_of(opponent, "deck")] or {}) do entries[#entries + 1] = entry end
-    local edit = self:edits(opponent).deck
-    if edit then entries[#entries + 1] = edit end
-    for _, entry in ipairs(entries) do
-        local listed = {}
-        for card, weight in pairs(entry) do
-            if math.type(card) == "integer" then listed[card] = capped(weight) end
-        end
-        local after = self.pools.apply(now, listed, entry.replace == true, true)
-        refused = after == nil
-        if after then now = after end
+    local now, refused = self:shown_pool(opponent, "deck")
+    if next(self:pool_state(opponent, "deck").listed) == nil and not self.drop_pools[key_of(opponent, "deck")] then
+        local _, last = self:file_pool(opponent, "deck")
+        refused = last
     end
     return now, refused
 end
@@ -548,7 +610,7 @@ end
 function Project:read_fusion(rule)
     if type(rule) ~= "table" then return nil end
     if rule.remove ~= nil then
-        if type(rule.remove) == "string" and letters(rule.remove) == "all" and self:number_of(rule.remove) == nil then
+        if rule.remove == "all" and self:number_of(rule.remove) == nil then -- exactly (tables.c removes_all)
             return {all = true}
         end
         local card = self:number_of(rule.remove)
@@ -3043,104 +3105,45 @@ function Project:add_duelist(base, id, name, replace)
     return true
 end
 
--- The cards a pool's file names that the disc does not have (a mod's cards, which the game may know by name:
--- tables.c read_pool, Cards_Named): what the screen cannot show, and Save keeps as the file had them.
-function Project:kept_cards(opponent, pool)
-    local kept, edit = {}, self:edits(opponent)[pool]
-    for card, weight in pairs(edit or {}) do
-        if type(card) == "string" and card ~= "replace" and card ~= "shown" and card ~= "replace_shown" then
-            kept[card] = weight
-        end
-    end
-    return kept
-end
--- What Save writes of a pool: the shortest edit of the disc's pool to what the game deals, or nil when they are
--- the same.
+-- What Save writes of a pool: the shortest edit that, applied over its base, deals what the screen shows, or nil when
+-- they are the same.
 function Project:drop_edit(opponent, pool)
-    return self.pools.edit_for(self:disc_pool_capped(opponent, pool), self:shown_pool(opponent, pool), pool == "deck")
-end
-
--- What the game deals from a pool once `edit` is applied after what comes before it: the disc's pool, scaled to
--- 2048 by `replace_shown`, then the edit as the game applies it (tables.c apply).
-function Project:after_shown(opponent, pool, edit, replace_shown)
-    local before = self:disc_pool_capped(opponent, pool)
-    if replace_shown then before = self.pools.scaled(before) or before end
-    local listed = {}
-    for card, weight in pairs(edit or {}) do
-        if math.type(card) == "integer" then listed[card] = capped(weight) end
-    end
-    return self.pools.apply(before, listed, edit and edit.replace == true, pool == "deck")
-end
-
--- A shown pool written so that the game's scaling to 2048 gives it back: the weights times what they need, the
--- largest ones first when a share is not exact. `pool` itself when the game would not scale it. Every weight is
--- kept in the game's 16 bits (tables.c read_pool, 0xFFFF): a padded one past that would be read smaller, and the
--- pool would not deal what was shown.
-function Project:padded(pool)
-    local total = 0
-    for _, weight in pairs(pool) do total = total + weight end
-    if total == 0 or total >= 2048 then return pool end
-    local factor, out = 2048 // total, {}
-    for card, weight in pairs(pool) do out[card] = capped(weight * factor) end
-    -- What is left over goes to the largest weights (the game's shares round down, then by remainder).
-    local left = 2048 - total * factor
-    for _, card in ipairs(self:cards_of(pool)) do
-        if left == 0 then break end
-        out[card] = out[card] + 1
-        left = left - 1
-    end
-    return out
-end
-
--- What the file is to have of a pool: an edit that, applied after what the file has before it, deals exactly what
--- the screen shows; with the cards the disc lacks as the file had them. nil when there is nothing of it.
-function Project:written_edit(opponent, pool)
-    local kept, shown = self:kept_cards(opponent, pool), self:pool(opponent, pool)
-    local _, replace_shown = self:shown_pool(opponent, pool)
-    -- The file's entries before this pool's last one stay in the file (Save keeps them), so a pool they left
-    -- scaled is scaled before what is written now.
-    local saved = self.drop_written[key_of(opponent, pool)]
-    if saved and saved.replace == true then replace_shown = true end
-    local edit = self:drop_edit(opponent, pool) or (next(kept) and {} or nil)
-    -- After an entry before this one applied to the pool, the game deals from what that left, not from the disc:
-    -- the shortest edit, made against the disc, would not give the shown weights back. So the shown pool is then
-    -- written whole, scaled up first so that the game's scaling to 2048 gives it back (a deck too: a deck edit is
-    -- a pool edit like the drops', refused whole when it leaves under 14 cards, which the warning says).
-    if edit and replace_shown then
-        edit = {replace = true}
-        for card, weight in pairs(self:padded(shown)) do edit[card] = capped(weight) end
-    end
-    if not edit then return nil end
-    for card, weight in pairs(kept) do edit[card] = weight end
+    local base = self:file_pool(opponent, pool, true)
+    local edit, replace = self.pools.edit_for(base, self:shown_pool(opponent, pool), pool == "deck")
+    if edit and replace then edit.replace = true end
     return edit
 end
 
--- This pool's edit, rewritten to say what the pool now is: {} takes away what the file had of it.
+-- What the file is to have of a pool: that edit, with the cards the disc lacks as the file gives them (the mod's own
+-- cards, which the game may know by name: tables.c read_pool, Cards_Named). {} for nothing. One that only the others'
+-- entries give is still theirs, its weight going with the rest of the pool's, but a "replace" has to have it too; and
+-- one of theirs that the opponent's own entry took out stays out.
+function Project:written_edit(opponent, pool)
+    local edit = self:drop_edit(opponent, pool) or {}
+    local now = self:unknown_cards(opponent, pool)
+    for card, each in pairs(now) do
+        if each.own or edit.replace then edit[card] = each.weight end
+    end
+    if not edit.replace then
+        for card in pairs(self:unknown_cards(opponent, pool, true)) do
+            if not now[card] then edit[card] = 0 end
+        end
+    end
+    return edit
+end
+
+-- What Save is to write of a pool after the screen changed it: nothing when it is what the file makes of it. A fixed
+-- deck the game uses is kept as written.
 function Project:settle(opponent, pool)
-    local key, had = key_of(opponent, pool), self.drop_written[key]
-    if self:pool_read_only(opponent, pool) then
-        self.drop_pools[key] = nil -- a fixed deck the game uses is kept as written
-        return
-    end
-    local edit = self:written_edit(opponent, pool)
-    if not edit or (had and self.pools.same(edit, had)) then
-        self.drop_pools[key] = nil
-        return
-    end
-    self.drop_pools[key] = edit
+    local key = key_of(opponent, pool)
+    local same = self:pool_read_only(opponent, pool) or
+        self.pools.same(self:shown_pool(opponent, pool), self:pool_state(opponent, pool).file)
+    self.drop_pools[key] = not same and self:written_edit(opponent, pool) or nil
 end
 
 function Project:set_weight(opponent, pool, card, weight)
     if self:pool_read_only(opponent, pool) then return end
-    local edit = {}
-    for kept, kept_weight in pairs(self:kept_cards(opponent, pool)) do edit[kept] = kept_weight end
-    for each, each_weight in pairs(self:edits(opponent)[pool] or {}) do
-        if math.type(each) == "integer" then edit[each] = each_weight end
-    end
-    edit[card] = weight -- the screen's weight over the pool now
-    -- A pool the file's entries left scaled (an entry before them replaced) stays so for the next edit: the
-    -- edit written for it is judged against that.
-    self:edits(opponent)[pool] = edit
+    self:pool_state(opponent, pool).listed[card] = weight
     self:settle(opponent, pool)
 end
 
@@ -3148,16 +3151,14 @@ function Project:take_out(opponent, pool, card)
     self:set_weight(opponent, pool, card, 0)
 end
 
--- The pool back as the disc has it.
+-- The pool back as the disc has it. The cards the disc lacks are not the screen's to take away: they stay as the file
+-- has them. Where an entry that is not the opponent's own changes the pool, the disc's has to be written, and the game
+-- scales what it reads to 2048.
 function Project:reset_pool(opponent, pool)
-    -- The cards the disc lacks are not the screen's to take away: they stay as the file has them.
-    local edit, kept = {}, self:kept_cards(opponent, pool)
-    for card, weight in pairs(kept) do edit[card] = weight end
-    local previous = self:edits(opponent)[pool]
-    if next(edit) == nil and previous and previous.replace_shown then
-        edit.replace_shown = true -- the file's entries before it stay, and they scale first
-    end
-    self:edits(opponent)[pool] = next(edit) and edit or nil
+    if self:pool_read_only(opponent, pool) then return end
+    local state, disc = self:pool_state(opponent, pool), self:disc_pool_capped(opponent, pool)
+    if not self.pools.same(self:file_pool(opponent, pool, true), disc) then disc = self.pools.scaled(disc) or disc end
+    state.from, state.listed = disc, {}
     self:settle(opponent, pool)
 end
 
@@ -3169,22 +3170,22 @@ local function pool_spelling(name)
     end
 end
 
--- The pools of a pool body, as the game reads one: {card = weight, replace =}. nil when it is not a pool the
--- editor can show (not an object). A card the disc lacks is kept under its name (the game may know it:
--- tables.c read_pool, Cards_Named), a weight the game cannot use is left out.
-function Project:read_pool(opponent, pool, body)
-    if type(body) ~= "table" then return nil end
-    local edit = {}
-    if body.replace == true then edit.replace = true end
-    for card, weight in pairs(body) do
-        if card ~= "replace" and math.type(weight) == "integer" and weight >= 0 then
-            local kept = capped(weight) -- the game's weights are 16 bits (tables.c read_pool, 0xFFFF)
-            if math.type(card) == "integer" then edit[card] = kept -- a card by its number
-            else
-                local id = self:number_of(card)
-                if id then edit[id] = kept
-                elseif is_text(card) then edit[card] = kept end
-            end
+-- One pool of the file as the game reads it: {[card] = weight, replace =}, nil when it is not an object. A card it
+-- has twice has its last weight. A card the disc lacks is kept under its name (the game may know it: tables.c
+-- read_pool, Cards_Named), a weight the game cannot use is left out.
+function Project:read_pool(body)
+    if not is_object(body) then return nil end
+    local edit, members = {}, {}
+    if is_true(body.replace) then edit.replace = true end
+    if getmetatable(body) then members = self:members_in_order(body)
+    else
+        for card, weight in pairs(body) do members[#members + 1] = {card, weight} end -- a script's table
+    end
+    for _, member in ipairs(members) do
+        local card, weight = member[1], member[2]
+        if card ~= "replace" and card ~= "fixed" and math.type(weight) == "integer" and weight >= 0 then
+            local id = math.type(card) == "integer" and card or self:number_of(card)
+            if id or is_text(card) then edit[id or card] = capped(weight) end
         end
     end
     return edit
@@ -3198,25 +3199,38 @@ end
 -- card = copies}, which is the whole 40 cards and is kept as written (read-only here). A "decks" that names a
 -- file is not read either, as in the FM Editor: its table stays a name.
 function Project:read_drops(drops)
-    if type(drops) ~= "table" then return end
+    if not is_object(drops) then return end
     -- In the file's order, as the game reads it: Json keeps the members' order (json.c parse_container), and yfm
-    -- gives it to Lua in the table's metatable (names_in_order).
-    for _, name in ipairs(self:names_in_order(drops)) do
-        local pools = drops[name]
+    -- gives it to Lua in the table's metatable (members_in_order).
+    for _, member in ipairs(self:members_in_order(drops)) do
+        local name, value = member[1], member[2]
         local opponents = self:opponents_of(name)
-        if type(pools) == "table" then
-            -- The pools in the file's order too: two spellings of one pool ("pow" and "S/A-POW") apply one
-            -- after the other, as the game applies them.
-            for _, pool_name in ipairs(self:names_in_order(pools)) do
-                local body = pools[pool_name]
-                local pool = pool_spelling(pool_name)
-                for _, opponent in ipairs(opponents) do
-                    local edit = pool and self:read_pool(opponent, pool, body)
-                    if edit then self:apply_drop(opponent, pool, edit) end
-                end
+        -- The pools in the file's order too: two spellings of one pool ("pow" and "S/A-POW") apply one after the
+        -- other, as the game applies them.
+        local pools, rest = {}, not is_object(value)
+        for _, each in ipairs(not rest and #opponents > 0 and self:members_in_order(value) or {}) do
+            local pool = pool_spelling(each[1])
+            if pool then pools[#pools + 1] = {pool, self:read_pool(each[2])} else rest = true end
+        end
+        for _, opponent in ipairs(opponents) do
+            local entry = self:read_key(opponent, "drops", name)
+            entry.rest, entry.plain = rest, not is_object(value)
+            for _, each in ipairs(pools) do
+                local edits = entry.pools[each[1]] or {}
+                entry.pools[each[1]] = edits
+                edits[#edits + 1] = each[2]
             end
         end
     end
+end
+
+-- An opponent's entry under a name of the file's "drops" or "decks". This reader is the only place that decides whose
+-- an entry is: Save hands C the names, and C looks for those texts and no others.
+function Project:read_key(opponent, table_, name)
+    local entries = self:entries_of(table_, opponent)
+    local entry = {key = type(name) == "string" and name or nil, own = letters(name) ~= "all", pools = {}, rest = false}
+    entries[#entries + 1] = entry
+    return entry
 end
 
 -- A table's names in the order the game reads them: the file's, first to last (Json_At walks the members as the
@@ -3251,6 +3265,24 @@ function Project:names_in_order(table_)
     return names
 end
 
+-- A table's members in the order the game reads them, {{name, value}, ...}: those of a name the file has twice too
+-- (`__again`, editor_data.c push_json), where the table itself has the first one's value.
+function Project:members_in_order(table_)
+    local meta = getmetatable(table_)
+    local order, again = type(meta) == "table" and meta.__order, type(meta) == "table" and meta.__again
+    local out = {}
+    if type(order) ~= "table" or type(again) ~= "table" or next(again) == nil then
+        for _, name in ipairs(self:names_in_order(table_)) do out[#out + 1] = {name, table_[name]} end
+        return out
+    end
+    for at, name in ipairs(order) do
+        local value = again[at]
+        if value == nil then value = table_[name] end
+        out[#out + 1] = {name, value}
+    end
+    return out
+end
+
 -- Whether a "fixed" member is one the game reads: true, false or a number (tables.c read_deck_entry). One it is
 -- not (a null, a text) drops the whole entry, its cards too, so the editor applies nothing of it either.
 function Project:fixed_read(entry)
@@ -3261,43 +3293,38 @@ end
 
 -- The manifest's "decks": each opponent's deck, as the loader reads it, in the file's order.
 function Project:read_decks(decks)
-    if type(decks) ~= "table" then return end
-    for _, name in ipairs(self:names_in_order(decks)) do
-        local entry = decks[name]
-        local opponents = self:opponents_of(name)
-        if type(entry) == "table" then
-            -- A "fixed" member, true or not, is a fixed deck entry (tables.c read_deck_entry), read by
-            -- read_fixed_deck or, when the game does not use it, as the weighted pool the game deals from instead.
-            -- One the game does not read at all is no entry: its cards are not applied.
-            local fixed = self:is_fixed_deck(entry)
-            for _, opponent in ipairs(opponents) do
-                if not self:fixed_read(entry) then
-                    -- The game drops the whole entry (tables.c read_deck_entry returns): nothing of it is
-                    -- applied, and nothing read before it is taken away (Tables_FixedDeck keeps the latest
-                    -- fixed deck it read). The screen says why, of the entry: only when it is the entry
-                    -- the opponent's fixed deck is (a later one, read, is the one the game has).
-                    if self.fixed[opponent] == nil then self.fixed_entry[opponent] = entry end
-                elseif fixed then
-                    -- The whole deck, by copies: not a pool the screen weighs. Kept as written (the screen shows it,
-                    -- read-only, when the game uses it, and says why not when it does not).
-                    self.fixed[opponent] = true
-                    self.fixed_entry[opponent] = entry
-                    if self:fixed_why_of(entry) == nil then
-                        self.fixed_used_entry[opponent] = entry
-                        self.fixed_cards[opponent] = self:fixed_deck(entry)
-                        -- read_deck_entry reads the fixed deck instead of its pool: nothing of the entry is weights.
-                    elseif entry.fixed == true or (math.type(entry.fixed) == "integer" and entry.fixed ~= 0) then
-                        -- read_fixed_deck left it out (not 40 cards): the whole entry has no effect, and the fixed
-                        -- deck read before it stays the game's (Tables_FixedDeck keeps the latest).
-                    else
-                        -- "fixed": false (or 0): read_deck_entry reads the entry as a weighted pool.
-                        local edit = self:read_pool(opponent, "deck", entry)
-                        if edit then self:apply_drop(opponent, "deck", edit) end
-                    end
-                else
-                    local edit = self:read_pool(opponent, "deck", entry)
-                    if edit then self:apply_drop(opponent, "deck", edit) end
-                end
+    if not is_object(decks) then return end
+    for _, member in ipairs(self:members_in_order(decks)) do
+        local name, raw = member[1], member[2]
+        -- A "fixed" deck is read by read_fixed_deck and is no weights, be it one the game uses or not; with "fixed":
+        -- false (or 0) it is the weighted pool the game deals from, and one the game cannot read (fixed_read) is no
+        -- entry at all.
+        local weighted = is_object(raw) and self:fixed_read(raw) and not is_true(raw.fixed)
+        local edit = weighted and self:read_pool(raw)
+        for _, opponent in ipairs(self:opponents_of(name)) do
+            local entry = self:read_key(opponent, "decks", name)
+            entry.raw = is_object(raw) and raw or nil
+            if edit then entry.pools.deck = {edit} end
+        end
+    end
+    for opponent in pairs(self.pool_entries.decks) do self:read_fixed(opponent) end
+end
+
+-- What the file's deck entries say of an opponent's fixed deck: `fixed_used_entry` the one the game deals (the latest
+-- it read: Tables_FixedDeck; a later weighted one does not unset it), and `fixed_entry` the one the screen speaks of.
+function Project:read_fixed(opponent)
+    self.fixed[opponent], self.fixed_entry[opponent] = nil, nil
+    self.fixed_used_entry[opponent], self.fixed_cards[opponent] = nil, nil
+    for _, entry in ipairs(self:entries_of("decks", opponent)) do
+        local raw = entry.raw
+        if raw and not self:fixed_read(raw) then
+            -- The game drops the whole entry, and nothing read before it is taken away: the screen says why only when
+            -- the opponent has no fixed deck that was read.
+            if self.fixed[opponent] == nil then self.fixed_entry[opponent] = raw end
+        elseif raw and self:is_fixed_deck(raw) then
+            self.fixed[opponent], self.fixed_entry[opponent] = true, raw
+            if self:fixed_why_of(raw) == nil then
+                self.fixed_used_entry[opponent], self.fixed_cards[opponent] = raw, self:fixed_deck(raw)
             end
         end
     end
@@ -3308,10 +3335,10 @@ end
 -- shows only the cards with copies), while the game adds it to the 40 it checks.
 function Project:fixed_deck(entry)
     local out = {}
-    for card, copies in pairs(entry) do
-        if card ~= "fixed" and card ~= "replace" and math.type(copies) == "integer" and copies >= 1 and copies <= 40 then
-            local id = math.type(card) == "integer" and card or self:number_of(card)
-            if id and id >= 1 and id <= self.game.count then out[id] = copies end
+    for _, each in ipairs(self:fixed_copies(entry)) do
+        local card, copies = each[1], each[2]
+        if copies > 0 and math.type(card) == "integer" and card >= 1 and card <= self.game.count then
+            out[card] = (out[card] or 0) + copies
         end
     end
     return out
@@ -3328,52 +3355,101 @@ function Project:opponents_of(name)
     return out
 end
 
--- One pool's entry applied over what the file had before it, as the loader applies it.
-function Project:apply_drop(opponent, pool, edit)
-    local before, previous = self:pool(opponent, pool), self:edits(opponent)[pool]
-    local listed = {}
-    for card, weight in pairs(edit) do
-        if math.type(card) == "integer" then listed[card] = weight end
+-- The names the file has for an opponent: `own` its own entries', `also` the others' that reach it.
+function Project:entry_names(table_, opponent)
+    local own, also = {}, {}
+    for _, entry in ipairs(self:entries_of(table_, opponent)) do
+        local list = entry.own and own or also
+        list[#list + 1] = entry.key
     end
-    local key = key_of(opponent, pool)
-    self.file_edits[key] = self.file_edits[key] or {}
-    self.file_edits[key][#self.file_edits[key] + 1] = edit
-    local after = self.pools.apply(before, listed, edit.replace, pool == "deck")
-    if not after then return end -- the port refuses it and keeps the pool as it was
-    -- What the loader made of the pool so far, and the cards it could not name, kept for the file. The pool's
-    -- own cards are not the edit's: a later entry lists over them as it lists over the disc's.
-    local now = {shown = after}
-    if edit.replace == true or (previous and previous.replace_shown) then now.replace_shown = true end
-    for card, weight in pairs(edit) do
-        local id = type(card) == "string" and card ~= "replace" and self:number_of(card)
-        if not id and type(card) == "string" and card ~= "replace" then now[card] = weight end
+    return own, also
+end
+
+-- The place of the last of an opponent's own entries, where Save writes its edits (nil: a new one), and whether an
+-- entry of the others comes after it, so that Save moves it to the end.
+function Project:last_own(table_, opponent)
+    local last, moves
+    for at, entry in ipairs(self:entries_of(table_, opponent)) do
+        if entry.own then last, moves = at, false elseif last then moves = true end
     end
-    if previous then
-        for card, weight in pairs(previous) do
-            if type(card) == "string" and card ~= "replace" and card ~= "shown" and card ~= "replace_shown" and
-                now[card] == nil then
-                now[card] = weight
+    return last, moves
+end
+
+-- The pool edits Save hands C, {{opponent =, pool =, body =, own = {names}, also = {names}}, ...}. An entry that moves
+-- past the others' takes its other pools along, which were applied before them: those are written as they are shown.
+function Project:pool_edits()
+    local out = {}
+    if next(self.drop_pools) == nil then return out end
+    for opponent = 1, self:opponents() do
+        for _, table_ in ipairs({"drops", "decks"}) do
+            local bodies, any = {}, false
+            for pool in pairs(TABLE_OF) do
+                if TABLE_OF[pool] == table_ then
+                    bodies[pool] = self.drop_pools[key_of(opponent, pool)]
+                    any = any or bodies[pool] ~= nil
+                end
+            end
+            local last, moves = self:last_own(table_, opponent)
+            if any and moves then
+                for pool, edits in pairs(self:entries_of(table_, opponent)[last].pools) do
+                    if #edits > 0 then bodies[pool] = bodies[pool] or self:written_edit(opponent, pool) end
+                end
+            end
+            local own, also = self:entry_names(table_, opponent)
+            for _, pool in ipairs({"pow", "bcd", "tec", "deck"}) do
+                if bodies[pool] then
+                    out[#out + 1] = {opponent = opponent, pool = pool, body = bodies[pool], own = own, also = also}
+                end
             end
         end
     end
-    self:edits(opponent)[pool] = now
-    if self.drop_written[key] == nil then
-        -- What the file made of this pool, from the disc: what Save writes back only if the screen changed it.
-        self.drop_written[key] = self:written_edit(opponent, pool)
+    return out
+end
+
+-- The file has the pool edits now: its entries are what C made of them (mod_project.c add_table), and each pool is
+-- what they make of it.
+function Project:pools_saved(edits)
+    local tables = {}
+    for _, edit in ipairs(edits) do
+        local table_ = TABLE_OF[edit.pool]
+        local key = key_of(edit.opponent, table_)
+        tables[key] = tables[key] or {name = table_, opponent = edit.opponent, bodies = {}}
+        tables[key].bodies[edit.pool] = edit.body
     end
+    for _, each in pairs(tables) do
+        local entries = self:entries_of(each.name, each.opponent)
+        local last, moves = self:last_own(each.name, each.opponent)
+        local keeper = last and entries[last] or self:read_key(each.opponent, each.name, self:opponent_name(each.opponent))
+        local stay, kept = {}, false
+        for _, entry in ipairs(entries) do
+            if entry.own then
+                local taken = each.name == "decks" or not last
+                for pool, body in pairs(each.bodies) do
+                    taken = taken or entry.pools[pool] ~= nil
+                    entry.pools[pool] = entry == keeper and next(body) ~= nil and {body} or nil
+                end
+                -- A deck's entry is its pool; a value that was no object is gone once there are pools in its place.
+                local empty = next(entry.pools) == nil
+                if each.name == "decks" then entry.raw = not empty and entry.pools.deck[1] or nil end
+                if entry.plain and not empty then entry.rest, entry.plain = false, false end
+                if empty and not entry.rest and taken then entry = nil end
+            end
+            if entry == keeper then kept = true end
+            if entry and not (entry == keeper and moves) then stay[#stay + 1] = entry end
+        end
+        if moves and kept then stay[#stay + 1] = keeper end
+        self.pool_entries[each.name][each.opponent] = stay
+        if each.name == "decks" then self:read_fixed(each.opponent) end
+    end
+    -- Every pool is read anew, those not written too: a weight the game refused is not in the file, and is forgotten.
+    self.pool_states, self.drop_pools = {}, {}
 end
 
 -- Writes the cards, drops, fusions, equips, rituals and duelists changed since the mod was opened
 -- or saved: true, or nil and why.
 function Project:save(write)
-    local cards, drops = {}, {}
+    local cards, drops = {}, self:pool_edits()
     for id in pairs(self.touched) do cards[id] = self:fields(id) end
-    for key, edit in pairs(self.drop_pools) do
-        local opponent, pool = key:match("^(%d+)/(%a+)$")
-        opponent = tonumber(opponent)
-        drops[opponent] = drops[opponent] or {}
-        drops[opponent][pool] = edit
-    end
     local fusions = self:fusion_edits()
     local equips, why_equips = self:equip_edits()
     if not equips then return nil, why_equips end
@@ -3381,11 +3457,8 @@ function Project:save(write)
     local ok, why = write(self.folder, self.is_new and self.name or nil, cards, drops, fusions, equips, rituals,
                         self:duelist_value())
     if not ok then return nil, why end
-    self.touched, self.written, self.is_new, self.drop_pools = {}, {}, false, {}
-    for key in pairs(self.drop_written) do
-        local opponent, pool = key:match("^(%d+)/(%a+)$")
-        self.drop_written[key] = self:written_edit(tonumber(opponent), pool)
-    end
+    self.touched, self.written, self.is_new = {}, {}, false
+    self:pools_saved(drops)
     self:fusion_saved(fusions)
     self:equip_saved()
     self:ritual_saved(rituals)
