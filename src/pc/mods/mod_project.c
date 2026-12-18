@@ -736,6 +736,82 @@ static int add_equips(JsonText *out, int *first, const JsonValue *value, const M
     return 1;
 }
 
+/* --- rituals --------------------------------------------------------------- */
+
+static int rituals_edited(const ModProject *project)
+{
+    return project->ritual_count > 0;
+}
+
+/* One entry the editor set, as the game reads it: its card and the rest of the
+ * entry, every key of it (a body the editor made from what the screen has). A
+ * gate the body has is written as it is, after the card. */
+static void add_ritual_rule(JsonText *out, int *first, const ModProjectRitual *edit, const JsonValue *body)
+{
+    const JsonValue *member;
+    add_comma(out, first);
+    JsonText_Add(out, "{\"card\": ");
+    JsonText_Number(out, edit->card);
+    for (member = Json_At(body, 0); member; member = Json_Next(member)) {
+        int first_member = 1;
+        JsonText_Add(out, ", ");
+        add_member(out, &first_member, Json_Name(member) ? Json_Name(member) : "", member);
+    }
+    JsonText_Add(out, "}");
+}
+
+/* The "rituals" list: every old entry as it was, less the own entries the
+ * editor's rules name (own_at, the script's: the place in this list of the
+ * entry the editor wrote), then one entry per rule the script gives, at the
+ * end (the game reads the last entry of a card, Tables_RitualRule). A rule
+ * with an empty body is a removal: nothing is written in its place. 0 when
+ * there is nothing to write (no old list and no edit). `bodies` is one parsed
+ * body per ritual edit. */
+static int add_rituals(JsonText *out, int *first, const JsonValue *value, const ModProject *project,
+                       JsonDocument *const *bodies)
+{
+    JsonText text = {0};
+    const JsonValue *entry;
+    int inner = 1, i, any = 0, at = 0;
+    const JsonValue *rules = Json_TypeOf(value) == JSON_ARRAY ? value : NULL;
+    JsonText_Add(&text, "[");
+    for (entry = Json_At(rules, 0); entry; entry = Json_Next(entry)) {
+        int own = 0;
+        at++;
+        for (i = 0; i < project->ritual_count; i++) own = own || project->rituals[i].own_at == at;
+        if (own) {
+            /* The editor's own entry of a card it edited: written at the end
+             * instead (or not at all, when nothing is left of it). */
+            any = 1; /* its list stays, even when nothing is written in it */
+            continue;
+        }
+        /* Not one the editor wrote (or one it no longer has): as it was, byte for byte. */
+        add_element(&text, &inner, entry);
+        any = 1;
+    }
+    for (i = 0; i < project->ritual_count; i++) {
+        /* Nothing left of the rule: its own entry is gone, and no entry takes its place. */
+        if (Json_Count(Json_Root(bodies[i])) == 0) continue;
+        add_ritual_rule(&text, &inner, &project->rituals[i], Json_Root(bodies[i]));
+        any = 1;
+    }
+    JsonText_Add(&text, "]");
+    if (text.failed) out->failed = 1;
+    if (!value && !any) {
+        JsonText_Free(&text);
+        return 0;
+    }
+    add_comma(out, first);
+    JsonText_String(out, "rituals");
+    JsonText_Add(out, ": ");
+    JsonText_Add(out, text.text ? text.text : "[]");
+    /* A list whose building ran out of memory is short, not empty: the merge fails on it rather
+     * than writing what is left. */
+    if (text.failed) out->failed = 1;
+    JsonText_Free(&text);
+    return 1;
+}
+
 /* The tables the editor changed that the file does not have. */
 static void add_missing_tables(JsonText *out, int *first, const ModProject *project, int *present,
                                JsonDocument *const *bodies)
@@ -750,7 +826,8 @@ static void add_missing_tables(JsonText *out, int *first, const ModProject *proj
 
 int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, char *why, size_t why_size)
 {
-    JsonDocument *old_doc = NULL, *merged_doc = NULL, **docs = NULL, **bodies = NULL, **equip_docs = NULL;
+    JsonDocument *old_doc = NULL, *merged_doc = NULL, **docs = NULL, **bodies = NULL;
+    JsonDocument **equip_docs = NULL, **ritual_bodies = NULL;
     const JsonValue *root = NULL, *cards = NULL, *member;
     Entry *entries = NULL;
     Item *items = NULL;
@@ -759,15 +836,35 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     int count = project && project->count > 0 ? project->count : 0;
     int pool_count = project && project->pool_count > 0 ? project->pool_count : 0;
     int equip_count = project && project->equip_count > 0 ? project->equip_count : 0;
+    int ritual_count = project && project->ritual_count > 0 ? project->ritual_count : 0;
     int entry_count = 0, item_count = 0, i, j, has_cards = 0, ok = 0, first, any_fields = 0;
-    int fusions_present = 0, equips_present = 0;
+    int fusions_present = 0, equips_present = 0, rituals_present = 0;
     int tables_present[TABLE_COUNT] = { 0, 0 }, tables_exist[TABLE_COUNT] = { 0, 0 };
 
     if (!project || !out) return fail(why, why_size, "no project");
     docs = calloc((size_t)(count > 0 ? count : 1), sizeof *docs);
     bodies = calloc((size_t)(pool_count > 0 ? pool_count : 1), sizeof *bodies);
     equip_docs = calloc((size_t)(equip_count > 0 ? equip_count : 1), sizeof *equip_docs);
-    if (!docs || !bodies || !equip_docs) { fail(why, why_size, "out of memory"); goto done; }
+    ritual_bodies = calloc((size_t)(ritual_count > 0 ? ritual_count : 1), sizeof *ritual_bodies);
+    if (!docs || !bodies || !equip_docs || !ritual_bodies) { fail(why, why_size, "out of memory"); goto done; }
+    for (i = 0; i < ritual_count; i++) {
+        const char *body = project->rituals[i].body ? project->rituals[i].body : "{}";
+        if (project->rituals[i].card < 1) {
+            fail(why, why_size, "a ritual rule has no card");
+            goto done;
+        }
+        ritual_bodies[i] = Json_Parse(body, error, sizeof error);
+        if (!ritual_bodies[i]) {
+            snprintf(message, sizeof message, "ritual %d's body: %s", project->rituals[i].card, error);
+            fail(why, why_size, message);
+            goto done;
+        }
+        if (Json_TypeOf(Json_Root(ritual_bodies[i])) != JSON_OBJECT) {
+            snprintf(message, sizeof message, "ritual %d's body is not an object", project->rituals[i].card);
+            fail(why, why_size, message);
+            goto done;
+        }
+    }
     for (i = 0; i < pool_count; i++) {
         const char *body = project->pools[i].body ? project->pools[i].body : "{}";
         bodies[i] = Json_Parse(body, error, sizeof error);
@@ -928,6 +1025,23 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
                 } else {
                     add_equips(&compact, &first, member, project, equip_docs);
                 }
+            } else if (name && strcmp(name, "rituals") == 0 && !rituals_present && first_named(root, member)) {
+                /* The editor's ritual edits go here; a second "rituals" is kept as it is. */
+                rituals_present = 1;
+                if (Json_TypeOf(member) == JSON_STRING) {
+                    if (rituals_edited(project)) {
+                        snprintf(message, sizeof message, "mod.json: \"rituals\" names a file (%s)",
+                                 Json_String(member, ""));
+                        fail(why, why_size, message);
+                        goto done;
+                    }
+                    add_member(&compact, &first, name, member);
+                } else if (Json_TypeOf(member) != JSON_ARRAY) {
+                    fail(why, why_size, "mod.json: \"rituals\" is not a list");
+                    goto done;
+                } else {
+                    add_rituals(&compact, &first, member, project, ritual_bodies);
+                }
             } else if (name && strcmp(name, "name") == 0 && project->name) {
                 add_string_member(&compact, &first, "name", project->name);
             } else if (name && table_of(name) >= 0 && !tables_present[table_of(name)] &&
@@ -966,6 +1080,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
          * still leaves no place for them. */
         if (fusion_edited(project) && !fusions_present) add_fusions(&compact, &first, NULL, project);
         if (equips_edited(project) && !equips_present) add_equips(&compact, &first, NULL, project, equip_docs);
+        if (rituals_edited(project) && !rituals_present) add_rituals(&compact, &first, NULL, project, ritual_bodies);
     } else {
         add_string_member(&compact, &first, "id", project->id ? project->id : "");
         add_string_member(&compact, &first, "name", project->name ? project->name : "");
@@ -979,6 +1094,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         }
         if (fusion_edited(project)) add_fusions(&compact, &first, NULL, project);
         if (equips_edited(project)) add_equips(&compact, &first, NULL, project, equip_docs);
+        if (rituals_edited(project)) add_rituals(&compact, &first, NULL, project, ritual_bodies);
     }
     JsonText_Add(&compact, "}");
     if (compact.failed) { fail(why, why_size, "out of memory"); goto done; }
@@ -1001,9 +1117,13 @@ done:
     for (i = 0; i < equip_count; i++) {
         if (equip_docs && equip_docs[i]) Json_Free(equip_docs[i]);
     }
+    for (i = 0; i < ritual_count; i++) {
+        if (ritual_bodies && ritual_bodies[i]) Json_Free(ritual_bodies[i]);
+    }
     free(docs);
     free(bodies);
     free(equip_docs);
+    free(ritual_bodies);
     free(entries);
     free(items);
     return ok;

@@ -29,6 +29,17 @@ typedef struct ModProjectFusion { int a, b, result; } ModProjectFusion;
  * script decides it: the entry at that place is the one it reads as its own. */
 typedef struct ModProjectEquip { int card; int present; const char *body; int own_at; } ModProjectEquip;
 
+/* One ritual rule the editor set, as the game reads a "rituals" entry (tables.c read_rituals): `card` the
+ * ritual card, `body` the entry's other members as JSON object text (what tributes it takes, from where, and
+ * what it summons), which is written as it is -- every key the entry had, none left out. A `card` of 0 is
+ * the same as none. */
+typedef struct ModProjectRitual {
+    int card;
+    const char *body;
+    int own_at; /* the place of the editor's own entry in the old "rituals" list, 0 for none: it is
+                   not written again, the new one is written at the end instead */
+} ModProjectRitual;
+
 typedef struct ModProject {
     const char *id, *name;            /* written first when `old` is NULL; `name` also replaces the old one when
                                         not NULL */
@@ -46,6 +57,8 @@ typedef struct ModProject {
     int fusion_removed_count;        /* how many there are */
     const ModProjectEquip *equips;    /* no card twice; may be NULL when equip_count is 0 */
     int equip_count;
+    const ModProjectRitual *rituals; /* no ritual card twice; may be NULL when ritual_count is 0 */
+    int ritual_count;
 } ModProject;
 
 /* The new mod.json in `out`, laid out by JsonText_Value (indent 0) and ended with a newline: 1, or 0 with why in

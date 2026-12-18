@@ -26,6 +26,12 @@ each opens what the other saved.
   a new rule: **First card**, **Second card** and **Result card** open a picker (a search and the disc's cards it
   finds), and **Add fusion** sets the pair. **Take out** forbids the chosen pair, **As on the disc** puts it back as
   the disc has it; a pair taken out that the disc does not fuse leaves the list, and nothing is chosen any more.
+- **The rituals**, under the Rituals button: the disc's ritual table with the mod's rules over it, as one list
+  (the ritual card and what it summons, "taken away" for a ritual the mod removes, "mod" for one it changed), with
+  a search by card name or number. Pick one: below, its three tributes (**Tribute 1-3**) and its **Result** open a
+  picker, **Take out** takes the ritual away (`"result": null`), **As on the disc** puts the file's rules back to
+  what the disc has. A tribute with conditions (`{"type": "Dragon"}`) is shown as it reads ("Dragon, max level
+  4"), kept as it is, and left read-only: the line under the list says "edit conditions in mod.json".
 - **Save** writes the mod. **Play it** saves, turns the mod on and restarts the game with it.
 - **The decks**, under the Decks button: the same screen as the drops, with the deck alone (the pool the game deals an
   opponent's 40 cards from). Its cards are shown by weight with their chance; a weight edit or **Add a card** writes
@@ -47,8 +53,8 @@ each opens what the other saved.
   something is not saved.
 
 Saving changes only what this editor knows of a mod: those fields of its `"replace"` entries, the pools the Drops
-screen changed, and the fusion rules the Fusions screen changed. Every other key, entry and file of the mod stays as it
-was. Comments in a `mod.json` written by hand are lost, as with the FM Editor.
+screen changed, the fusion rules the Fusions screen changed, and the ritual rules the Rituals screen changed.
+Every other key, entry and file of the mod stays as it was. Comments in a `mod.json` written by hand are lost, as with the FM Editor.
 
 ## The Fusions tab
 
@@ -163,6 +169,85 @@ equip 301 (Legendary Sword) played on:
 
 With the mod the added pairing raises ATK by the disc's +500 and the taken-out one does not; without it, the reverse.
 
+## The Rituals tab
+
+What it does, and what it writes:
+
+- It shows the disc's ritual table (what the game summons for a ritual card) with the mod's `"rituals"` entries
+  applied over it, in the order the game applies them (`src/pc/cards/tables.c` `read_rituals`): each entry is
+  `{"card": R}` and a body -- `"tributes"` (one to five cards or condition objects), `"tributes_from"`
+  (`"field"`, `"hand"` or `"both"`), `"result"` (a card, or `null` to take the ritual away), or `"setting"`/`"value"`
+  to switch it. The game reads the entries from the end, so the latest one of a ritual card wins (`Tables_Ritual`):
+  the screen shows the latest one not under a setting, marked "mod" when it is the mod's.
+- The disc's table is read as `Duel_CheckRitual` reads it (`src/pc/cards/disc_rituals.c`): five halfwords a record
+  (ritual, three tributes, result) until a ritual id of 0, every record kept. The disc's own table lookup is the
+  first record of a ritual, while the duel answers with the last one -- so a ritual the disc has twice is shown as
+  its first record, as the table has it.
+- **Result** writes every tribute and the result back with the new one (`"tributes": [...], "result": C`); a tribute
+  picked replaces that place of the list, and the others are kept as they were (a condition object too).
+- **Take out** writes `{"card": R, "result": null}` (the game notes it removed), and nothing else of the body: the
+  game reads the result first. Once the file has that entry, a second Take out writes nothing new -- what the file
+  already says is not written again.
+- The file's entries stay as they are, and Save writes one own entry per ritual after the others, with no
+  `"setting"` or `"value"`: the recipe the screen shows, as the old own entry and the screen merged it. A rule with
+  nothing left is no write at all: the own entry it replaces is simply removed, not written as a take-out.
+  **As on the disc** writes the disc's recipe as that own entry. On a ritual only the mod has it lets go of it: the
+  row goes, and nothing is written when no other entry answers the card; when an older entry still answers it, the
+  own entry is a take-out (`"result": null`) after the entries the file keeps, and the row shows as removed.
+- **What counts as the own entry** (the entry the editor wrote, which a Save replaces or removes) is decided by
+  `editor/project.lua` alone, and it hands its real 1-based place in the file's `"rituals"` list to the C writer as
+  `own_at` (0 for none): `src/pc/mods/mod_project.c` leaves out exactly that item and keeps every other entry byte
+  for byte. An entry is the own one only if all of these hold:
+  - its keys, duplicates included (the `__order` the file's metatable keeps), are exactly `card` and `result` (a
+    null: a take-out), or exactly `card`, `tributes` and `result` with an optional `tributes_from`;
+  - `card` is a whole number 1 to 722; `result` is a null or a whole number 1 to 722;
+  - `tributes` is a list of one to five items, each a whole number 1 to 722 or a requirement object the game
+    reads; `tributes_from` is `"field"`, `"hand"` or `"both"`;
+  - and it is the **last** entry of its card in the file, counting every entry, including ones the editor cannot
+    read, ones the game drops and gated ones.
+
+  Anything else -- a name, a string number, a mod's card, `false`, a `"setting"`, a duplicated key -- is
+  hand-written: it stays as it is, and the screen's change goes into a new own entry at the end. A save with
+  nothing left to say removes the own entry and writes nothing in its place (not `{"card": C}`, which the game
+  drops with a warning).
+- After a Save the Lua state is rebuilt from the list the Save wrote (the file's entries less `own_at`, plus the
+  new ones) and read again as opening the mod reads it: the same real places, own marks, dropped warnings and
+  notes as a re-opened mod, so a dropped entry still in the file keeps its warning.
+- A row with no recipe at all (a card only an entry under a mod setting has, and no disc ritual) still
+  takes a tribute: the screen starts from an empty recipe. A tribute place past the next free one is
+  disabled (a ritual with one tribute: Tribute 2 works, Tribute 3 not). A recipe with a tribute but no
+  result (or a result but no tribute) is not saved: the tab says "Not saved yet: it needs a result" (or
+  "a tribute"), it stays unsaved, and Save keeps it on the screen until both are there.
+- A condition tribute is read and shown but not edited (`{"type": "Dragon"}` is "Dragon"; the keys are
+  `card, type, fusion_group, min_attack, min_defense, max_attack, max_defense, min_level, max_level,
+  defense_gt_attack`, the ones the game reads). Save writes it back exactly as the file had it.
+- A `"result"` that is `false` (a JSON boolean, told from a `null` by the entry's `__null` set,
+  `src/pc/platform/editor_data.c` `push_json`) or an entry with tributes and no `"result"` at all is not used by the
+  game (it drops the entry, `src/pc/cards/tables.c` `read_rituals`): the tab shows the disc's recipe for that ritual
+  with the note "this rule is not used by the game: <why>", and Save keeps the entry byte for byte.
+- A rule under a mod setting (`"setting"`/`"value"`) is not the ritual's answer shown: the game applies it only
+  while its setting is on, which the editor cannot read. The row shows the answer before it, and when the rule under
+  the setting comes after it, the note "Another rule takes over while <setting> is set". A ritual with only that
+  rule gets a row of its own, with the disc's recipe if the disc has one (or no answer), and the note.
+  Whether an entry is under a setting is read as the game reads it (`src/pc/mods/mods.c` `entry_used`): its
+  `"setting"` is a non-empty string naming a setting the mod declares in its own `mod.json` (`"settings"`, each
+  with its `"key"`), and its `"value"` is absent or a number. Anything else -- an empty or no `"setting"`, one the
+  mod does not declare, a `"value"` that is not a number -- is warned of by the game and the entry is **used**, so
+  it is an ordinary entry for the screen.
+- Kept byte for byte, as the file has them: an entry the editor cannot read (a card not on the disc, a tribute
+  key the editor does not know, more than five tributes), the entries under a setting, and every other key of the mod.
+- The line above the list says what it shows: the disc's rituals with this mod's rules, not another installed
+  mod's (as on the Drops screen).
+- **What it cannot edit**, and why: a ritual card is *locked* when the mod gives it another card's effect
+  (`"effect"` in its card entry: the game answers it with that card's ritual, `Duel_CheckRitual`), or when any of
+  its `"rituals"` entries, gated or not, names a card the editor cannot resolve (a card of another mod, by a
+  string id or a number past the disc's: the game may know it when that mod is on). Its row shows no recipe to
+  edit: the note "Plays by another card's ritual (effect): edit it in mod.json" or "An entry names a card this
+  editor does not know: edit it in mod.json", and Change, Take out and As on the disc are disabled. Save writes
+  nothing and removes nothing for it: all its entries stay byte for byte, an old own entry included. The ritual
+  keeps working in the game; it is edited in `mod.json`. (Over-locking is safe: an entry the editor cannot read
+  may still be the game's answer.)
+
 ## The plan
 
 Each step ends with the FM Editor still working and able to open what this one saves.
@@ -173,9 +258,10 @@ Each step ends with the FM Editor still working and able to open what this one s
    it opens and starts the first mod on it. A touch on the card itself, opening the editor from it, is what is left.
 3. **Drops**: the opponents' pools. The proof is our own `mods/drop-missing-cards`, made again with this editor alone.
    Done: Drops is a second screen, `editor/drops.lua` (`yfm.pools` in `editor_data.h`).
-4. **Fusions, equips, rituals and the opponents' decks**, then the duelists. Fusions, equips and the decks are done
-   (`editor/fusions.lua` and `editor/equips.lua`, below; the decks are `editor/drops.lua` with `kind = "decks"`: the
-   deck is one pool, weighted or fixed, shown and saved as the drops are); rituals and the duelists are what is left.
+4. **Fusions, equips, rituals and the opponents' decks**, then the duelists. Fusions, equips, rituals and the
+   decks are done (`editor/fusions.lua`, `editor/equips.lua` and `editor/rituals.lua`, below; the decks are
+   `editor/drops.lua` with `kind = "decks"`: the deck is one pool, weighted or fixed, shown and saved as the drops
+   are); the duelists are what is left.
 5. **New cards and pictures**.
 6. **The map**, edited on the map.
 7. **The desktop editor goes** once every screen of it has its place here. Its checks and its importer of modded discs
@@ -192,7 +278,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | File | What it is |
 |---|---|
 | `editor/main.lua` | the functions the game calls, the bar at the top, the questions |
-| `editor/mods.lua`, `editor/cards.lua`, `editor/drops.lua`, `editor/fusions.lua`, `editor/equips.lua` | the screens (Decks is `drops.lua` with `kind = "decks"`) |
+| `editor/mods.lua`, `editor/cards.lua`, `editor/drops.lua`, `editor/fusions.lua`, `editor/equips.lua`, `editor/rituals.lua` | the screens (Decks is `drops.lua` with `kind = "decks"`) |
 | `editor/project.lua` | one mod being edited: the disc's cards with its changes over them |
 | `editor/widgets.lua` | buttons, lists and text fields |
 | `editor/names.lua` | the disc's names of types, attributes and stars |
@@ -200,6 +286,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | `src/pc/platform/editor_ui.c` | `yfm.ui`: what they draw with |
 | `src/pc/platform/editor_data.c` | `yfm.cards` and `yfm.project`: the disc's cards, and the player's mods |
 | `src/pc/mods/mod_project.c`, `json_write.c` | a mod.json with some cards changed, laid out as the FM Editor does |
+| `src/pc/cards/disc_fusions.c`, `disc_rituals.c` | the disc's own fusion and ritual tables, as the game reads them |
 
 The scripts are read each time the editor opens, so a change to one shows the next time, with no build. A build copies
 them to `editor/` beside the game (in the APK and the macOS app too). A script's error is shown on the panel with its
@@ -222,6 +309,11 @@ read or write another mod. They themselves can write one file, `mods/<folder>/mo
 - The Fusions tab was proved end to end: the same script added Kuriboh (58) + Dark Hole (336) = Blue-eyes White Dragon
   (1) through the pickers and saved `"fusions": [{"with": [58, 336], "result": 1}]`; a duel with that mod, the two cards
   in hand, fused them into card 1 on the field, where without the mod the fusion made nothing.
+- The Rituals tab was proved end to end: the script opened it, picked ritual 675 (Blue-eyes Ultimate Dragon),
+  changed its result to Mystical Elf (2) through the picker and saved
+  `"rituals": [{"card": 675, "tributes": [1, 1, 1], "result": 2}]`; a duel with that mod, three Blue-eyes on the
+  field and 675 in hand, summoned `2 (Mystical Elf)`, where without the mod it summoned `380 (Blue-eyes Ultimate
+  Dragon)`. The tabs are Cards, Drops, Decks, Fusions, Equips, Rituals (308-376 at 640 wide).
 - Taking one out was proved too: the screen took out Jellyfish (71) + Yamatano Dragon Scroll (122), which the disc
   fuses into Spike Seadra (448), and saved `"fusions": [{"with": [71, 122], "result": null}]`; the duel with those two
   in hand and the mod on fused nothing (Yamatano Dragon Scroll stayed on the field), and without the mod made 448.

@@ -1,0 +1,231 @@
+-- The rituals of the mod open: the disc's table with the mod's rules over it, on one list, the
+-- ritual chosen below it with its tributes and what it summons, each changed by a picker.
+return function(app)
+    local ui, w, names = app.ui, app.w, app.names
+    local selected = nil                -- the ritual chosen in the list
+    local search, pick_search = "", ""
+    local picking = nil                 -- what the picker is for: "tribute3" or "result"
+    local screen = {}
+
+    function screen.shown()
+        selected, search, pick_search, picking = nil, "", "", nil
+    end
+
+    -- Escape leaves the picker, then the screen.
+    function screen.back()
+        if not picking then return false end
+        picking = nil
+        return true
+    end
+
+    local function name(id) return id and app.project:ritual_name(id) or "" end
+
+    -- A tribute as one reads it: a card's name, or what a condition asks for.
+    local CONDITION_KEYS = {"card", "type", "fusion_group", "min_attack", "min_defense", "max_attack",
+                            "max_defense", "min_level", "max_level", "defense_gt_attack"}
+    local function tribute_text(tribute)
+        if type(tribute) ~= "table" then return name(tribute) end
+        local parts = {}
+        for _, key in ipairs(CONDITION_KEYS) do
+            local value = tribute[key]
+            if value ~= nil then
+                if key == "card" then parts[#parts + 1] = name(value)
+                elseif key == "type" then parts[#parts + 1] = names.types[value] or tostring(value)
+                else parts[#parts + 1] = key:gsub("_", " ") .. " " .. tostring(value) end
+            end
+        end
+        return table.concat(parts, ", ")
+    end
+
+    -- The list: every ritual of the mod's table whose name has the search in it.
+    local function rows()
+        local list, wanted = {}, search:lower()
+        for _, row in ipairs(app.project:ritual_rows()) do
+            -- A ritual the mod added and then took away leaves nothing to show.
+            if not (row.removed and not app.project:disc_ritual(row.ritual)) then
+                local text = name(row.ritual)
+                if wanted == "" or text:lower():find(wanted, 1, true) or tostring(row.ritual) == wanted then
+                    list[#list + 1] = row
+                end
+            end
+        end
+        return list
+    end
+
+    local function row_of(list, ritual)
+        if not ritual then return nil end
+        for i, row in ipairs(list) do
+            if row.ritual == ritual then return i end
+        end
+    end
+
+    local function chosen()
+        return selected and app.project:ritual_of(selected)
+    end
+
+    -- A condition is edited in mod.json: the screen shows it as it is, read-only.
+    local function conditional(row)
+        for _, tribute in ipairs(row and row.tributes or {}) do
+            if type(tribute) == "table" then return true end
+        end
+        return false
+    end
+
+    -- The picker: a search and the disc's cards it finds.
+    local function draw_picker(x, y, room, height, gap)
+        local u = ui.unit
+        local tag = ui.text_width("Search") + 8 * u
+        local cancel = ui.text_width("Cancel") + 24 * u
+        local found = app.project:search(pick_search)
+        w:label(x, y, tag, "Search", app.colors.muted)
+        w:field("pick_search", x + tag, y, room - tag - cancel - gap, pick_search,
+                {max = 30, keeps = true, placeholder = "A name or number"})
+        w:button("cancel_pick", x + room - cancel, y, cancel, "Cancel")
+        y = y + w.row + gap // 2
+        w:list("pick_found", x, y, room, math.max(height - y - gap, w.row), #found, function(i)
+            return string.format("%03d  %s", found[i], app.project:disc(found[i]).name)
+        end, found[1])
+    end
+
+    function screen.draw(top, width, height)
+        local u, gap = ui.unit, 12 * ui.unit
+        local x, room = gap, width - 2 * gap
+        local y = top + gap // 2
+        local tag = ui.text_width("Search") + 8 * u
+        w:label(x, y, tag, "Search", app.colors.muted)
+        w:field("search", x + tag, y, room - tag, search, {max = 30, keeps = true, placeholder = "Card name or number"})
+        y = y + w.row + gap // 2
+        if picking then return draw_picker(x, y, room, height, gap) end
+        local list = rows()
+        -- The chosen row may be gone since (a Take out hides a ritual the disc does not have).
+        if selected and not row_of(list, selected) then selected = nil end
+        local row = chosen()
+        -- A locked card: the tab cannot edit it safely (ritual_note says why), so its buttons are off.
+        local locked = row ~= nil and row.locked ~= nil
+        local button = (room - 2 * gap) // 3
+        local given = row and #(row.tributes or {}) or 0
+        for i = 1, 3 do
+            local tribute = row and row.tributes and row.tributes[i]
+            local text = tribute ~= nil and tribute_text(tribute) or "Tribute " .. i
+            -- A condition is edited in mod.json: its button is shown, read-only. A place past
+            -- the next free one is disabled (a ritual with one tribute: Tribute 2 works, 3 not).
+            w:button("pick_tribute" .. i, x + (i - 1) * (button + gap), y, button, text,
+                     {accent = tribute ~= nil,
+                      disabled = locked or row == nil or row.removed or type(tribute) == "table" or i > given + 1})
+        end
+        y = y + w.row + gap // 2
+        w:button("pick_result", x, y, button,
+                 row and (row.removed and "Taken away" or (row.result and name(row.result) or "Result")) or "Result",
+                 {accent = row ~= nil and not row.removed, disabled = locked or row == nil or row.removed})
+        -- A row only a gated entry gives has nothing to take out or put back: the entry is a
+        -- hand-written rule under a setting, and neither button would change the file.
+        local only_gated = row ~= nil and row.gated ~= nil and row.result == nil and not row.removed and
+                            not row.mod and app.project:disc_ritual(row.ritual) == nil
+        w:button("take_out", x + button + gap, y, button, "Take out", {disabled = locked or row == nil or only_gated})
+        w:button("reset", x + 2 * (button + gap), y, button, "As on the disc",
+                 {disabled = locked or only_gated or not (selected and app.project:ritual_changed(selected))})
+        y = y + w.row + gap // 2
+        if row then
+            local tributes = {}
+            for i, tribute in ipairs(row.tributes or {}) do tributes[i] = tribute_text(tribute) end
+            local line = (row.removed and "Taken away" or (row.result and name(row.result) or "never"))
+            if #tributes > 0 then line = table.concat(tributes, " + ") .. " = " .. line end
+            w:label(x, y, room, line, app.colors.muted)
+            -- What Save cannot write yet: a ritual entry needs tributes and a result.
+            local screen_edit
+            for _, each in ipairs(app.project.ritual_screen or {}) do
+                if each.card == row.ritual then screen_edit = each end
+            end
+            if screen_edit and screen_edit.incomplete then
+                y = y + w.row
+                local missing = {}
+                if #(row.tributes or {}) == 0 then missing[#missing + 1] = "a tribute" end
+                if row.result == nil then missing[#missing + 1] = "a result" end
+                w:label(x, y, room, "Not saved yet: it needs " .. table.concat(missing, " and "),
+                        app.colors.muted)
+            end
+            if conditional(row) then
+                y = y + w.row
+                w:label(x, y, room, "This ritual's tributes have conditions: edit conditions in mod.json",
+                        app.colors.muted)
+            end
+            if row.from and row.from ~= "field" then
+                y = y + w.row
+                w:label(x, y, room, "Tributes from the " .. row.from, app.colors.muted)
+            end
+            -- A gated rule after the answer shown: the game applies it only while its setting is
+            -- set (mods.c Mods_EntryUsed), which the editor cannot read.
+            local note = app.project:ritual_note(row.ritual)
+            if note then
+                y = y + w.row
+                w:label(x, y, room, note, app.colors.muted)
+            end
+            -- The mod's entries the game leaves out: the disc's recipe shown above is what it
+            -- uses, and these change nothing (kept as the file has them).
+            for _, why in ipairs(app.project:ritual_notes(row.ritual)) do
+                y = y + w.row
+                w:label(x, y, room, "this rule is not used by the game: " .. why, app.colors.muted)
+            end
+            y = y + w.row + gap // 2
+        else
+            w:label(x, y, room, "Pick a ritual below", app.colors.muted)
+            y = y + w.row + gap // 2
+        end
+        -- The disc's rituals with this mod's rules over them: another installed mod's are not shown.
+        w:label(x, y, room, "The disc's rituals with this mod's rules; other mods' are not shown", app.colors.muted)
+        y = y + w.row + gap // 2
+        w:list("rituals", x, y, room, math.max(height - y - gap, w.row), #list, function(i)
+            local each = list[i]
+            local result = each.removed and "taken away" or
+                           (each.result and string.format("%03d  %s", each.result, name(each.result)) or "never")
+            return string.format("%03d  %s", each.ritual, name(each.ritual)), (each.mod and "mod " or "") .. result
+        end, row_of(list, selected))
+    end
+
+    -- A card picked in the picker: it becomes the tribute or the result. A row with no recipe yet
+    -- (only a gated entry of the card, or none) starts from an empty one.
+    local function picked(id)
+        local row = chosen()
+        if not row then return end
+        if picking == "result" then
+            app.project:set_ritual(selected, row.tributes, row.from, id)
+        else
+            local at, tributes = tonumber(picking:sub(8)), {}
+            for i, tribute in ipairs(row.tributes or {}) do tributes[i] = tribute end
+            if at <= #tributes then tributes[at] = id
+            elseif at == #tributes + 1 then tributes[#tributes + 1] = id end
+            app.project:set_ritual(selected, tributes, row.from, row.result)
+        end
+        picking = nil
+    end
+
+    function screen.act(action)
+        local key, kind = action.id, action.kind
+        if yfm.log then yfm.log(string.format("rituals: %s %s %s row %s", key, kind or "", picking or "-", tostring(action.row))) end
+        if key == "search" then
+            if kind == "change" then search = action.text end
+        elseif key == "pick_search" then
+            if kind == "change" then pick_search = action.text end
+        elseif key == "cancel_pick" then
+            picking = nil
+        elseif key == "pick_found" and action.row then
+            local found = app.project:search(pick_search)
+            if found[action.row] then picked(found[action.row]) end
+        elseif key and key:match("^pick_tribute%d$") then
+            picking, pick_search = key:sub(6), ""
+        elseif key == "pick_result" then
+            picking, pick_search = "result", ""
+        elseif key == "take_out" and selected then
+            app.project:set_ritual(selected, nil, nil, nil)
+            if not row_of(rows(), selected) then selected = nil end
+        elseif key == "reset" and selected then
+            app.project:set_ritual(selected, nil, nil, "disc")
+            if not row_of(rows(), selected) then selected = nil end
+        elseif key == "rituals" and action.row then
+            local row = rows()[action.row]
+            if row then selected = row.ritual end
+        end
+    end
+
+    return screen
+end
