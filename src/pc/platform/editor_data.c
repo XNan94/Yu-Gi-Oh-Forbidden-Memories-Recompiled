@@ -33,6 +33,12 @@
 #define FUSION_EDITS_MAX DISC_FUSION_LIST_MAX
 /* The equip entries one Save writes: an entry at most per equip card of the disc. */
 #define EQUIP_EDITS_MAX CARD_COUNT
+#define DUELIST_EDITS_MAX 256
+/* The arguments project_save takes from the script: folder, name, cards, drops, fusions, equips,
+ * rituals, duelists. */
+#define SAVE_ARGS 8
+/* duelists.c's DUELIST_NAME_MAX: the bytes the game keeps of a name, its end included. */
+#define DUELIST_NAME_BYTES 32
 /* The ritual rules one Save writes: one per ritual card the editor changed. */
 #define RITUAL_EDITS_MAX CARD_COUNT
 
@@ -494,6 +500,119 @@ typedef struct SaveRituals {
     int count, room;
 } SaveRituals;
 
+/* One duelist edit the script changed: an old entry's place (`place`, 0 for an added one), whether it
+ * stays (`present` 0: it is taken away), its new name (NULL: its old one), and for an added entry its
+ * JSON text. */
+typedef struct SaveDuelists {
+    ModProjectDuelist *edits;
+    JsonText *entries; /* one per edit: an added entry's text, built here */
+    int count, room;
+} SaveDuelists;
+
+/* A value of an added duelist's entry as JSON: a number, a text, true or false, or a list or object
+ * of those (json.c's depth, at most). */
+#define DUELIST_VALUE_DEPTH 70
+static void add_duelist_value(lua_State *L, JsonText *out, int index, int depth)
+{
+    index = lua_absindex(L, index);
+    luaL_checkstack(L, 5, "a duelist's entry is nested too deeply");
+    if (depth > DUELIST_VALUE_DEPTH) luaL_error(L, "a duelist's entry is nested too deeply");
+    if (lua_isinteger(L, index)) JsonText_Number(out, (long)lua_tointeger(L, index));
+    else if (lua_type(L, index) == LUA_TSTRING) JsonText_String(out, lua_tostring(L, index));
+    else if (lua_type(L, index) == LUA_TBOOLEAN) JsonText_Add(out, lua_toboolean(L, index) ? "true" : "false");
+    else if (lua_istable(L, index)) {
+        lua_Integer count = (lua_Integer)lua_rawlen(L, index);
+        int members = 0, listed;
+        if (count == 0) { for (lua_pushnil(L); lua_next(L, index); lua_pop(L, 1)) members++; }
+        listed = count > 0 || members == 0;
+        if (listed) {
+            JsonText_Add(out, "[");
+            for (lua_Integer i = 1; i <= count; i++) {
+                if (i > 1) JsonText_Add(out, ", ");
+                lua_rawgeti(L, index, i);
+                add_duelist_value(L, out, -1, depth + 1);
+                lua_pop(L, 1);
+            }
+            JsonText_Add(out, "]");
+        } else {
+            int first = 1;
+            JsonText_Add(out, "{");
+            for (lua_pushnil(L); lua_next(L, index); lua_pop(L, 1)) {
+                if (lua_type(L, -2) != LUA_TSTRING) luaL_error(L, "a duelist's members are named by texts");
+                if (!first) JsonText_Add(out, ", ");
+                first = 0;
+                JsonText_String(out, lua_tostring(L, -2));
+                JsonText_Add(out, ": ");
+                add_duelist_value(L, out, -1, depth + 1);
+            }
+            JsonText_Add(out, "}");
+        }
+    } else luaL_error(L, "a duelist's entry holds a value JSON cannot (a number, a text, true or false, or a list of them)");
+}
+
+/* The duelist edits the script changed: {{place =, name =, present = false}|{entry = {...}}, ...} --
+ * an edit of the file's entry at that place (renamed, or taken away with present false), or an added
+ * entry to append. */
+static int collect_duelists(lua_State *L)
+{
+    SaveDuelists *duelists = lua_touserdata(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    for (lua_Integer i = 1; i <= (lua_Integer)lua_rawlen(L, 2); i++) {
+        ModProjectDuelist *edit;
+        lua_rawgeti(L, 2, i);
+        if (!lua_istable(L, -1)) return luaL_error(L, "a duelist edit is a table");
+        if (duelists->count == duelists->room) return luaL_error(L, "too many duelist edits");
+        edit = &duelists->edits[duelists->count];
+        memset(edit, 0, sizeof(*edit));
+        edit->present = 1;
+        lua_getfield(L, -1, "place");
+        if (!lua_isnil(L, -1)) {
+            if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 1)
+                return luaL_error(L, "a duelist edit's place is 1 or more");
+            edit->place = (int)lua_tointeger(L, -1);
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "present");
+        edit->present = lua_toboolean(L, -1) || lua_isnil(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "name");
+        if (!lua_isnil(L, -1)) {
+            /* A name the game can show: UTF-8, and under its 32 bytes (duelists.c DUELIST_NAME_MAX). */
+            const char *name = lua_tostring(L, -1);
+            if (lua_type(L, -1) != LUA_TSTRING || !name || strlen(name) >= DUELIST_NAME_BYTES)
+                return luaL_error(L, "a duelist's name is a text of under %d letters", DUELIST_NAME_BYTES - 1);
+            edit->name = name;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "entry");
+        if (!lua_isnil(L, -1)) {
+            JsonText *text = &duelists->entries[duelists->count];
+            int first = 1;
+            if (edit->place) return luaL_error(L, "an added duelist has no place");
+            if (!lua_istable(L, -1)) return luaL_error(L, "an added duelist is a table");
+            JsonText_Add(text, "{");
+            for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1)) {
+                const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+                if (!key) return luaL_error(L, "a duelist's members are named by texts");
+                if (!first) JsonText_Add(text, ", ");
+                first = 0;
+                JsonText_String(text, key);
+                JsonText_Add(text, ": ");
+                /* A member as mod.json may hold it: a number, a text, true or false, or a list or
+                 * object of those (a field, a member of one). */
+                add_duelist_value(L, text, -1, 0);
+            }
+            JsonText_Add(text, "}");
+            if (text->failed) return luaL_error(L, "not enough memory");
+            edit->entry = text->text ? text->text : "{}";
+        }
+        lua_pop(L, 1);
+        lua_pop(L, 1);
+        duelists->count++;
+    }
+    return 0;
+}
+
 static int fusion_card(lua_State *L, int index, const char *what)
 {
     lua_Integer id = lua_isinteger(L, index) ? lua_tointeger(L, index) : 0;
@@ -839,11 +958,15 @@ static int project_save(lua_State *L)
     /* One more than the edits, as `fields` and `bodies`: the entry under construction on an error. */
     static SaveEquip equip_entries[EQUIP_EDITS_MAX + 1];
     static ModProjectEquip equip_edits[EQUIP_EDITS_MAX];
+    /* One more than the edits, as `fields`: the entry under construction on an error. */
+    static ModProjectDuelist duelist_edits[DUELIST_EDITS_MAX];
+    static JsonText duelist_texts[DUELIST_EDITS_MAX + 1];
     SaveRequest request = {cards, fields, 0, CARD_COUNT};
     SavePools drops = {pools, bodies, 0, DUELISTS * 4};
     SaveFusions fusions = {fusion_edits, 0, FUSION_EDITS_MAX, fusion_removed, 0, FUSION_EDITS_MAX};
     SaveEquips equips = {equip_entries, 0, EQUIP_EDITS_MAX};
     SaveRituals rituals = {ritual_edits, ritual_bodies, 0, RITUAL_EDITS_MAX};
+    SaveDuelists duelists_written = {duelist_edits, duelist_texts, 0, DUELIST_EDITS_MAX};
     ModProject project = {.id = folder, .name = name, .cards = cards, .card_named = card_named,
                           .pools = edits, .same_duelist = same_duelist,
                           .fusions = fusion_edits, .fusion_removed = fusion_removed,
@@ -855,7 +978,12 @@ static int project_save(lua_State *L)
     int status, ok = 0;
     for (int i = 0; i < DUELISTS * 4; i++) pools[i].present = 0;
     if (!manifest_path(L, path, folder)) return 2;
-    lua_settop(L, 7);
+    /* The script's arguments, one by one: folder, name, cards, drops, fusions, equips, rituals,
+     * duelists. A count off by one is how the rituals were once cut, so it is refused outright. */
+    if (lua_gettop(L) != SAVE_ARGS)
+        return luaL_error(L, "save takes %d arguments (folder, name, cards, drops, fusions, equips, rituals, duelists), not %d",
+                          SAVE_ARGS, lua_gettop(L));
+    lua_settop(L, SAVE_ARGS);
     lua_pushcfunction(L, collect_cards);
     lua_pushlightuserdata(L, &request);
     lua_pushvalue(L, 3);
@@ -884,6 +1012,12 @@ static int project_save(lua_State *L)
         lua_pushvalue(L, 7);
         status = lua_pcall(L, 2, 0, 0);
     }
+    if (status == LUA_OK && !lua_isnil(L, 8)) {
+        lua_pushcfunction(L, collect_duelists);
+        lua_pushlightuserdata(L, &duelists_written);
+        lua_pushvalue(L, 8);
+        status = lua_pcall(L, 2, 0, 0);
+    }
     if (status == LUA_OK) {
         int count = 0;
         for (int i = 0; i < DUELISTS * 4; i++) {
@@ -902,6 +1036,8 @@ static int project_save(lua_State *L)
         project.equip_count = equips.count;
         project.rituals = rituals.edits;
         project.ritual_count = rituals.count;
+        project.duelists = duelist_edits;
+        project.duelist_count = duelists_written.count;
         there = fopen(path, "rb");
         if (there) fclose(there);
         if (there && !(old = read_whole(path))) snprintf(why, sizeof(why), "mod.json cannot be read");
@@ -915,6 +1051,7 @@ static int project_save(lua_State *L)
     for (int i = 0; i <= request.count; i++) JsonText_Free(&fields[i]);
     for (int i = 0; i <= drops.count; i++) JsonText_Free(&bodies[i]);
     for (int i = 0; i <= equips.count; i++) JsonText_Free(&equip_entries[i].body);    for (int i = 0; i <= rituals.count; i++) JsonText_Free(&ritual_bodies[i]);
+    for (int i = 0; i <= duelists_written.count; i++) JsonText_Free(&duelist_texts[i]);
     JsonText_Free(&out);
     free(old);
     if (status != LUA_OK) return lua_error(L);

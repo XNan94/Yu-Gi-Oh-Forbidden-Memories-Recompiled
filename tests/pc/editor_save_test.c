@@ -375,6 +375,84 @@ static int equip_session(int argc, char **argv, const char *what, const char *pa
     return run_script(what, script);
 }
 
+/* Runs `body` on a mod.json written from `manifest`, with `open`, `dump`, `rows` and `check` in scope: the
+ * Duelists tab's own Lua (Project), through the real yfm.project.save. `open` reads the mod from the file;
+ * `rows(p)` is what its rows say; `check(p, what)` compares the project after a Save with a freshly opened one
+ * -- the rows and the unsaved flag -- so that a Save leaves what closing and reopening gives. */
+static int duel_session(int argc, char **argv, const char *what, const char *path, const char *manifest,
+                        const char *body)
+{
+    char script[16384];
+    (void)argc;
+    write_file(path, manifest);
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local function open()\n"
+             "    return Project.new(yfm.cards, Names, 'test-mod', 'Test', yfm.project.read('test-mod'), pools)\n"
+             "end\n"
+             "-- A value as text: an object's members in the file's order (its metatable's __order), a table a\n"
+             "-- script made sorted, so that an entry read back can be compared with the one written.\n"
+             "local function dump(v, seen)\n"
+             "    if type(v) ~= 'table' then return tostring(v) end\n"
+             "    seen = seen or {}\n"
+             "    if seen[v] then return '{...}' end\n"
+             "    seen[v] = true\n"
+             "    local names, meta = {}, getmetatable(v)\n"
+             "    if type(meta) == 'table' and type(meta.__order) == 'table' then\n"
+             "        local had = {}\n"
+             "        for _, name in ipairs(meta.__order) do\n"
+             "            if v[name] ~= nil and not had[name] then names[#names + 1] = name; had[name] = true end\n"
+             "        end\n"
+             "        for name in pairs(v) do if not had[name] then names[#names + 1] = name end end\n"
+             "    else\n"
+             "        for name in pairs(v) do names[#names + 1] = name end\n"
+             "        table.sort(names, function(a, b) return tostring(a) < tostring(b) end)\n"
+             "    end\n"
+             "    local parts = {}\n"
+             "    for _, name in ipairs(names) do parts[#parts + 1] = tostring(name) .. '=' .. dump(v[name], seen) end\n"
+             "    return '{' .. table.concat(parts, ',') .. '}'\n"
+             "end\n"
+             "local function rows(p)\n"
+             "    local out = {}\n"
+             "    for _, row in ipairs(p:duelist_rows()) do\n"
+             "        out[#out + 1] = tostring(row.identity) .. ':' .. tostring(row.name) .. ':' .. tostring(row.base) ..\n"
+             "                        ':' .. tostring(row.kind) .. ':' .. tostring(row.added)\n"
+             "    end\n"
+             "    return table.concat(out, ' ')\n"
+             "end\n"
+             "local function check(p, what)\n"
+             "    local fresh = open()\n"
+             "    assert(rows(p) == rows(fresh), what .. ': Save leaves what opening gives -- saved: ' .. rows(p) ..\n"
+             "           ' -- opened: ' .. rows(fresh))\n"
+             "    assert(not p:unsaved(), what .. ': nothing is unsaved after it')\n"
+             "end\n"
+             "%s", argv[1], body);
+    return run_script(what, script);
+}
+
+/* The Duelists tab's mod.json: four entries -- one of them a replacement -- and members of other kinds,
+ * which a Save must keep. */
+#define DUEL_MANIFEST                                                                                  \
+    "{\n"                                                                                              \
+    "    \"id\": \"test-mod\",\n"                                                                       \
+    "    \"name\": \"Test\",\n"                                                                         \
+    "    \"version\": \"1.0\",\n"                                                                       \
+    "    \"cards\": [],\n"                                                                              \
+    "    \"extra\": {\"a\": 1},\n"                                                                      \
+    "    \"duelists\": [\n"                                                                             \
+    "        {\"id\": \"keep\", \"copy\": \"1\", \"unlock\": {\"wins\": 2}},\n"                          \
+    "        {\"id\": \"mid\", \"copy\": \"2\", \"ai\": {\"search\": 10}},\n"                            \
+    "        {\"id\": \"last\", \"copy\": \"1\"},\n"                                                     \
+    "        {\"id\": \"tail\", \"replace\": \"2\"}\n"                                                   \
+    "    ]\n"                                                                                          \
+    "}\n"
+
 /* The "rituals" list of the saved file, parsed (the caller frees it); NULL for none. */
 static const JsonValue *rituals_in(const char *manifest, JsonDocument **keep)
 {
@@ -1151,13 +1229,13 @@ int main(int argc, char **argv)
                       "local deep, value = {}, 1\n"
                       "for i = 1, 20 do deep, value = {deep}, {value} end\n"
                       "local ok_deep, why_deep = yfm.project.save('one-mod', 'Deep', {}, {}, {}, {}, {{card = 10, tributes = {deep, 7},\n"
-                      "    result = 4}})\n"
+                      "    result = 4}}, {})\n"
                       "assert(ok_deep, 'the deep value is written: ' .. tostring(why_deep))\n"
                       "assert(yfm.project.read('one-mod'), 'and the file is read')\n"
                       "local too, node = {}, 1\n"
                       "for i = 1, 500 do too, node = {too}, {node} end\n"
                       "local ok, why = pcall(yfm.project.save, 'one-mod', 'Deep', {}, {}, {}, {},\n"
-                      "    {{card = 10, tributes = {too, 7}, result = 4}})\n"
+                      "    {{card = 10, tributes = {too, 7}, result = 4}}, {})\n"
                       "assert(not ok and tostring(why):find('nested too deeply'), 'a value nested past the limit is an error: ' .. tostring(why))\n") != LUA_OK)
         fail("a deeply nested ritual value", lua_tostring(L, -1));
     lua_close(L);
@@ -1869,6 +1947,262 @@ int main(int argc, char **argv)
     lua_pop(L, 1);
     EditorData_Install(L);
     if (luaL_dostring(L, script) != LUA_OK) fail("the editor's Save of a deck", lua_tostring(L, -1));
+    lua_close(L);
+
+    /* --- duelists: the editor's duelists through the real writer --------------- */
+    /* One mod.json with a mix the game reads unevenly: an untouched plain entry, a non-object, a
+     * refused one (an id another has), the one to rename, one to remove, and keys of other kinds. */
+    write_file(path,
+               "{\n"
+               "    \"id\": \"test-mod\",\n"
+               "    \"name\": \"Test\",\n"
+               "    \"duelists\": [\n"
+               "        {\"id\": \"keep\", \"copy\": \"1\", \"unlock\": {\"wins\": 2}},\n"
+               "        7,\n"
+               "        {\"id\": \"keep\", \"copy\": \"2\"},\n"
+               "        {\"id\": \"rename\", \"copy\": \"1\", \"ai\": {\"search\": 10}, \"name\": \"Old\"},\n"
+               "        {\"id\": \"remove\", \"copy\": \"2\"}\n"
+               "    ],\n"
+               "    \"cards\": []\n"
+               "}\n");
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "local manifest = yfm.project.read('test-mod')\n"
+             "assert(manifest, 'the mod.json is read')\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local p = Project.new(yfm.cards, Names, \"test-mod\", \"Test\", manifest, pools)\n"
+             "assert(p:set_duelist_name('rename', 'New Name'), 'the name is set')\n"
+             "assert(p:remove_duelist('remove'), 'the entry is removed')\n"
+             "assert(p:add_duelist(1, 'added', 'Added'), 'an entry is added')\n"
+             "assert(p:save(yfm.project.save), 'the save writes')\n"
+             "assert(not p:unsaved(), 'nothing is unsaved after Save')\n"
+             "local q = Project.new(yfm.cards, Names, \"test-mod\", \"Test\", yfm.project.read('test-mod'), pools)\n"
+             "assert(not q:unsaved(), 'the saved mod, opened again, has nothing to write')\n"
+             "local listed = {}\n"
+             "for _, row in ipairs(q:duelist_rows()) do listed[#listed + 1] = tostring(row.identity) end\n"
+             "assert(#listed == 5, 'five entries: ' .. table.concat(listed, ' '))\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK) fail("the editor's Save of the duelists", lua_tostring(L, -1));
+    lua_close(L);
+    after = whole(path);
+    if (!after) fail("the saved file after the duelists", "it is gone");
+    else {
+        char error[256];
+        JsonDocument *document = Json_Parse(after, error, sizeof error);
+        const JsonValue *list = document ? Json_Member(Json_Root(document), "duelists") : NULL;
+        if (!document) fail("the saved file parses after the duelists", error);
+        else if (Json_TypeOf(list) != JSON_ARRAY || Json_Count(list) != 5)
+            fail("the saved duelists", "they are not five entries");
+        else {
+            const JsonValue *renamed = Json_At(list, 3), *added = Json_At(list, 4);
+            if (Json_TypeOf(Json_At(list, 0)) != JSON_OBJECT || Json_Member(Json_At(list, 0), "unlock") == NULL)
+                fail("the untouched entry is the file's", "it changed");
+            if (Json_TypeOf(Json_At(list, 1)) != JSON_NUMBER || Json_Number(Json_At(list, 1), -1) != 7)
+                fail("the non-object entry is the file's", "it is not 7");
+            if (Json_TypeOf(renamed) != JSON_OBJECT || strcmp(Json_String(Json_Member(renamed, "name"), ""), "New Name") != 0 ||
+                Json_Member(renamed, "ai") == NULL || strcmp(Json_String(Json_Member(renamed, "copy"), ""), "1") != 0)
+                fail("the renamed entry", "its name is not New Name with its other members");
+            if (!added || strcmp(Json_String(Json_Member(added, "id"), ""), "added") != 0)
+                fail("the added entry", "it is not last, of id added");
+            if (Json_Member(Json_Root(document), "cards") == NULL) fail("the other keys", "cards is gone");
+        }
+        if (document) Json_Free(document);
+        free(after);
+    }
+
+    /* --- duelists: the Duelists tab end to end, through its own Lua and the real writer --- */
+    /* Every case goes through Project's own functions, Project:save and the real yfm.project.save, then
+     * opens the saved file again and compares the rows with what a fresh open gives, and the file with
+     * what it must have. */
+    if (duel_session(argc, argv, "duelists: a rename is saved, the other entries and keys kept", path, DUEL_MANIFEST,
+                     "local p = open()\n"
+                     "local before = p.duelist_items\n"
+                     "assert(p:set_duelist_name('mid', 'Middle'), 'the name is set')\n"
+                     "assert(p:unsaved(), 'a rename is unsaved')\n"
+                     "assert(p:save(yfm.project.save), 'the save writes')\n"
+                     "check(p, 'save 1')\n"
+                     "local q = open()\n"
+                     "local saved = q.duelist_items\n"
+                     "assert(#saved == 4, 'four entries: ' .. #saved)\n"
+                     "assert(dump(saved[1]) == dump(before[1]) and dump(saved[3]) == dump(before[3]) and\n"
+                     "       dump(saved[4]) == dump(before[4]), 'the untouched entries are the file\\'s')\n"
+                     "assert(dump(saved[2]) == '{id=mid,copy=2,ai={search=10},name=Middle}', 'the renamed entry: ' .. dump(saved[2]))\n")) {
+        after = whole(path);
+        if (!after) fail("the file after a rename", "it is gone");
+        else {
+            JsonDocument *document = parse_json(after);
+            const JsonValue *list = document ? Json_Member(Json_Root(document), "duelists") : NULL;
+            if (!document) fail("the saved file parses after a rename", "it does not");
+            else {
+                if (Json_TypeOf(list) != JSON_ARRAY || Json_Count(list) != 4) fail("the saved duelists after a rename", "not four entries");
+                else if (strcmp(Json_String(Json_Member(Json_At(list, 1), "name"), ""), "Middle") != 0 ||
+                         Json_Member(Json_At(list, 1), "ai") == NULL)
+                    fail("the renamed entry in the file", "its name is not Middle with its ai");
+                if (Json_Member(Json_Root(document), "extra") == NULL) fail("the other keys after a rename", "extra is gone");
+                if (Json_Member(Json_Root(document), "version") == NULL) fail("the other keys after a rename", "version is gone");
+                Json_Free(document);
+            }
+            /* The untouched entries are the file's bytes, the entries around the renamed one too. */
+            if (!strstr(after, "{\"id\": \"keep\", \"copy\": \"1\", \"unlock\": {\"wins\": 2}}"))
+                fail("the untouched entries are byte for byte", after);
+            if (!strstr(after, "{\"id\": \"last\", \"copy\": \"1\"}") || !strstr(after, "{\"id\": \"tail\", \"replace\": \"2\"}"))
+                fail("the entries after the renamed one are byte for byte", after);
+            free(after);
+        }
+    }
+    if (duel_session(argc, argv, "duelists: a middle entry is removed", path, DUEL_MANIFEST,
+                     "local p = open()\n"
+                     "assert(p:remove_duelist('mid'), 'the middle entry is removed')\n"
+                     "assert(p:save(yfm.project.save), 'the save writes')\n"
+                     "check(p, 'save 1')\n"
+                     "local q = open()\n"
+                     "local ids = {}\n"
+                     "for _, entry in ipairs(q.duelist_items) do ids[#ids + 1] = tostring(entry.id) end\n"
+                     "assert(table.concat(ids, ' ') == 'keep last tail', 'the rest, in order: ' .. table.concat(ids, ' '))\n"
+                     "assert(dump(q.duelist_items[2]) == '{id=last,copy=1}', 'the entry after it is the file\\'s: ' .. dump(q.duelist_items[2]))\n"))
+    if (duel_session(argc, argv, "duelists: the last entry is removed", path, DUEL_MANIFEST,
+                     "local p = open()\n"
+                     "assert(p:remove_duelist('tail'), 'the last entry is removed')\n"
+                     "assert(p:save(yfm.project.save), 'the save writes')\n"
+                     "check(p, 'save 1')\n"
+                     "assert(#open().duelist_items == 3, 'three are left')\n"))
+    if (duel_session(argc, argv, "duelists: every entry is removed", path, DUEL_MANIFEST,
+                     "local p = open()\n"
+                     "for _, id in ipairs({'tail', 'last', 'mid', 'keep'}) do\n"
+                     "    assert(p:remove_duelist(id), 'removed: ' .. id)\n"
+                     "end\n"
+                     "assert(#p:duelist_rows() == 0, 'no rows are left')\n"
+                     "assert(p:save(yfm.project.save), 'the save writes')\n"
+                     "check(p, 'save 1')\n"
+                     "assert(#open().duelist_items == 0, 'the saved list is empty')\n")) {
+        after = whole(path);
+        if (!after) fail("the file after every entry is removed", "it is gone");
+        else {
+            JsonDocument *document = parse_json(after);
+            const JsonValue *list = document ? Json_Member(Json_Root(document), "duelists") : NULL;
+            if (!document) fail("the saved file parses after every entry is removed", "it does not");
+            else {
+                if (!list || (Json_TypeOf(list) == JSON_ARRAY && Json_Count(list) != 0))
+                    fail("the emptied list", "it is not an empty list");
+                if (Json_Member(Json_Root(document), "extra") == NULL) fail("the other keys", "extra is gone");
+                Json_Free(document);
+            }
+            free(after);
+        }
+    }
+    if (duel_session(argc, argv, "duelists: an entry is added", path, DUEL_MANIFEST,
+                     "local p = open()\n"
+                     "assert(p:add_duelist(2, 'made', 'Made'), 'it is added')\n"
+                     "assert(p:save(yfm.project.save), 'the save writes')\n"
+                     "check(p, 'save 1')\n"
+                     "local q = open()\n"
+                     "local list = q:duelist_rows()\n"
+                     "assert(#list == 5, 'five entries')\n"
+                     "local row = list[5]\n"
+                     "assert(row.identity == 'made' and row.base == 2 and row.name == 'Made',\n"
+                     "       'the added one is last, a copy of 2: ' .. dump(row))\n"))
+    if (duel_session(argc, argv, "duelists: an added entry removed before Save is not written", path, DUEL_MANIFEST,
+                     "local p = open()\n"
+                     "assert(p:add_duelist(1, 'made'), 'it is added')\n"
+                     "assert(p:unsaved(), 'an add is unsaved')\n"
+                     "assert(p:remove_duelist('made'), 'it is removed before Save')\n"
+                     "assert(not p:unsaved(), 'nothing is left to write')\n"
+                     "assert(p:save(yfm.project.save), 'the save writes')\n"
+                     "check(p, 'save 1')\n"
+                     "assert(#open().duelist_items == 4, 'the file is as it was')\n"))
+    if (duel_session(argc, argv, "duelists: a renamed entry keeps the file's bytes around its name", path,
+                     "{\n    \"id\": \"test-mod\",\n    \"name\": \"Test\",\n"
+                     "    \"duelists\": [{\"id\": \"a\", \"copy\": \"1\", \"unlock\": {\"wins\": 2}, \"slot\": 3}]\n}\n",
+                     "local p = open()\n"
+                     "assert(p:set_duelist_name('a', 'A'), 'the name is set')\n"
+                     "assert(p:save(yfm.project.save), 'the save writes')\n"
+                     "check(p, 'save 1')\n")) {
+        after = whole(path);
+        if (!after) fail("the file after a rename", "it is gone");
+        else if (!strstr(after, "{\"id\": \"a\", \"copy\": \"1\", \"unlock\": {\"wins\": 2}, \"slot\": 3, \"name\": \"A\"}"))
+            fail("the renamed entry keeps its members and their order", after);
+        free(after);
+    }
+
+    /* A Save that fails inside collect_duelists (an edit's name past what the game shows), then a good
+     * Save: the second writes valid JSON. collect_duelists runs under lua_pcall as the other collectors
+     * do, and the JSON buffers it filled are freed before the error goes on. */
+    write_file(path,
+               "{\n    \"id\": \"test-mod\",\n    \"name\": \"Test\",\n"
+               "    \"duelists\": [{\"id\": \"a\", \"copy\": \"1\"}]\n}\n");
+    L = luaL_newstate();
+    luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+    lua_pop(L, 1);
+    luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
+    lua_pop(L, 1);
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, "local long = string.rep('n', 32)\n"
+                         "local ok, why = pcall(yfm.project.save, 'test-mod', 'Test', {}, {}, {}, {}, {},\n"
+                         "    {{place = 1, name = long}})\n"
+                         "assert(not ok and tostring(why):find('under 31 letters'), 'a name past the game\\'s is an error: ' .. tostring(why))\n"
+                         "assert(yfm.project.read('test-mod').duelists[1].id == 'a', 'the failed Save wrote nothing')\n"
+                         "local ok2, why2 = yfm.project.save('test-mod', 'Test', {}, {}, {}, {}, {},\n"
+                         "    {{entry = {id = 'b', copy = '2', unlock = {wins = 1}}}})\n"
+                         "assert(ok2, 'the good Save after it writes: ' .. tostring(why2))\n") != LUA_OK)
+        fail("a Save that fails in collect_duelists, then a good one", lua_tostring(L, -1));
+    lua_close(L);
+    after = whole(path);
+    if (!after) fail("the file after the failed and the good Save", "it is gone");
+    else {
+        JsonDocument *document = parse_json(after);
+        const JsonValue *list = document ? Json_Member(Json_Root(document), "duelists") : NULL;
+        if (!document) fail("the good Save after a failed one writes valid JSON", after);
+        else {
+            if (Json_TypeOf(list) != JSON_ARRAY || Json_Count(list) != 2)
+                fail("the good Save after a failed one", "the list is not the entry and the added one");
+            else if (Json_Member(Json_At(list, 0), "unlock") != NULL)
+                fail("the failed Save wrote nothing", "the first entry changed");
+            else if (strcmp(Json_String(Json_Member(Json_At(list, 1), "id"), ""), "b") != 0)
+                fail("the added entry", "it is not b");
+            Json_Free(document);
+        }
+        free(after);
+    }
+
+    /* A Save with the wrong number of arguments is an error, not a quiet cut of a list. */
+    L = luaL_newstate();
+    luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+    lua_pop(L, 1);
+    luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
+    lua_pop(L, 1);
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, "local ok, why = pcall(yfm.project.save, 'one-mod', 'X', {}, {}, {}, {}, {}, {})\n"
+                         "assert(ok, 'eight arguments are taken: ' .. tostring(why))\n"
+                         "local ok2, why2 = pcall(yfm.project.save, 'one-mod', 'X', {}, {}, {}, {}, {})\n"
+                         "assert(not ok2 and tostring(why2):find('save takes 8 arguments'),\n"
+                         "       'seven are an error: ' .. tostring(why2))\n") != LUA_OK)
+        fail("a Save with the wrong argument count", lua_tostring(L, -1));
     lua_close(L);
 
     if (failures) {

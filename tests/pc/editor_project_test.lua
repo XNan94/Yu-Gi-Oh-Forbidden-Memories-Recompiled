@@ -1,7 +1,8 @@
 -- Tests editor/project.lua without the game:
 -- ./tmp/luatest.exe tests/pc/editor_project_test.lua editor/project.lua editor/names.lua editor/pools.lua
 local paths = {...}
-local project_path, names_path, pools_path, fusion_path, equip_path, random_path, ritual_random_path = ...
+local project_path, names_path, pools_path, fusion_path, equip_path, random_path, ritual_random_path,
+      duelist_random_path = ...
 local Project, Names = dofile(project_path), dofile(names_path)
 local Pools = pools_path and dofile(pools_path)
 
@@ -2085,12 +2086,195 @@ local function equip_tests()
     assert(equip_fits(late, 1, 4) == true, "and 1 fits 4")
 end
 
+-- --- duelists -------------------------------------------------------------
+--
+-- The mod's "duelists" (src/pc/free_duel/duelists.c read_one_duelist, read_duelists, place_pending):
+-- identity entries edited in place, the game's reading of them the truth. The disc is `game` (5
+-- cards); the stock duelists are 1 to 3 (`pools`, Simon Muran, Teana, Jono).
+
+local function row_of(p, identity)
+    for _, row in ipairs(p:duelist_rows()) do if row.identity == identity then return row end end
+end
+
+-- The members of an entry, in the order the file has them.
+local function members(entry)
+    local meta, out = getmetatable(entry), {}
+    local order = type(meta) == "table" and meta.__order
+    if type(order) == "table" then
+        local seen = {}
+        for _, name in ipairs(order) do if not seen[name] then seen[name] = true; out[#out + 1] = name end end
+        return out
+    end
+    for name in pairs(entry) do out[#out + 1] = name end
+    table.sort(out)
+    return out
+end
+
+local function duelists_tests()
+    local p = pooled({duelists = {
+        {id = "dark", copy = "Simon Muran", name = "Dark Simon"},
+        {id = "over", replace = "Teana", unlock = {wins = 2}, ai = {search = 10}},        {id = "bad", copy = 9},
+        {id = "dark", copy = "2"},
+        {copy = "1"},
+    }})
+    local rows = p:duelist_rows()
+    assert(#rows == 5, "a row for every entry: " .. #rows)
+    local dark = row_of(p, "dark")
+    assert(dark and dark.base == 1 and dark.kind == "copy" and dark.name == "Dark Simon", "a copy: its base and own name")
+    local over = row_of(p, "over")
+    assert(over.base == 2 and over.kind == "replace", "a replace names the stock duelist it takes")
+    assert(over.name == "Teana", "with no name of its own, the stock one: " .. tostring(over.name))
+    local badges = table.concat(over.badges, ",")
+    assert(badges == "ai,unlock", "its other keys are badges, sorted when the table has no file order: " .. badges)
+    assert(rows[3].refused and rows[3].locked, "a copy of no stock duelist is refused: " .. tostring(rows[3].refused))
+    assert(rows[3].refused:find("copy names no retail duelist", 1, true), "with the game's reason: " .. rows[3].refused)
+    assert(rows[4].refused and rows[4].refused:find("already taken", 1, true), "a taken id is refused: " .. tostring(rows[4].refused))
+    assert(rows[5] and not rows[5].refused and rows[5].positional, "an entry without an id is not refused: it is known by its place")
+    assert(rows[5].base == 1, "and read: its base")
+    assert(p:set_duelist_name("#4", "Named By Place") == true, "its name is edited in place: " .. tostring(row_of(p, "#4") and row_of(p, "#4").name))
+    assert(row_of(p, "#4").name == "Named By Place", "and shown at once")
+    assert(p:set_duelist_name("#4", nil) == true, "and back to its base's")
+    assert(p:remove_duelist("#4") == true, "it may go when no entry without an id follows it")
+    assert(p:unsaved(), "a removal is unsaved")
+    assert(p:set_duelist_name("bad", "Nope") == false, "a refused row takes no edit")
+    -- Put back what the checks above changed: the rest of the test reads the file as it was.
+    p.duelist_removed, p.duelist_name_edits = {}, {}
+    p:duelist_touched()
+
+    local ordered = setmetatable({id = "over", replace = "Teana", unlock = {wins = 2}, ai = {search = 10}},
+                                 {__order = {"id", "replace", "unlock", "ai", "name"}})
+    local o = pooled({duelists = {ordered}})
+    assert(o:set_duelist_name("over", "Teana Elder") == true, "an ordered entry takes a name")
+    local kept
+    o:save(function(_, _, _, _, _, _, _, duelists) kept = duelists[1] return true end)
+    assert(kept.place == 1 and kept.name == "Teana Elder", "the edit names the entry's place, and its new name")
+    local item = o.duelist_items[1]
+    assert(item.name == "Teana Elder" and item.replace == "Teana", "the entry is the file's, renamed")
+    local kept_members = members(item)
+    assert(table.concat(kept_members, ",") == "id,replace,unlock,ai,name",
+           "its keys in the file's order: " .. table.concat(kept_members, ","))
+    assert(item.unlock ~= nil and item.ai ~= nil, "and its other keys kept")
+
+    -- A name set in place keeps the entry's other keys and their order.
+    assert(p:set_duelist_name("over", "Teana Elder") == true, "an unlocked row takes a name")
+    assert(row_of(p, "over").name == "Teana Elder" and p:unsaved(), "shown at once, and unsaved")
+    local written
+    assert(p:save(function(folder, name, cards, drops, fusions, equips, rituals, duelists)
+        written = duelists
+        return true
+    end), "the save writes")
+    assert(type(written) == "table" and #written == 1, "one edit is handed to Save: " .. #(written or {}))
+    local elder = written[1]
+    assert(elder.place == 2 and elder.name == "Teana Elder" and elder.present ~= false,
+           "the edited entry is named by its place, with its new name")
+    assert(not p:unsaved(), "nothing is unsaved after Save")
+    assert(row_of(p, "over").name == "Teana Elder", "and the row is the saved file's")
+
+    -- An id is fixed, and an entry is removed whole -- but not before an entry without an id.
+    local r = pooled({duelists = {{id = "a", copy = "1"}, {copy = "2"}, {id = "c", copy = "3"}}})
+    assert(r:remove_duelist("a") == false, "a removal is refused while an entry without an id follows it")
+    assert(row_of(r, "a").remove_why == "Removing it would renumber the entries after it", "with its note: " ..
+        tostring(row_of(r, "a").remove_why))
+    assert(r:remove_duelist("c") == true, "an entry after the no-id one may go")
+    assert(r:remove_duelist("#1") == true, "and the no-id entry itself when none follows")
+    assert(r:remove_duelist("#1") == false, "nothing to remove twice")
+    assert(r:unsaved(), "a removal is unsaved")
+    assert(p:remove_duelist("bad") == false, "a refused entry is not removed either")
+
+    -- A duelist added is a copy of a stock one with an id of its own, appended.
+    assert(p:add_duelist(1, "new", "New One") == true, "an added duelist")
+    assert(row_of(p, "new").added and row_of(p, "new").base == 1, "its row, as a copy of 1")
+    assert(p:add_duelist(1, "new") == false, "an id already in the mod is refused")
+    assert(p:add_duelist(1, "bad") == false, "so is an id a refused row has: the identity is the mod's")
+    assert(p:add_duelist(1, "dark") == false, "and one an entry pending removal has: Save writes it until then")
+    assert(p:add_duelist(1, string.rep("a", 64)) == false, "an id of 64 letters is refused")
+    assert(p:add_duelist(9, "other") == false, "a base out of the stock range is refused")
+    local second
+    assert(p:save(function(_, _, _, _, _, _, _, duelists) second = duelists return true end), "the save writes again")
+    assert(second[#second].entry.id == "new" and second[#second].entry.copy == "Simon Muran", "the added entry is appended")
+    assert(#second == 1, "the one edit left is handed to Save: " .. #second)
+    assert(not p:unsaved(), "nothing left")
+    local fresh = pooled({duelists = p.duelist_items})
+    assert(#fresh:duelist_rows() == #p:duelist_rows(), "the saved project is one opened on the saved mod")
+
+    -- A "duelists" given as a file is locked: nothing is read, and nothing is written.
+    local file = pooled({duelists = "my-duelists.json"})
+    assert(#file:duelist_rows() == 0, "a file's entries are not read")
+    assert(file:duelists_note() == "Edit my-duelists.json: a duelists file is not read here", "the note names the file: " .. tostring(file:duelists_note()))
+    assert(file:add_duelist(1, "x") == false and not file:unsaved(), "and it takes no edit")
+    local saved = "none"
+    file:save(function(_, _, _, _, _, _, _, duelists) saved = duelists return true end)
+    assert(saved == nil, "nothing is written for it")
+
+    -- A pending add removed before Save is dropped entirely: its rename too, nothing is left unsaved, and
+    -- the id may be added again.
+    local pending = pooled({duelists = {}})
+    assert(pending:add_duelist(1, "made", "Made") == true, "an entry is added")
+    assert(pending:set_duelist_name("made", "Renamed") == true, "and named")
+    assert(pending:remove_duelist("made") == true, "it is removed before Save")
+    assert(not pending:unsaved(), "nothing is left to write: " .. tostring(pending:duelist_unsaved()))
+    assert(pending:add_duelist(1, "made") == true, "and its id may be added again")
+    -- The adds after a removed one move up a place, their edits with them.
+    local two = pooled({duelists = {}})
+    assert(two:add_duelist(1, "one") == true and two:add_duelist(2, "two") == true, "two are added")
+    assert(two:set_duelist_name("two", "Second") == true, "the second is named")
+    assert(two:remove_duelist("one") == true, "the first is removed")
+    local second = row_of(two, "two")
+    assert(second and second.name == "Second", "the second keeps its name: " .. tostring(second and second.name))
+
+    -- A name is under 32 bytes, as editor_data.c collect_duelists refuses it (strlen >= DUELIST_NAME_BYTES):
+    -- the 31 ASCII letters are kept, one more is refused -- and a text of fewer characters but 32 bytes
+    -- (two bytes each) is refused too, so the screen's 31-character field is not the only limit.
+    local named_p = pooled({duelists = {{id = "a", copy = "1"}}})
+    assert(named_p:set_duelist_name("a", string.rep("n", 31)) == true, "31 letters are kept")
+    assert(named_p:set_duelist_name("a", string.rep("n", 32)) == false, "32 are refused")
+    assert(named_p:set_duelist_name("a", string.rep("é", 16)) == false, "16 two-byte letters are 32 bytes: refused")
+    assert(named_p:set_duelist_name("a", string.rep("é", 15)) == true, "15 of them are 30 bytes: kept")
+    assert(named_p:add_duelist(1, "b", string.rep("n", 32)) == false, "an added duelist's 32-letter name is refused")
+
+    -- A hand-written pool of an added duelist is left as it is: the drops and decks are not edited, so
+    -- Save hands the writer nothing for them, and the C keeps every member no edit names
+    -- (mod_project.c add_duelist: `else if (edit < 0) add_member(...)`). The file's members stay too.
+    local keeper = pooled({duelists = {{id = "a", copy = "1"}},
+                           drops = {["x:made"] = {pow = {[2] = 300}, all = {[1] = 500}}},
+                           decks = {["x:made"] = {[1] = 3, fixed = true}}})
+    assert(keeper:add_duelist(2, "made", "Made") == true, "an entry is added")
+    assert(keeper:set_duelist_name("a", "A"), "and another entry renamed")
+    local got_drops
+    assert(keeper:save(function(_, _, _, drops)
+        got_drops = drops
+        return true
+    end), "the save writes")
+    assert(got_drops == nil or got_drops["x:made"] == nil,
+           "the added duelist's hand-written drops are not written over by the editor")
+
+    -- A "duelists" that is an object is no list either: locked, as a file's name is (its entries are named,
+    -- not 1, 2, 3...: an object read from a file has `__order`, a table made by a script its names).
+    local object = pooled({duelists = {a = {id = "a", copy = "1"}, b = {id = "b", copy = "2"}}})
+    assert(object.duelist_lock == "not a list", "an object is locked: " .. tostring(object.duelist_lock))
+    assert(#object:duelist_rows() == 0, "and it has no rows")
+    assert(object:add_duelist(1, "x") == false and not object:unsaved(), "and it takes no edit")
+    local wrote = "none"
+    object:save(function(_, _, _, _, _, _, _, duelists) wrote = duelists return true end)
+    assert(wrote == nil, "nothing is written for it")
+    -- A table with a hole is no list either.
+    local holed = pooled({duelists = {[1] = {id = "a", copy = "1"}, [3] = {id = "c", copy = "2"}}})
+    assert(holed.duelist_lock == "not a list", "a list with a hole is locked: " .. tostring(holed.duelist_lock))
+    assert(#holed:duelist_rows() == 0, "and it has no rows")
+    -- An empty list is a list.
+    local empty = pooled({duelists = {}})
+    assert(empty.duelist_lock == nil and empty:add_duelist(1, "x") == true, "an empty list takes an add")
+end
+
 for _, test in ipairs({test1, test2, test3, test4, test5, test6, test7, test8, test9}) do test() end
 if pools_path then drops_tests() decks_tests() end
 if fusion_path then fusion_tests() ritual_tests() ritual_merge_tests() ritual_effect_tests() ritual_unread_tests() ritual_retype_tests() end
 -- The Rituals tab against the game's reading, over random mods (tests/pc/editor_ritual_random_test.lua).
 if fusion_path and ritual_random_path then dofile(ritual_random_path)(Project, Names) end
 if equip_path then equip_tests() end
+duelists_tests()
+-- The Duelists tab against the game's reading, over random mods (tests/pc/editor_duelist_random_test.lua).
+if duelist_random_path then dofile(duelist_random_path)(Project, Names) end
 print("editor project: ok")
 -- The random comparison, in this same run (dofile: same folder). It finds its file by this one's.
 if random_path then dofile(random_path)(Project, Names) end

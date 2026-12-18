@@ -40,6 +40,13 @@ typedef struct ModProjectRitual {
                    not written again, the new one is written at the end instead */
 } ModProjectRitual;
 
+/* One edit of a mod's "duelists" list, as the game reads it (duelists.c read_one_duelist): `place` is the
+ * entry's place in the old file's list (1-based) for an entry the file has -- 0 for an added one -- and
+ * `entry` the text of an added entry (a JSON object: {"id": ..., "copy" or "replace": ..., "name": ...}), NULL
+ * for none. `present` 0 takes the entry away; otherwise `name` is the entry's new "name" (NULL: its old one, or
+ * none), and the entry keeps every other member it has, in its order. */
+typedef struct ModProjectDuelist { int place; int present; const char *name; const char *entry; } ModProjectDuelist;
+
 typedef struct ModProject {
     const char *id, *name;            /* written first when `old` is NULL; `name` also replaces the old one when
                                         not NULL */
@@ -59,6 +66,8 @@ typedef struct ModProject {
     int equip_count;
     const ModProjectRitual *rituals; /* no ritual card twice; may be NULL when ritual_count is 0 */
     int ritual_count;
+    const ModProjectDuelist *duelists; /* no place twice; may be NULL when duelist_count is 0 */
+    int duelist_count;
 } ModProject;
 
 /* The new mod.json in `out`, laid out by JsonText_Value (indent 0) and ended with a newline: 1, or 0 with why in

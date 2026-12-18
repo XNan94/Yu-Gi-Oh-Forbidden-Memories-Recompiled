@@ -358,6 +358,46 @@ static void refuse_equips(const char *what, const char *old, const ModProjectEqu
     JsonText_Free(&out);
 }
 
+/* Merges `old` with some duelist edits and compares the text with `expected`. */
+static void check_duelists(const char *what, const char *old, const ModProjectDuelist *edits, int edit_count,
+                           const char *expected)
+{
+    ModProject project = {0};
+    JsonText out = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.duelists = edits;
+    project.duelist_count = edit_count;
+    if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
+        printf("FAIL %s: refused (%s)\n", what, why);
+        failures++;
+    } else if (!out.text || strcmp(out.text, expected) != 0) {
+        printf("FAIL %s:\n--- got ---\n%s\n--- want ---\n%s\n", what, out.text ? out.text : "(null)", expected);
+        failures++;
+    }
+    JsonText_Free(&out);
+}
+
+/* Merges `old` with some duelist edits that cannot be applied to it, and says whether the merge failed with a
+ * reason (a Save that says it wrote is a failure). */
+static void refuse_duelists(const char *what, const char *old, const ModProjectDuelist *edits, int edit_count)
+{
+    ModProject project = {0};
+    JsonText out = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.duelists = edits;
+    project.duelist_count = edit_count;
+    if (ModProject_Merge(old, &project, &out, why, sizeof why)) {
+        printf("FAIL %s: accepted, and wrote:\n%s\n", what, out.text ? out.text : "(nothing)");
+        failures++;
+    } else if (why[0] == '\0') {
+        printf("FAIL %s: refused with no reason\n", what);
+        failures++;
+    }
+    JsonText_Free(&out);
+}
+
 int main(void)
 {
     static const ModProjectCard none[] = { { 0, NULL } };    static const ModProjectCard two[] = { { 2, "{}" } };
@@ -842,6 +882,60 @@ int main(void)
         refuse_equips("no card", "{}", none_card, 1);
         static const ModProjectEquip bad_json[] = { { 20, 1, "{", 0 } };
         refuse_equips("a body that is not JSON", "{}", bad_json, 1);
+    }
+    {
+        /* The duelists: the file's list, the editor's edits of it.
+         *   - an entry it did not touch is the file's, byte for byte, a non-object and a refused one too;
+         *   - a renamed entry keeps its members and their order, only "name" changed;
+         *   - a removed entry is left out; an added one goes last;
+         *   - a "duelists" that is a file's name is left as it is;
+         *   - every other member of mod.json is kept. */
+        static const ModProjectDuelist untouched[] = { { 2, 1, "Tea", NULL } };
+        check_duelists("an untouched entry is the file's, a renamed one keeps its order",
+                       "{\"id\": \"m\", \"duelists\": [7, {\"id\": \"a\", \"unlock\": {\"wins\": 2}, \"copy\": \"1\"}, "
+                       "{\"id\": \"b\", \"copy\": \"2\", \"name\": \"Old\"}], \"cards\": []}",
+                       untouched, 1,
+                       "{\n    \"id\": \"m\",\n    \"duelists\": [\n        7,\n        {\"id\": \"a\", \"unlock\": "
+                       "{\"wins\": 2}, \"copy\": \"1\", \"name\": \"Tea\"},\n        {\"id\": \"b\", \"copy\": "
+                       "\"2\", \"name\": \"Old\"}\n    ],\n    \"cards\": []\n}\n");
+        static const ModProjectDuelist gone[] = { { 1, 0, NULL, NULL } };
+        check_duelists("a removed entry is left out", "{\"id\": \"m\", \"duelists\": [{\"id\": \"a\"}, {\"id\": \"b\"}]}",
+                       gone, 1, "{\n    \"id\": \"m\",\n    \"duelists\": [{\"id\": \"b\"}]\n}\n");
+        static const ModProjectDuelist gone_all[] = { { 1, 0, NULL, NULL } };
+        check_duelists("a list emptied by removals is written empty, as the equips and rituals are",
+                       "{\"id\": \"m\", \"duelists\": [{\"id\": \"a\"}], \"extra\": {\"a\": 1}}",
+                       gone_all, 1,
+                       "{\n    \"id\": \"m\",\n    \"duelists\": [],\n    \"extra\": {\n        \"a\": 1\n    }\n}\n");
+        static const ModProjectDuelist added[] = { { 0, 1, NULL, "{\"id\": \"n\", \"copy\": \"1\", \"name\": \"New\"}" } };
+        check_duelists("an added entry goes last", "{\"id\": \"m\", \"duelists\": [{\"id\": \"a\"}]}", added, 1,
+                       "{\n    \"id\": \"m\",\n    \"duelists\": [{\"id\": \"a\"}, {\"id\": \"n\", \"copy\": \"1\", "
+                       "\"name\": \"New\"}]\n}\n");
+        check_duelists("a new list", "{\"id\": \"m\"}", added, 1,
+                       "{\n    \"id\": \"m\",\n    \"duelists\": [{\"id\": \"n\", \"copy\": \"1\", \"name\": \"New\"}]\n}\n");
+        static const ModProjectDuelist none[] = { { 0, 1, NULL, NULL } };
+        check_duelists("a list given as a file is left as it is", "{\"id\": \"m\", \"duelists\": \"d.json\", \"name\": \"M\"}",
+                       none, 0, "{\n    \"id\": \"m\",\n    \"duelists\": \"d.json\",\n    \"name\": \"M\"\n}\n");
+        /* An edit of a "duelists" that is not a list cannot be applied: the Save fails, it never says
+         * it wrote what the old member still says. */
+        static const ModProjectDuelist rename_one[] = { { 1, 1, "Tea", NULL } };
+        refuse_duelists("an object given as duelists", "{\"id\": \"m\", \"duelists\": {\"a\": {\"id\": \"a\"}}}",
+                        rename_one, 1);
+        refuse_duelists("a file given as duelists", "{\"id\": \"m\", \"duelists\": \"d.json\"}", rename_one, 1);
+        static const ModProjectDuelist add_one[] = { { 0, 1, NULL, "{\"id\": \"n\", \"copy\": \"1\"}" } };
+        refuse_duelists("an object given as duelists, an entry added", "{\"id\": \"m\", \"duelists\": {\"a\": {\"id\": \"a\"}}}",
+                        add_one, 1);
+        static const ModProjectDuelist refuse_bad[] = { { 0, 1, NULL, "[1]" } };
+        ModProject project = {0};
+        JsonText out = {0};
+        char why[256] = "";
+        project.id = "mod";
+        project.duelists = refuse_bad;
+        project.duelist_count = 1;
+        if (ModProject_Merge("{}", &project, &out, why, sizeof why)) {
+            printf("FAIL an added duelist that is not an object: accepted\n");
+            failures++;
+        }
+        JsonText_Free(&out);
     }
     if (failures) {
         printf("%d failure(s)\n", failures);

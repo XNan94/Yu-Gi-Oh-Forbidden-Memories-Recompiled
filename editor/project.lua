@@ -89,7 +89,7 @@ end
 -- `game` is yfm.cards, `names` names.lua, `pools` the pools the editor works with (main.lua joins yfm.pools and
 -- pools.lua: names, count, disc, apply, edit_for, same). `folder` is where the mod is or will be, `manifest` its
 -- mod.json as yfm.project.read gives it, or nil for a new one.
-function Project.new(game, names, folder, name, manifest, pools)
+function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is the folder's, or mod.json's "id"
     local self = setmetatable({game = game, names = names, folder = folder, name = name, touched = {}, written = {}, entries = {},
                                changed = {}, disc_cards = {}, by_name = nil, is_new = manifest == nil,
                                pools = pools, disc_pools = {}, drop_pools = {}, drop_written = {}, file_edits = {}, fixed = {},
@@ -97,9 +97,11 @@ function Project.new(game, names, folder, name, manifest, pools)
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
                                equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
+                               duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
                                declared = declared_settings(manifest),
                                monster_types = declared_types(manifest, names.first_magic or 20)}, Project)
     if manifest then
+        self.manifest_id = manifest.id
         self.name = is_text(manifest.name) and manifest.name or name
         for _, entry in ipairs(type(manifest.cards) == "table" and manifest.cards or {}) do
             local id = type(entry) == "table" and entry.replace ~= nil and self:number_of(entry.replace)
@@ -110,6 +112,7 @@ function Project.new(game, names, folder, name, manifest, pools)
         self:read_rituals(manifest.rituals)
         self:read_decks(manifest.decks)
         self:read_equips(manifest.equips)
+        self:read_duelists(manifest.duelists)
     end
     return self
 end
@@ -252,7 +255,7 @@ end
 
 function Project:is_changed(id) return self.changed[id] == true end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
-    #self:equip_edits() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() end
+    #self:equip_edits() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() end
 
 -- Whether the rituals are what is unsaved: a ritual change Save writes, or one it cannot write yet.
 function Project:ritual_unsaved() return #self:ritual_edits() > 0 or self:ritual_incomplete() end
@@ -2685,6 +2688,361 @@ function Project:ritual_saved(rules)
     self:ritual_touched()
 end
 
+-- --- duelists -------------------------------------------------------------
+--
+-- The mod's "duelists" (src/pc/free_duel/duelists.c): a list of identity entries, each a copy of
+-- one of the disc's duelists (its base) or a replacement of one, read one by one (read_one_duelist,
+-- ~723-1009) and placed once every mod is read (place_pending, ~1221-1265). They are IDENTITIES,
+-- edited in place, not last-wins rules: an entry keeps every key it has (unlock, ai, ranks,
+-- portrait, ...), the editor edits only who it is (its id, base, kind, name), and a Save writes the
+-- list back with those entries as they were.
+--
+-- What the tab shows is what Duelists_Build makes of this mod's entries: the ones the game refuses,
+-- with its reason; the name the game shows (its own, else its base's); which stock duelist a
+-- replace takes over; and that slots depend on the other installed mods (the tab promises none).
+-- No Mods_EntryUsed gating: the game has none for duelists.
+--
+-- Only the mod.json list is written. A "duelists" given as a file name, or one that is not a list,
+-- is LOCKED: nothing here is read or written. The duelists/ folder is not read either (the editor's
+-- Lua side cannot list a mod's files: editor_data.c reads mod.json only), and duelists/<id>.json is
+-- edited in the file. Over-locking is safe.
+--
+-- `duelist_items` is the file's list as it is, `duelist_name_edits[key]` what the screen renamed,
+-- `duelist_removed[place]` what it took away of the file's, `duelist_adds` what it made (an added
+-- entry removed before Save is dropped from it, its edits too); `duelist_projected` is the list Save
+-- hands to C.
+
+-- duelists.c KEY_MAX: an id is under it (63 letters at most).
+Project.DUELIST_KEY_MAX = 64
+-- duelists.c DUELIST_NAME_MAX: the game keeps 31 letters of a name (snprintf).
+Project.DUELIST_NAME_MAX = 32
+
+-- The stock duelists the editor knows: yfm.pools (editor_data.c install_pools, tables.c
+-- Tables_DuelistNames). In the game 0 to 39 (0 is Deck Build, never an opponent).
+function Project:stock_count() return self:opponents() end
+
+function Project:stock_name(id)
+    local name = (self.pools.names or {})[id]
+    return type(name) == "string" and name or tostring(id)
+end
+
+-- A stock duelist named by a value, as Duelists_Named reads one (duelists.c ~676-692): only a
+-- text resolves (read_one_duelist reads copy and replace with Json_String, so a number is no
+-- name at all), a text of digits is that id, and any other text is matched by its letters
+-- against the stock names, the lowest id first ("a stock duelist a mod renamed still answers to
+-- the name the disc gave it"). A name only a mod's rename makes is not matched here: the entry is
+-- refused, and over-refusing is safe.
+function Project:duelist_named(value)
+    if type(value) ~= "string" then return nil end
+    if value:match("^%d+$") then
+        local id = math.tointeger(tonumber(value))
+        return id and id >= 1 and id <= self:stock_count() and id or nil
+    end
+    for id = 1, self:stock_count() do
+        if letters(self:stock_name(id)) == letters(value) then return id end
+    end
+    return nil
+end
+
+-- Whether a value is a JSON list: a table whose members are 1 to n, in order, and nothing else. An object
+-- read from a file has its names in the metatable's `__order` (push_json), which is no 1, 2, 3...; one a
+-- script made has its names as keys. (The one check of a list, as names_in_order makes it.)
+local function is_list(value)
+    if type(value) ~= "table" then return false end
+    local count = 0
+    for _ in pairs(value) do count = count + 1 end
+    return count == #value
+end
+
+-- The mod's id, as the game knows it: mod.json's "id" (a text, 1 to 63 letters, digits, hyphens or
+-- underscores), else the folder's name (mods.c read_manifest). It is the first half of a duelist's
+-- identity, "<mod>:<key>" (duelists.c read_one_duelist), which pools name too.
+function Project:mod_id()
+    local id = self.manifest_id
+    if type(id) == "string" and id ~= "" and #id < 64 and id:match("^[%w_-]+$") then return id end
+    return (tostring(self.folder):gsub("^.*/", ""))
+end
+
+function Project:read_duelists(duelists)
+    self.duelist_items = is_list(duelists) and duelists or nil
+    if type(duelists) == "string" then
+        self.duelist_lock, self.duelist_file_name = "file", duelists
+    elseif duelists ~= nil and not is_list(duelists) then
+        self.duelist_lock = "not a list"
+    end
+    self:duelist_touched()
+end
+
+-- The note of a "duelists" the tab cannot edit: a file name, or a value that is not a list.
+function Project:duelists_note()
+    if self.duelist_lock == "file" then
+        return string.format("Edit %s: a duelists file is not read here", self.duelist_file_name)
+    end
+    if self.duelist_lock then return "Edit the duelists in mod.json: \"duelists\" is not a list" end
+    return nil
+end
+
+-- What the tab says of the folder, which it cannot see (nothing is locked in the rows: they are
+-- not there).
+function Project:duelists_folder_note()
+    return "The duelists/ folder is not read here: a duelist in duelists/<id>.json is edited there"
+end
+
+function Project:duelist_touched()
+    self.duelist_rows_cache, self.duelist_projection, self.duelist_keys = nil, nil, nil
+end
+
+-- An entry with its "name" set (nil: none), as a copy: the file's entry is never changed, and its
+-- metatable (the file's order and nulls) is shared, never changed.
+local function with_name(entry, name)
+    local out = {}
+    for key, value in pairs(entry) do out[key] = value end
+    out.name = name or nil
+    return setmetatable(out, getmetatable(entry))
+end
+
+-- The "duelists" list Save would write: the file's entries less the removed ones, each renamed
+-- as the screen says, then the added ones. `duelist_keys` is each one's key (the file's place,
+-- "f3", or an added one's, "a2"), which the edits are kept by.
+function Project:duelist_projected()
+    if self.duelist_projection then return self.duelist_projection end
+    local out, keys = {}, {}
+    for at, item in ipairs(self.duelist_items or {}) do
+        if not self.duelist_removed[at] then
+            local key, edit = "f" .. at, self.duelist_name_edits["f" .. at]
+            out[#out + 1] = edit ~= nil and with_name(item, edit) or item
+            keys[#keys + 1] = key
+        end
+    end
+    for i, add in ipairs(self.duelist_adds) do
+        local key, edit = "a" .. i, self.duelist_name_edits["a" .. i]
+        out[#out + 1] = edit ~= nil and with_name(add, edit) or add
+        keys[#keys + 1] = key
+    end
+    self.duelist_projection, self.duelist_keys = out, keys
+    return out
+end
+
+-- The edits Save hands to C (mod_project.c add_duelists): one for each entry the screen changed,
+-- {place = (the file's place, 1-based), name = (the new name; none for no "name"), present = false
+-- for a removed entry}, then the added ones, {entry = the entry to append}. nil when there is
+-- nothing to write (no edit, or a list the tab cannot edit).
+function Project:duelist_value()
+    if self.duelist_lock then return nil end
+    local edits = {}
+    for at = 1, #(self.duelist_items or {}) do
+        local edit = self.duelist_name_edits["f" .. at]
+        if self.duelist_removed[at] then
+            edits[#edits + 1] = {place = at, present = false}
+        elseif edit ~= nil then
+            edits[#edits + 1] = {place = at, name = edit ~= false and edit or nil}
+        end
+    end
+    for i, add in ipairs(self.duelist_adds) do
+        local edit = self.duelist_name_edits["a" .. i]
+        edits[#edits + 1] = {entry = edit ~= nil and with_name(add, edit) or add}
+    end
+    if #edits == 0 then return nil end
+    return edits
+end
+
+-- Whether the duelists are what is unsaved.
+function Project:duelist_unsaved()
+    return next(self.duelist_removed) ~= nil or next(self.duelist_name_edits) ~= nil or #self.duelist_adds > 0
+end
+
+function Project:duelist_saved()
+    local written = self:duelist_value()
+    if written then self.duelist_items = self:duelist_projected() end
+    self.duelist_removed, self.duelist_name_edits, self.duelist_adds = {}, {}, {}
+    self:duelist_touched()
+end
+
+-- The reason the game gives, as it notes it (Mods_Note: "duelists[%d]: ...", the place 0-based).
+local function duelist_reason(index, text) return string.format("duelists[%d]: %s", index, text) end
+
+-- One entry as read_one_duelist reads it, `index` 0-based and `taken` the identities spoken for
+-- by the entries before it. A row: {at = its place (1-based), index =, key =, added =,
+-- identity =, base =, kind = "copy"|"replace", target = (the stock duelist a replace takes),
+-- name = (the name the game shows), own_name =, stock_name = (its base's),
+-- badges = (the keys the editor does not edit, the file's order), notes = (what the game says of
+-- it without refusing it), refused = (why the game leaves it out), locked =, locked_why =}.
+function Project:read_duelist(entry, index, taken, key, added)
+    local row = {at = index + 1, index = index, key = key, added = added, notes = {}, badges = {},
+                 positional = not (type(entry) == "table" and type(entry.id) == "string")}
+    if type(entry) ~= "table" then
+        row.identity = "#" .. index
+        row.refused = duelist_reason(index, "an object, with a copy and a name")
+        row.locked, row.locked_why = true, row.refused
+        return row
+    end
+    local seen = {}
+    for _, member in ipairs(members_of(entry)) do
+        if member ~= "id" and member ~= "copy" and member ~= "replace" and member ~= "name" and not seen[member] then
+            seen[member] = true
+            row.badges[#row.badges + 1] = member
+        end
+    end
+    -- if (key && strlen(key) >= KEY_MAX) { Mods_Note(...); return; } -- Json_String: a text id only
+    local id = type(entry.id) == "string" and entry.id or nil
+    row.identity = id or ("#" .. index)
+    if id and #id >= Project.DUELIST_KEY_MAX then
+        row.refused = duelist_reason(index, string.format("id %.20s... is longer than %d letters", id,
+                                                          Project.DUELIST_KEY_MAX - 1))
+        row.locked, row.locked_why = true, row.refused
+        return row
+    end
+    -- if (over) { target = Duelists_Named(Json_String(over)); if (target <= 0 || target >= COUNT) { note; return; }
+    --             if (copy) Mods_Note(replace and copy together); }
+    local over = entry.replace
+    if over ~= nil then
+        local target = self:duelist_named(over)
+        if not target then
+            row.refused = duelist_reason(index, string.format("replace names no stock duelist (1-%d)", self:stock_count()))
+            row.locked, row.locked_why = true, row.refused
+            return row
+        end
+        if type(entry.copy) == "string" then
+            row.notes[#row.notes + 1] = duelist_reason(index, "replace and copy together; copy is left out")
+        end
+        row.kind, row.target = "replace", target
+        row.base = target
+    end
+    -- base = over ? target : Duelists_Named(copy); if (base <= 0 || base >= COUNT) { note; return; }
+    if not row.base then row.base = self:duelist_named(entry.copy) end
+    if not row.base then
+        row.refused = duelist_reason(index, string.format("copy names no retail duelist (1-%d)", self:stock_count()))
+        row.locked, row.locked_why = true, row.refused
+        return row
+    end
+    row.kind = row.kind or "copy"
+    row.stock_name = self:stock_name(row.base)
+    -- Its own name when it has one (Json_String), else Duelists_Name: its base's. An empty name is no
+    -- name: duelists.c keeps it in one.name, and Duelists_Name shows the base's (`one->name[0]`), and
+    -- read_one_duelist makes the base's glyphs for it (`if (!one.glyphs ...)`).
+    if type(entry.name) == "string" and entry.name ~= "" then row.name, row.own_name = entry.name, true
+    else row.name = row.stock_name end
+    -- What the game notes of it without refusing it: the keys the editor keeps as they are.
+    if entry.slot ~= nil and row.kind == "replace" then
+        row.notes[#row.notes + 1] = duelist_reason(index, "a replacement keeps its duelist's place; slot is left out")
+    elseif entry.slot ~= nil then
+        row.notes[#row.notes + 1] = "Its place on the grid depends on the other installed mods: the screen does not promise a slot"
+    end
+    -- if (taken_identity(one.identity)) { Mods_Note(... is already taken); release; return; }
+    if taken[row.identity] then
+        row.refused = duelist_reason(index, row.identity .. " is already taken")
+        row.locked, row.locked_why = true, row.refused
+        return row
+    end
+    taken[row.identity] = true
+    -- "An entry without an id of its own is identified by its place, which moves when the list is edited;
+    -- saves are the reason to give one." Its name is edited in place (a name changes no entry's place),
+    -- but taking it away would renumber the entries after it (remove_duelist refuses that).
+    return row
+end
+
+-- One row per entry of the list Save would write, in its order: {identity, base, kind, name, ...}
+-- as read_duelist reads it. A "duelists" given as a file, or not a list, has no rows (duelists_note).
+function Project:duelist_rows()
+    if self.duelist_rows_cache then return self.duelist_rows_cache end
+    local rows, taken = {}, {}
+    if not self.duelist_lock then
+        for i, entry in ipairs(self:duelist_projected()) do
+            local key = self.duelist_keys[i]
+            rows[#rows + 1] = self:read_duelist(entry, i - 1, taken, key, key:sub(1, 1) == "a")
+        end
+    end
+    self.duelist_rows_cache = rows
+    return rows
+end
+
+-- The first row of an identity that the tab may edit (not refused, not locked), or nil.
+function Project:duelist_editable(identity)
+    for _, row in ipairs(self:duelist_rows()) do
+        if row.identity == identity and not row.locked then return row end
+    end
+    return nil
+end
+
+-- The row of an identity that a name edit may take: the first one the game does not refuse. A refused
+-- duplicate of another's id is the second row of it, and the first is the one read.
+function Project:duelist_named_row(identity)
+    for _, row in ipairs(self:duelist_rows()) do
+        if row.identity == identity and not row.refused then return row end
+    end
+    return nil
+end
+
+-- Its name: a text (31 letters at most, the game's), or nil for its base's. False when the row is
+-- locked or the name is no text the game can show.
+function Project:set_duelist_name(identity, name)
+    if name ~= nil and (not is_text(name) or #name >= Project.DUELIST_NAME_MAX) then return false end
+    local row = self:duelist_named_row(identity)
+    if not row then return false end
+    -- false is "no name" (the entry's name is taken away), nil is "nothing edited": not
+    -- `name == nil and false or name`, which gives nil for a taken-away name, and loses the edit.
+    self.duelist_name_edits[row.key] = name ~= nil and name or false
+    self:duelist_touched()
+    return true
+end
+
+-- Takes an entry away whole: the file's list loses it, an added one is dropped.
+function Project:remove_duelist(identity)
+    if self.duelist_lock then return false end
+    local rows = self:duelist_rows()
+    local at, row
+    for i, each in ipairs(rows) do
+        if each.identity == identity and not each.locked then at, row = i, each end
+    end
+    if not row then return false end
+    -- A later entry that keeps its place identity is known by its place ("<mod>:#<index>", read_one_duelist),
+    -- or is refused and never placed: taking this one away would renumber it, so it is refused while one
+    -- follows.
+    for i = at + 1, #rows do
+        if rows[i].positional or rows[i].refused then
+            row.remove_why = "Removing it would renumber the entries after it"
+            return false
+        end
+    end
+    row.remove_why = nil
+    local n = tonumber(row.key:sub(2))
+    if row.added then
+        -- An added entry is not in the file: it is dropped whole (its rename too), and the adds after
+        -- it move up a place with their edits, so that its id may be added again.
+        table.remove(self.duelist_adds, n)
+        for i = n, #self.duelist_adds do self.duelist_name_edits["a" .. i] = self.duelist_name_edits["a" .. (i + 1)] end
+        self.duelist_name_edits["a" .. (#self.duelist_adds + 1)] = nil
+    else
+        self.duelist_removed[n] = true
+    end
+    self:duelist_touched()
+    return true
+end
+
+-- Adds a duelist: a copy of stock duelist `base` (1 to the stock count), or a replacement of it
+-- (`replace` true), with `id` (a text, under 64 letters, not one the mod has) and `name`. Its id
+-- and kind are fixed once made: the entry is edited by its id only. False when it cannot be made.
+function Project:add_duelist(base, id, name, replace)
+    if self.duelist_lock then return false end
+    if math.type(base) ~= "integer" or base < 1 or base > self:stock_count() then return false end
+    if not is_text(id) or #id >= Project.DUELIST_KEY_MAX then return false end
+    if name ~= nil and (not is_text(name) or #name >= Project.DUELIST_NAME_MAX) then return false end
+    for _, row in ipairs(self:duelist_rows()) do
+        if row.identity == id then return false end
+    end
+    -- An identity is the whole mod's: a refused entry (another's id), an entry pending removal (Save writes
+    -- it out) and a pending add all hold theirs until the Save that drops them.
+    for _, entry in ipairs(self.duelist_adds) do
+        if type(entry) == "table" and entry.id == id then return false end
+    end
+    local entry = {id = id}
+    if replace then entry.replace = self:stock_name(base) else entry.copy = self:stock_name(base) end
+    if name then entry.name = name end
+    self.duelist_adds[#self.duelist_adds + 1] = entry
+    self:duelist_touched()
+    return true
+end
+
 -- The cards a pool's file names that the disc does not have (a mod's cards, which the game may know by name:
 -- tables.c read_pool, Cards_Named): what the screen cannot show, and Save keeps as the file had them.
 function Project:kept_cards(opponent, pool)
@@ -3005,8 +3363,8 @@ function Project:apply_drop(opponent, pool, edit)
     end
 end
 
--- Writes the cards, drops and fusions changed since the mod was opened or saved: true, or nil
--- and why.
+-- Writes the cards, drops, fusions, equips, rituals and duelists changed since the mod was opened
+-- or saved: true, or nil and why.
 function Project:save(write)
     local cards, drops = {}, {}
     for id in pairs(self.touched) do cards[id] = self:fields(id) end
@@ -3020,7 +3378,8 @@ function Project:save(write)
     local equips, why_equips = self:equip_edits()
     if not equips then return nil, why_equips end
     local rituals = self:ritual_edits()
-    local ok, why = write(self.folder, self.is_new and self.name or nil, cards, drops, fusions, equips, rituals)
+    local ok, why = write(self.folder, self.is_new and self.name or nil, cards, drops, fusions, equips, rituals,
+                        self:duelist_value())
     if not ok then return nil, why end
     self.touched, self.written, self.is_new, self.drop_pools = {}, {}, false, {}
     for key in pairs(self.drop_written) do
@@ -3030,6 +3389,7 @@ function Project:save(write)
     self:fusion_saved(fusions)
     self:equip_saved()
     self:ritual_saved(rituals)
+    self:duelist_saved()
     return true
 end
 
