@@ -359,9 +359,21 @@ def pointer_mod():
     return folder.parent
 
 
-def viewer_open(game):
-    """Build Deck's card viewer with its card in its place, and that card."""
-    card = build_deck(game)
+def viewer_open(game, pane=0):
+    """Build Deck's card viewer with its card in its place, and that card: from the chest, or from the deck's pane,
+    where the screen is scrolled."""
+    return viewer_still(game, build_deck(game, pane))
+
+
+def duel_viewer_open(game):
+    """The card viewer over a duel, opened with Triangle on the hand's first card, and that card."""
+    card = hand(game, 0)
+    if open_viewer(game) != card:
+        raise ScreenNotReached("the viewer is not on the hand's card")
+    return viewer_still(game, card)
+
+
+def viewer_still(game, card):
     game.step(60)
     if game.u8("gDuel_bEffectHandlerFlags") & 0x30 != 0x20:   # shown, and not closing (cards_on_screen.c)
         raise ScreenNotReached("the viewer's card is not in its place")
@@ -492,6 +504,11 @@ CLICKS = [
     ("click-mod-on", dict(ON, **{f"mod.{POINTER_MOD}": 1}), ON_CARD, False),
     # The Game menu open over the picture: the click on the card closes it, and is no click on the card.
     ("click-on-menu", ON, ON_CARD, False, lambda frame: f"{frame}:click:200:13,+300:click:144:246,+300:shot"),
+    # The viewer from its other doors: the deck's pane, where the screen is scrolled, and a duel.
+    ("click-deck-pane", ON, ON_CARD, True, None, lambda game: viewer_open(game, pane=1)),
+    ("click-deck-pane-right-of", ON, (286, 246), False, None, lambda game: viewer_open(game, pane=1)),
+    ("click-duel-viewer", ON, ON_CARD, True, None, duel_viewer_open),
+    ("click-duel-viewer-right-of", ON, (286, 246), False, None, duel_viewer_open),
     # The Library's card is twenty rows higher, 4 to 199: below it is still the viewer's card, and its top is above it.
     ("click-library", ON, ON_CARD, True, None, library_open),
     ("click-library-top", ON, (144, 36), True, None, library_open),
