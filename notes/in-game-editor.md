@@ -248,6 +248,33 @@ What it does, and what it writes:
   keeps working in the game; it is edited in `mod.json`. (Over-locking is safe: an entry the editor cannot read
   may still be the game's answer.)
 
+## The Duelists tab
+
+What it does, and what it writes:
+
+- It shows the mod's `"duelists"` list as the game reads it (`src/pc/free_duel/duelists.c` `read_one_duelist`,
+  `Duelists_Name`): the entries in order, each with the identity the game knows it by (its `"id"`, or its place
+  for one without), the name it shows (its own, else its base's), and whether it copies or replaces a stock
+  duelist. An entry the game refuses is marked "refused" with the game's reason (an id already taken, a copy of no
+  stock duelist, a replace of none, an id over 63 letters); one with a slot or other keys shows them as badges
+  ("Kept as they are: unlock, ai"). The line under the list says what it cannot promise: slots depend on the
+  other mods, and `duelists/<id>.json` is not read here.
+- An entry is an IDENTITY edited in place: its name is the only member the screen changes (`"name"` set, or taken
+  away), and a Save writes the entry back with every other key and its order as the file had it. **Add a duelist**
+  makes a new entry (a copy or, of a stock duelist's id, a replacement) with an id of its own; **Remove** takes one
+  away -- an entry of the file is left out of the list Save writes, an added one is dropped whole.
+- What it keeps: every entry it did not edit, byte for byte, a non-object one and one the game refuses too; every
+  other key of `mod.json`. Hand-written pools of a duelist under `"<mod>:<id>"` in `"drops"` and `"decks"` are not
+  touched either: an added duelist plays with its base's deck and drops, and the detail says to edit them in
+  `mod.json` under that key for now.
+- It is locked (nothing is read, nothing is written) when `"duelists"` names a file (`"duelists": "d.json"`) or is
+  not a list (an object, a list with a hole): the note says to edit the duelists in `mod.json`. A Save that cannot
+  apply the edits to such a member fails with a reason rather than writing the old member back.
+- Limits: an id is under 64 letters, and a name under 32 bytes -- what the game shows of a name is 31 letters
+  (`DUELIST_NAME_MAX`), and a name of 32 bytes or more is refused by the field, the project and the C writer
+  (`collect_duelists` in `src/pc/platform/editor_data.c`), the screen saying "A name is under 32 bytes". An added
+  entry removed before Save is dropped whole, its id free again.
+
 ## The plan
 
 Each step ends with the FM Editor still working and able to open what this one saves.
@@ -313,7 +340,7 @@ read or write another mod. They themselves can write one file, `mods/<folder>/mo
   changed its result to Mystical Elf (2) through the picker and saved
   `"rituals": [{"card": 675, "tributes": [1, 1, 1], "result": 2}]`; a duel with that mod, three Blue-eyes on the
   field and 675 in hand, summoned `2 (Mystical Elf)`, where without the mod it summoned `380 (Blue-eyes Ultimate
-  Dragon)`. The tabs are Cards, Drops, Decks, Fusions, Equips, Rituals (308-376 at 640 wide).
+  Dragon)`. The tabs are Cards, Drops, Decks, Fusions, Equips, Rituals, Duelists (308-376 at 640 wide).
 - Taking one out was proved too: the screen took out Jellyfish (71) + Yamatano Dragon Scroll (122), which the disc
   fuses into Spike Seadra (448), and saved `"fusions": [{"with": [71, 122], "result": null}]`; the duel with those two
   in hand and the mod on fused nothing (Yamatano Dragon Scroll stayed on the field), and without the mod made 448.

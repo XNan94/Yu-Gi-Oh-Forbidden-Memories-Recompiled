@@ -7,7 +7,7 @@ local press
 local texts = {}        -- what the last draw wrote: {x = , middle = , text = }
 local fills = {}        -- what it filled: {x = , y = , w = , h = , color = }
 local closed = false
-local saved = {}        -- every yfm.project.save call: {folder = , name = , cards = , drops = , fusions = , rituals = }
+local saved = {}        -- every yfm.project.save call: {folder = , name = , cards = , drops = , fusions = , equips = , rituals = , duelists = }
 local played = {}       -- every yfm.project.play call's folder
 local save_fails = false
 local mods = {}         -- what yfm.project.list gives
@@ -80,10 +80,10 @@ function project.read(name)
     if manifest then return manifest end
     return nil, "cannot read " .. name
 end
-function project.save(name, title, changed, drops, fusions, equips, rituals)
+function project.save(name, title, changed, drops, fusions, equips, rituals, duelists)
     if save_fails then return nil, "disk full" end
     saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = drops, fusions = fusions,
-                        equips = equips, rituals = rituals}
+                        equips = equips, rituals = rituals, duelists = duelists}
     return true
 end
 function project.play(name)
@@ -116,6 +116,13 @@ end
 local function has(text)
     for _, t in ipairs(texts) do
         if t.text == text then return t end
+    end
+end
+
+-- A text drawn as part of a longer line, e.g. a name inside "Copies 1  Simon Muran".
+local function has_part(part)
+    for _, t in ipairs(texts) do
+        if t.text:find(part, 1, true) then return t end
     end
 end
 
@@ -784,9 +791,178 @@ check("8n. the Rituals screen draws whole at 960 and at 640", function()
     end
 end)
 
--- --- drops ----------------------------------------------------------------
+check("8r. the Duelists tab lists the mod's entries, renames one and saves it", function()
+    local colors = dofile(folder .. "widgets.lua").colors
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", duelists = {
+               {id = "a", copy = "Simon Muran", unlock = {wins = 2}},
+               {id = "a", copy = "Teana"},
+               7,
+               {id = "c", copy = "Teana", name = "Old Name"},
+           }}}})
+    press("Old")
+    press("Duelists")
+    assert(has("This mod's duelists, as the game reads them."), "the tab says what it shows")
+    assert(has("Slots depend on the other mods; duelists/<id>.json is not read here."), "and what it does not")
+    assert(has("a  Simon Muran"), "the first entry is listed")
+    assert(has("c  Old Name"), "and the named one")
+    press("c  Old Name")
+    assert(has("Identity: c"), "the chosen entry's identity")
+    assert(has("Copies 2  Teana"), "its base")
+    assert(not starts("Kept as they are"), "no badges is no line")
+    -- The first entry has an unlock: a badge, shown read-only. Its name field is empty (it has none),
+    -- and a name typed there is saved for its place.
+    press("a  Simon Muran")
+    assert(starts("Kept as they are: unlock"), "the unlock is a badge")
+    press("Its name (none: its base's)")
+    type("Fresh")
+    assert(has("Fresh"), "the field shows the typed name")
+    press("Save")
+    local edits, all = nil, {}
+    for _, write in ipairs(saved) do
+        for _, edit in ipairs(write.duelists or {}) do all[#all + 1] = edit end
+    end
+    for _, edit in ipairs(all) do if edit.place == 1 and edit.name == "Fresh" then edits = {edit} end end
+    assert(edits and #edits == 1,
+           "the rename is handed to Save: " .. (edits and #edits or "none"))
+    -- The refused duplicate is locked, and its neighbours' removal is refused while it is after them.
+    press("a  Teana")
+    assert(has("duelists[1]: a is already taken"), "the duplicate says why it is refused")
+    assert(button_of("Remove").color == colors.disabled, "Remove is off: an entry after it renumbers")
+end)
 
 local Pools = dofile(folder .. "pools.lua")
+
+check("8r. a name the C refuses (32 bytes) is refused by the screen, with a note", function()
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", duelists = {{id = "a", copy = "Simon Muran"}}}}})
+    press("Old")
+    press("Duelists")
+    press("a  Simon Muran")
+    press("Its name (none: its base's)")
+    -- 16 two-byte letters are 32 bytes, and the C refuses them (editor_data.c collect_duelists:
+    -- strlen >= DUELIST_NAME_BYTES), so the project and the screen do too, with a note.
+    type(string.rep("é", 16))
+    assert(has("A name is under 32 bytes"), "the refusal is said: 16 two-byte letters are 32 bytes")
+    -- A refused name is not the field's (it shows the project's: empty), so 31 one-byte letters
+    -- are typed in it instead: they are taken, and the note goes.
+    press("Its name (none: its base's)")
+    type(string.rep("n", 31))
+    assert(not has("A name is under 32 bytes"), "31 letters are taken")
+    press("Save")
+    local named = false
+    for _, write in ipairs(saved) do
+        for _, edit in ipairs(write.duelists or {}) do
+            if edit.name and #edit.name >= 32 then named = true end
+        end
+    end
+    assert(not named, "no name of 32 bytes is handed to Save")
+end)
+
+check("8s. a duelist is added through the screen, and a taken id is refused there", function()
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", duelists = {{id = "taken", copy = "1"}}}}})
+    press("Old")
+    press("Duelists")
+    press("Add a duelist...")
+    press("An id")
+    type("mine")
+    press("A name (none: its base's)")
+    type("Mine")
+    press("Add")
+    assert(has("mine  Mine"), "the entry is listed")
+    -- An added duelist plays with its base's deck and drops, which the tab does not edit.
+    press("mine  Mine")
+    assert(has_part('edit them in mod.json under "old:mine" for now'),
+           "the added duelist says where its deck and drops are edited")
+    press("Save")
+    local edits = saved[1].duelists
+    local added
+    for _, edit in ipairs(edits or {}) do if edit.entry then added = edit.entry end end
+    assert(edits and added and added.id == "mine", "the added entry is handed to Save")
+    assert(added.copy == "Simon Muran" and added.name == "Mine", "a copy of the stock one, named")
+    -- An id the mod has: refused, with why, and nothing is added.
+    press("Add a duelist...")
+    press("An id")
+    type("taken")
+    press("Add")
+    assert(has("That id is taken"), "the id is taken")
+    -- A bad id: none at all.
+    press("Cancel")
+    press("Add a duelist...")
+    press("Add")
+    assert(has("Give it an id"), "an empty id is refused")
+    press("Cancel")
+    assert(starts("taken  "), "back at the list")
+    assert(not starts("  "), "nothing added")
+end)
+
+check("8u. every copy row with an id says where its deck and drops are edited, by the mod's id", function()
+    -- The mod.json's "id" is what the game names a duelist's identity with (duelists.c read_one_duelist:
+    -- "<mod>:<key>"), not the folder: here the folder is "old" and the id "renamed-mod".
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {id = "renamed-mod", name = "Old", duelists = {
+               {id = "a", copy = "Simon Muran"},
+               {id = "r", replace = "Teana"},
+               {copy = "1"},
+           }}}})
+    press("Old")
+    press("Duelists")
+    press("a  Simon Muran")
+    assert(has_part('edit them in mod.json under "renamed-mod:a" for now'),
+           "a file entry, not added, says where its deck and drops are edited")
+    press("r  Teana")
+    assert(has_part('edit them in mod.json under "renamed-mod:r" for now'), "a replacement too")
+    press("#2  Simon Muran")
+    assert(not has_part("edit them in mod.json"), "an entry without an id has no key to edit")
+    assert(has_part("give it an id"), "it says to give it one")
+end)
+
+check("8v. the name note goes with the row it is about, and the Add panel says a name too long", function()
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {id = "old", name = "Old", duelists = {
+        {id = "a", copy = "Simon Muran"}, {id = "b", copy = "Teana"}}}}})
+    press("Old")
+    press("Duelists")
+    press("a  Simon Muran")
+    press("Its name (none: its base's)")
+    type(string.rep("Ã©", 16))
+    assert(has("A name is under 32 bytes"), "the refusal is shown")
+    press("b  Teana")
+    assert(not has("A name is under 32 bytes"), "another row has no note of the last one")
+    press("a  Simon Muran")
+    press("Its name (none: its base's)")
+    type(string.rep("Ã©", 16))
+    assert(has("A name is under 32 bytes"), "again")
+    press("Remove")
+    assert(not has("A name is under 32 bytes"), "a removal clears it")
+    -- The Add panel: a name of 32 bytes is refused by add_duelist, and said.
+    press("Add a duelist...")
+    press("An id")
+    type("made")
+    press("A name (none: its base's)")
+    type(string.rep("Ã©", 16))
+    press("Add")
+    assert(has("A name is under 32 bytes"), "the Add panel says the name is too long")
+    assert(not has("made  "), "and nothing is added")
+end)
+
+check("8t. the Duelists screen draws whole at 960 and at 640", function()
+    for _, width in ipairs({960, 640}) do
+        local manifest = {name = "Old", duelists = {{id = "a", copy = "Simon Muran", ai = {search = 10}}}}
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = manifest}})
+        press("Old")
+        press("Duelists")
+        press("a  Simon Muran")
+        texts = {}
+        draw(width, 720)
+        for _, text in ipairs({"Cards", "Rituals", "Duelists", "Add a duelist...", "Remove", "Save",
+                              "Identity: a", "Copies 1  Simon Muran", "Kept as they are: ai"}) do
+            assert(has(text), width .. ": " .. text .. " is drawn whole")
+        end
+        assert(has_part("Simon Muran"), width .. ": Simon Muran is drawn")
+        local right = 0
+        for _, t in ipairs(texts) do right = math.max(right, t.x + 8 * (utf8.len(t.text) or 0)) end
+        assert(right <= width, width .. ": nothing is drawn past the right edge")
+    end
+end)
 
 -- Enters a card into the pool shown with `weight`: "Add a card", its name searched, then the weight.
 local function give(id, weight)

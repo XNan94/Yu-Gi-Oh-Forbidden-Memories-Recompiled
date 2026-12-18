@@ -812,6 +812,98 @@ static int add_rituals(JsonText *out, int *first, const JsonValue *value, const 
     return 1;
 }
 
+/* --- the duelists ------------------------------------------------------------ */
+
+static int duelists_edited(const ModProject *project)
+{
+    return project->duelist_count > 0;
+}
+
+/* One entry the editor changed: the file's entry, every member and its order, with "name" set (or
+ * taken away) -- a name the entry already ends with is kept in its place, a new one goes last. */
+static void add_duelist_entry(JsonText *out, int *first, const JsonValue *entry, const ModProjectDuelist *edit)
+{
+    const JsonValue *member;
+    int inner = 1, named = edit->name != NULL;
+    add_comma(out, first);
+    if (Json_TypeOf(entry) != JSON_OBJECT) {
+        /* read_one_duelist refuses it: it is kept exactly as it is, the metatable's nulls too. */
+        JsonText_Value(out, entry, 0);
+        return;
+    }
+    JsonText_Add(out, "{");
+    for (member = Json_At(entry, 0); member; member = Json_Next(member)) {
+        const char *name = Json_Name(member);
+        if (name && strcmp(name, "name") == 0) {
+            if (named) {
+                add_comma(out, &inner);
+                JsonText_Add(out, "\"name\": ");
+                JsonText_String(out, edit->name);
+                named = 0; /* a repeated "name": the game reads the first, so only it is written */
+            }
+            continue;
+        }
+        add_member(out, &inner, name ? name : "", member);
+    }
+    if (named) {
+        add_comma(out, &inner);
+        JsonText_Add(out, "\"name\": ");
+        JsonText_String(out, edit->name);
+    }
+    JsonText_Add(out, "}");
+}
+
+/* The "duelists" list: every old entry by its place, less the removed ones and the changed ones (written
+ * where they were, changed), then the added ones at the end. A "duelists" that is not a list (a file's
+ * name) is left as it is, unless added entries need one: then the old value goes and the list is written
+ * from the adds (the editor refuses that case). 0 when there is nothing to write. `entries` is one parsed
+ * entry per edit that adds one. */
+static int add_duelists(JsonText *out, int *first, const JsonValue *value, const ModProject *project,
+                        JsonDocument *const *entries)
+{
+    JsonText text = {0};
+    const JsonValue *entry;
+    int inner = 1, i, any = 0, at = 0;
+    const JsonValue *list = Json_TypeOf(value) == JSON_ARRAY ? value : NULL;
+    JsonText_Add(&text, "[");
+    for (entry = Json_At(list, 0); entry; entry = Json_Next(entry)) {
+        const ModProjectDuelist *edit = NULL;
+        at++;
+        for (i = 0; i < project->duelist_count; i++) {
+            if (project->duelists[i].place == at) edit = &project->duelists[i];
+        }
+        if (edit && !edit->present) continue;
+        if (edit) add_duelist_entry(&text, &inner, entry, edit);
+        else add_element(&text, &inner, entry);
+        any = 1;
+    }
+    for (i = 0; i < project->duelist_count; i++) {
+        const ModProjectDuelist *edit = &project->duelists[i];
+        if (edit->place || !edit->present) continue;
+        add_element(&text, &inner, Json_Root(entries[i]));
+        any = 1;
+    }
+    JsonText_Add(&text, "]");
+    if (text.failed) {
+        out->failed = 1;
+        JsonText_Free(&text);
+        return 0;
+    }
+    /* An old list whose every entry is taken away is written as an empty list, as the equips and
+     * rituals are: the editor's Save said it went. A "duelists" that is not a list (a file's name)
+     * with nothing added is left as it is -- the editor locks it, so only a mistake gets there. */
+    if (!any && !list) {
+        JsonText_Free(&text);
+        return 0;
+    }
+    add_comma(out, first);
+    JsonText_String(out, "duelists");
+    JsonText_Add(out, ": ");
+    JsonText_Add(out, text.text);
+    JsonText_Free(&text);
+    return 1;
+}
+
 /* The tables the editor changed that the file does not have. */
 static void add_missing_tables(JsonText *out, int *first, const ModProject *project, int *present,
                                JsonDocument *const *bodies)
@@ -827,7 +919,7 @@ static void add_missing_tables(JsonText *out, int *first, const ModProject *proj
 int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, char *why, size_t why_size)
 {
     JsonDocument *old_doc = NULL, *merged_doc = NULL, **docs = NULL, **bodies = NULL;
-    JsonDocument **equip_docs = NULL, **ritual_bodies = NULL;
+    JsonDocument **equip_docs = NULL, **ritual_bodies = NULL, **duelist_entries = NULL;
     const JsonValue *root = NULL, *cards = NULL, *member;
     Entry *entries = NULL;
     Item *items = NULL;
@@ -837,8 +929,9 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     int pool_count = project && project->pool_count > 0 ? project->pool_count : 0;
     int equip_count = project && project->equip_count > 0 ? project->equip_count : 0;
     int ritual_count = project && project->ritual_count > 0 ? project->ritual_count : 0;
+    int duelist_count = project && project->duelist_count > 0 ? project->duelist_count : 0;
     int entry_count = 0, item_count = 0, i, j, has_cards = 0, ok = 0, first, any_fields = 0;
-    int fusions_present = 0, equips_present = 0, rituals_present = 0;
+    int fusions_present = 0, equips_present = 0, rituals_present = 0, duelists_present = 0;
     int tables_present[TABLE_COUNT] = { 0, 0 }, tables_exist[TABLE_COUNT] = { 0, 0 };
 
     if (!project || !out) return fail(why, why_size, "no project");
@@ -846,7 +939,27 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     bodies = calloc((size_t)(pool_count > 0 ? pool_count : 1), sizeof *bodies);
     equip_docs = calloc((size_t)(equip_count > 0 ? equip_count : 1), sizeof *equip_docs);
     ritual_bodies = calloc((size_t)(ritual_count > 0 ? ritual_count : 1), sizeof *ritual_bodies);
-    if (!docs || !bodies || !equip_docs || !ritual_bodies) { fail(why, why_size, "out of memory"); goto done; }
+    duelist_entries = calloc((size_t)(duelist_count > 0 ? duelist_count : 1), sizeof *duelist_entries);
+    if (!docs || !bodies || !equip_docs || !ritual_bodies || !duelist_entries) { fail(why, why_size, "out of memory"); goto done; }
+    for (i = 0; i < duelist_count; i++) {
+        const ModProjectDuelist *edit = &project->duelists[i];
+        if (edit->place < 0) {
+            snprintf(message, sizeof message, "duelist edit %d has no place", i + 1);
+            fail(why, why_size, message);
+            goto done;
+        }
+        if (!edit->present || edit->place) continue;
+        duelist_entries[i] = Json_Parse(edit->entry ? edit->entry : "{}", error, sizeof error);
+        if (!duelist_entries[i]) {
+            snprintf(message, sizeof message, "an added duelist: %s", error);
+            fail(why, why_size, message);
+            goto done;
+        }
+        if (Json_TypeOf(Json_Root(duelist_entries[i])) != JSON_OBJECT) {
+            fail(why, why_size, "an added duelist is not an object");
+            goto done;
+        }
+    }
     for (i = 0; i < ritual_count; i++) {
         const char *body = project->rituals[i].body ? project->rituals[i].body : "{}";
         if (project->rituals[i].card < 1) {
@@ -1042,6 +1155,21 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
                 } else {
                     add_rituals(&compact, &first, member, project, ritual_bodies);
                 }
+            } else if (name && strcmp(name, "duelists") == 0 && !duelists_present && first_named(root, member)) {
+                /* The editor's duelist edits go here; a second "duelists" is kept as it is. */
+                duelists_present = 1;
+                if (Json_TypeOf(member) != JSON_ARRAY && duelists_edited(project)) {
+                    /* A file's name, or not a list: the edits cannot be applied to it. The editor locks
+                     * it, so only a mistake gets here -- and the Save fails, rather than writing the old
+                     * member back as if it had. */
+                    snprintf(message, sizeof message, "mod.json: \"duelists\" is not a list (%s)",
+                             Json_TypeOf(member) == JSON_STRING ? Json_String(member, "") : "an object");
+                    fail(why, why_size, message);
+                    goto done;
+                }
+                /* Nothing to write (no edit): the member stays as it is. */
+                if (!add_duelists(&compact, &first, member, project, duelist_entries))
+                    add_member(&compact, &first, name, member);
             } else if (name && strcmp(name, "name") == 0 && project->name) {
                 add_string_member(&compact, &first, "name", project->name);
             } else if (name && table_of(name) >= 0 && !tables_present[table_of(name)] &&
@@ -1081,6 +1209,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         if (fusion_edited(project) && !fusions_present) add_fusions(&compact, &first, NULL, project);
         if (equips_edited(project) && !equips_present) add_equips(&compact, &first, NULL, project, equip_docs);
         if (rituals_edited(project) && !rituals_present) add_rituals(&compact, &first, NULL, project, ritual_bodies);
+        if (duelists_edited(project) && !duelists_present) add_duelists(&compact, &first, NULL, project, duelist_entries);
     } else {
         add_string_member(&compact, &first, "id", project->id ? project->id : "");
         add_string_member(&compact, &first, "name", project->name ? project->name : "");
@@ -1095,6 +1224,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         if (fusion_edited(project)) add_fusions(&compact, &first, NULL, project);
         if (equips_edited(project)) add_equips(&compact, &first, NULL, project, equip_docs);
         if (rituals_edited(project)) add_rituals(&compact, &first, NULL, project, ritual_bodies);
+        if (duelists_edited(project)) add_duelists(&compact, &first, NULL, project, duelist_entries);
     }
     JsonText_Add(&compact, "}");
     if (compact.failed) { fail(why, why_size, "out of memory"); goto done; }
@@ -1120,10 +1250,14 @@ done:
     for (i = 0; i < ritual_count; i++) {
         if (ritual_bodies && ritual_bodies[i]) Json_Free(ritual_bodies[i]);
     }
+    for (i = 0; i < duelist_count; i++) {
+        if (duelist_entries && duelist_entries[i]) Json_Free(duelist_entries[i]);
+    }
     free(docs);
     free(bodies);
     free(equip_docs);
     free(ritual_bodies);
+    free(duelist_entries);
     free(entries);
     free(items);
     return ok;
