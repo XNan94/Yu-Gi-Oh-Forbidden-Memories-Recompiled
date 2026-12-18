@@ -18,6 +18,8 @@
 #include "game/card_constants.h"
 #include "game/duel_card.h"
 #include "game/duel_card_viewer.h"
+#include "game/duel_card_layout.h"
+#include "game/duel_effect_object_pool.h"
 #include "game/duel_effect_states.h"
 #include "game/duel_grid.h"
 #include "game/duel_scene.h"
@@ -103,9 +105,13 @@ static int duel_card(void)
     return record_card(gDuel_abFieldGridCardRecordIndices.flat[index]);
 }
 
+static int clicked;
+void Cards_SetClicked(int card) { clicked = card; }
+
 int Cards_OnScreen(void)
 {
     int mode, effect = gDuel_bEffectState & DUEL_EFFECT_STATE_INDEX_MASK;
+    if (clicked) return clicked;
     /* The byte holds the effect's id in its low bits and flags above them (0x80 while
      * it is up), so the id is what is compared. */
     if (effect == DUEL_EFFECT_STATE_CARD_VIEWER) return disc_card((u16)gDuel_wViewerCardID);
@@ -158,11 +164,54 @@ static const DisplayObject *library_object(void)
     return gCardPreview_Resources[LIBRARY_SLOT].primary_object;
 }
 
+/* Whether the player's hand is in sight and waits for them: the duel running (not its chest before, its way in or its
+ * fade after), no effect, dialog or camera move, and the hand's phase in its step 1, the one that reads the pad. In the
+ * phase's other steps and in the top-down view (0x4000) a panel lies over the hand, whose objects stay as they were
+ * (DuelScene_UpdateHandActions). The selector is -1 for a side a person plays. */
+#define HAND_PHASE 4
+#define HAND_WAITS 1
+#define TOP_DOWN_VIEW 0x4000
+static int hand_waits(void)
+{
+    const int mode = MAIN_MODE_STATE_MODE_MASK | MAIN_MODE_STATE_STARTED | MAIN_MODE_STATE_RUNTIME_RESET;
+    return (gMain_bActiveModeState & mode) == (MAIN_MODE_DUEL | MAIN_MODE_STATE_STARTED | MAIN_MODE_STATE_RUNTIME_RESET) &&
+           gMain_bModeRunnerStep == (MAIN_MODE_RUNNER_STEP_STARTED | 1) &&
+           !(gDuel_bEffectState & DUEL_EFFECT_STATE_INDEX_MASK) &&
+           !(gDuel_bEffectRequestStatus & DUEL_EFFECT_REQUEST_STATUS_BLOCKING) && !gDuel_bQuitDialogState &&
+           !gDuel_wDisplayTransitionFlags &&
+           (gDuel_wSceneStateFlags & (DUEL_SCENE_FLAG_INITIALIZED | TOP_DOWN_VIEW | DUEL_SCENE_PHASE_MASK)) ==
+               (DUEL_SCENE_FLAG_INITIALIZED | HAND_PHASE) &&
+           (gDuel_bSceneSubStep & (DUEL_SCENE_SUBSTEP_STARTED | 0xF)) == (DUEL_SCENE_SUBSTEP_STARTED | HAND_WAITS) &&
+           players_side(gDuel_bActiveSide) && gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0;
+}
+
+/* The card of the player's hand at a place of the picture: each slot's flat card is drawn where its object is (14, 74,
+ * 134... across, a picked one 4 higher), and the slots are the records' order. One that two players keep hidden from
+ * each other is drawn as a numbered back, and stays secret. */
+#define HAND_CARD_W 52
+#define HAND_CARD_H 60
+static int hand_card_at(int x, int y)
+{
+    int slot;
+    if (!hand_waits()) return 0;
+    for (slot = 0; slot < HAND_SIZE; slot++) {
+        const DisplayObject *card = gDuelHand_aSlots[slot].object;
+        const int index = gDuel_abHandCardRecordIndices[slot + gDuel_bActiveSide * HAND_SIZE];
+        if (!card || (card->flags & DISPLAY_OBJECT_RENDERABLE_MASK) != DISPLAY_OBJECT_RENDERABLE_MASK) continue;
+        if (x < card->xy.s.x || x >= card->xy.s.x + HAND_CARD_W || y < card->xy.s.y || y >= card->xy.s.y + HAND_CARD_H)
+            continue;
+        if (index >= DUEL_CARD_RECORD_COUNT || (gDuel_aCardRecords[index].status.f.flags & DUEL_CARD_FLAG_DISPLAY_MARKER))
+            return 0;
+        return record_card(index);
+    }
+    return 0;
+}
+
 int Cards_OnScreenAt(int x, int y)
 {
     const DisplayObject *card = viewer_object();
     if (!card) card = library_object();
-    if (!card) return 0;
+    if (!card) return hand_card_at(x, y);
     x -= card->xy.s.x;
     y -= card->xy.s.y;
     return x >= 0 && x < BIG_CARD_W && y >= 0 && y < BIG_CARD_H ? Cards_OnScreen() : 0;

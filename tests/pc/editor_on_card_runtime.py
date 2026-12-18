@@ -373,6 +373,44 @@ def duel_viewer_open(game):
     return viewer_still(game, card)
 
 
+def hand_step(game):
+    """The hand phase's step (gDuel_bSceneSubStep): 1 waits for the player, 4 picks the place on the field."""
+    return game.u8("gDuel_bSceneSubStep") & 0xF if game.u16("gDuel_wSceneStateFlags") & 0xF == 4 else None
+
+
+def hand_open(slot):
+    """A duel's hand with the cursor on its first card, and the card of `slot`, which is another one."""
+    def screen(game):
+        under = hand(game, 0)
+        game.step(30)
+        card = game.duel()[0]["hand"][slot]["id"]
+        if hand_step(game) != 1 or card == under:
+            raise ScreenNotReached(f"the hand does not wait for the player (step {hand_step(game)}), or slot {slot} is no other card")
+        return card
+    return screen
+
+
+def hand_covered(game):
+    """The same hand under the panel of the place on the field: its cards' objects stay where they were."""
+    card = hand_open(2)(game)
+    for _ in range(12):
+        if hand_step(game) == 4:
+            break
+        game.press("cross", hold=4, after=40)
+    else:
+        raise ScreenNotReached(f"the place on the field was not asked for (step {hand_step(game)})")
+    game.step(40)
+    return card
+
+
+def hand_hidden(game):
+    """The same hand with slot 2 as two players keep it from each other (duel_card_layout.h, the display marker)."""
+    card = hand_open(2)(game)
+    at = hand_record(game, 2) * RECORD_SIZE + 0x16
+    game.poke("gDuel_aCardRecords", struct.pack("<H", struct.unpack("<H", game.peek("gDuel_aCardRecords", 2, at))[0] | 0x2000), at)
+    return card
+
+
 def viewer_still(game, card):
     game.step(60)
     if game.u8("gDuel_bEffectHandlerFlags") & 0x30 != 0x20:   # shown, and not closing (cards_on_screen.c)
@@ -509,6 +547,14 @@ CLICKS = [
     ("click-deck-pane-right-of", ON, (286, 246), False, None, lambda game: viewer_open(game, pane=1)),
     ("click-duel-viewer", ON, ON_CARD, True, None, duel_viewer_open),
     ("click-duel-viewer-right-of", ON, (286, 246), False, None, duel_viewer_open),
+    # The hand's cards are 52 x 60, at 14, 74, 134, 194 and 254 across and 146 down; the cursor stays on the first.
+    ("click-hand", ON, (320, 378), True, None, hand_open(2)),
+    ("click-hand-corner", ON, (636 - 26, 436), True, None, hand_open(4)),
+    ("click-hand-gap", ON, (140, 378), False, None, hand_open(2)),
+    ("click-hand-above", ON, (320, 312), False, None, hand_open(2)),
+    ("click-hand-off", OFF, (320, 378), False, None, hand_open(2)),
+    ("click-hand-covered", ON, (320, 378), False, None, hand_covered),
+    ("click-hand-hidden", ON, (320, 378), False, None, hand_hidden),
     # The Library's card is twenty rows higher, 4 to 199: below it is still the viewer's card, and its top is above it.
     ("click-library", ON, ON_CARD, True, None, library_open),
     ("click-library-top", ON, (144, 36), True, None, library_open),

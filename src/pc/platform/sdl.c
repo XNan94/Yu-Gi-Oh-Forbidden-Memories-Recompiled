@@ -3389,7 +3389,7 @@ static int picture_place(int window_x, int window_y, int *x, int *y)
 }
 
 /* Game > Edit a card by clicking it: the left button (or a finger) down and up on the big card of the card
- * viewer or the Library opens the in-game editor, which reads the card on screen itself. What the menu, a panel, the touch controls or a mod that has
+ * viewer or the Library, or on a card of the hand in a duel, opens the in-game editor on it. What the menu, a panel, the touch controls or a mod that has
  * the mouse took never comes here (pump), and the button must have gone down here too: a menu, a notice or a panel that
  * opened or closed over the card in between is no click on it. A mod that asks where the pointer is keeps its clicks,
  * one second after it last asked, and while a replay plays the screen is the recording's. */
@@ -3408,7 +3408,9 @@ static void card_click(int down, int window_x, int window_y)
     else if (on && on == pressed) {
         LOG(LOG_MENU, "the card on screen was clicked: the editor opens on it");
         show_cursor();
+        Cards_SetClicked(on); /* the editor reads its card while it opens (editor_data.c EditorData_Install) */
         open_panel(PANEL_EDITOR);
+        Cards_SetClicked(0);
     }
 }
 
