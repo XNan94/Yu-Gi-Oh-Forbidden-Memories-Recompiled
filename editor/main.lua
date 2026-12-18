@@ -24,12 +24,14 @@ local screens = {
     decks = drops(app, "decks"),
     fusions = ui.include("fusions.lua")(app),
     equips = ui.include("equips.lua")(app),
+    rituals = ui.include("rituals.lua")(app),
 }
 local screen = "mods"
 
--- The screens of a mod -- its cards, drops, decks, fusions and equips -- switched between in the bar.
+-- The screens of a mod -- its cards, drops, decks, fusions, equips and rituals -- switched between in the bar.
 local TABS = {{name = "cards", title = "Cards"}, {name = "drops", title = "Drops"}, {name = "decks", title = "Decks"},
-              {name = "fusions", title = "Fusions"}, {name = "equips", title = "Equips"}}
+              {name = "fusions", title = "Fusions"}, {name = "equips", title = "Equips"},
+              {name = "rituals", title = "Rituals"}}
 
 -- The pools the editor works with: the game's disc and names, the editor's own arithmetic (pools.lua).
 local Pools = ui.include("pools.lua")
@@ -52,12 +54,19 @@ function app.show(name)
 end
 
 -- Save writes through the game, which can refuse or fail: either way the bar says what happened,
--- and the editor goes on with the mod as it was, never crashing.
+-- and the editor goes on with the mod as it was, never crashing. A ritual change that is not
+-- complete is not written: the complete ones are, and the bar names the ritual and what it needs,
+-- the editor saying the mod is not all saved (false), so leaving or playing waits for it.
 function app.save()
     local ok, saved, why = pcall(app.project.save, app.project, yfm.project.save)
     if not ok then
         app.message = "Not saved: " .. tostring(saved)
         return nil
+    end
+    local incomplete = app.project:ritual_incomplete_text()
+    if saved and incomplete then
+        app.message = "Saved, but " .. incomplete .. " before it can be saved."
+        return false
     end
     app.message = saved and "Saved." or tostring(why)
     return saved
@@ -66,7 +75,9 @@ end
 -- Leaves the mod, or the editor from the list of mods. Asks first when something is not saved.
 local function leave(discard)
     if app.project and app.project:unsaved() and not discard then
-        app.asking = "leave"
+        -- The question says only that there are changes: an older message is not about it (a
+        -- Save that did not save it all sets its own again).
+        app.asking, app.message = "leave", ""
         return
     end
     app.asking, app.message = nil, ""
@@ -100,13 +111,19 @@ local function bar(width)
     if app.asking == "play" then
         put("keep", "Cancel")
         put("play_now", "Restart", {accent = true})
-        w:label(2 * gap, gap, right - 2 * gap, "The game restarts with this mod on. What you did not save in it is lost.",
-                app.colors.text)
+        -- What the last Save did, when it did not save it all (an incomplete ritual, a write that
+        -- failed): the question says it.
+        local said = app.message ~= "" and app.message or
+                     "The game restarts with this mod on. What you did not save in it is lost."
+        w:label(2 * gap, gap, right - 2 * gap, said, app.colors.text)
     elseif app.asking then
         put("keep", "Keep editing")
         put("discard", "Discard")
         put("save_leave", "Save", {accent = true})
-        w:label(2 * gap, gap, right - 2 * gap, "This mod has changes that are not saved.", app.colors.text)
+        -- What the last Save did, when it did not save it all (an incomplete ritual, a write that
+        -- failed): the question says it, else only that there are changes.
+        local said = app.message ~= "" and app.message or "This mod has changes that are not saved."
+        w:label(2 * gap, gap, right - 2 * gap, said, app.colors.text)
     else
         put("leave", app.project and "Back" or "Close")
         if app.project then
@@ -121,9 +138,9 @@ local function bar(width)
     end
 end
 
--- The mod's screens, its cards, drops, decks and fusions: a row of their own under the bar, so the bar's message keeps its
--- width. The one shown looks chosen (its accent colour, its text as usual); pressing it does nothing. Returns the
--- height it took.
+-- The mod's screens, its cards, drops, decks, fusions and rituals: a row of their own under the bar, so the bar's
+-- message keeps its width. The one shown looks chosen (its accent colour, its text as usual); pressing it does
+-- nothing. Returns the height it took.
 local function tabs(width, top)
     if not app.project then return 0 end
     local w, u, gap = app.w, ui.unit, 8 * ui.unit
@@ -154,16 +171,22 @@ local function act(action)
     elseif id == "keep" then app.asking = nil
     elseif id == "play" then app.asking = "play"
     elseif id == "play_now" then
-        app.asking = nil
+        -- The game restarts only with everything saved: a change Save cannot write yet (an
+        -- incomplete ritual) keeps the question up, with its bar saying what is missing.
         if not app.project:unsaved() or app.save() then
+            app.asking = nil
             local _, why = yfm.project.play(app.project.folder)
             app.message = why
         end
     elseif id == "discard" then leave(true)
     elseif id == "save" then app.save()
     elseif id == "save_leave" then
-        app.asking = nil
-        if app.save() then leave(false) end
+        -- The question stays while a change is not saved (an incomplete ritual): its bar says
+        -- what is missing. Discard leaves.
+        if app.save() then
+            app.asking = nil
+            leave(false)
+        end
     elseif id and id:match("^tab_") then
         app.show(id:sub(5))
     else screens[screen].act(action) end

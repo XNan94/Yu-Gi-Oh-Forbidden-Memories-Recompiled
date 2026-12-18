@@ -196,6 +196,48 @@ static void refuse_fusions(const char *what, const char *old, const ModProjectFu
     JsonText_Free(&out);
 }
 
+/* Merges `old` with ritual edits and compares the text with `expected`. The body is the entry's
+ * members after "card", as editor_data.c's collect_rituals makes it. */
+static void check_rituals(const char *what, const char *old, const ModProjectRitual *rituals, int ritual_count,
+                          const char *expected)
+{
+    ModProject project = {0};
+    JsonText out = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.card_named = named;
+    project.rituals = rituals;
+    project.ritual_count = ritual_count;
+    if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
+        printf("FAIL %s: refused (%s)\n", what, why);
+        failures++;
+    } else if (!out.text || strcmp(out.text, expected) != 0) {
+        printf("FAIL %s:\n--- got ---\n%s\n--- want ---\n%s\n", what, out.text ? out.text : "(null)", expected);
+        failures++;
+    }
+    JsonText_Free(&out);
+}
+
+/* Whether a merge with ritual edits is refused, with a reason. */
+static void refuse_rituals(const char *what, const char *old, const ModProjectRitual *rituals, int ritual_count)
+{
+    ModProject project = {0};
+    JsonText out = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.card_named = named;
+    project.rituals = rituals;
+    project.ritual_count = ritual_count;
+    if (ModProject_Merge(old, &project, &out, why, sizeof why)) {
+        printf("FAIL %s: accepted\n", what);
+        failures++;
+    } else if (!why[0]) {
+        printf("FAIL %s: no reason\n", what);
+        failures++;
+    }
+    JsonText_Free(&out);
+}
+
 static void compact(const char *text, JsonText *out)
 {
     char error[256];
@@ -660,6 +702,41 @@ int main(void)
                       "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [1, 2]}, {\"with\": [58, 336], "
                       "\"result\": 1}]\n}\n");
         refuse_fusions("a list given as a file, with an edit", "{\"fusions\": \"fusions.json\"}", set, 2, NULL, 0);
+    }
+    {
+        /* Rituals: the file's entries stay as they are (a "setting" one too, and one the editor
+         * does not know); the editor's entry for a ritual card goes last, its card and EVERY
+         * key of its body (tributes, tributes_from, result). */
+        static const ModProjectRitual changed[] = { { 10, "{\"tributes\": [2, {\"type\": \"Dragon\"}], "
+                                                       "\"tributes_from\": \"hand\", \"result\": 5}", 1 } };
+        check_rituals("an entry changed, every key written",
+                      "{\"id\": \"m\", \"rituals\": [{\"card\": 10, \"tributes\": [1, 2, 3], \"result\": 4}, "
+                      "{\"card\": 11, \"tributes\": [1], \"result\": 7, \"setting\": \"x\"}, {\"card\": 12}]}",
+                      changed, 1,
+                      "{\n    \"id\": \"m\",\n    \"rituals\": [\n        {\"card\": 11, \"tributes\": [1], "
+                      "\"result\": 7, \"setting\": \"x\"},\n        {\"card\": 12},\n        {\"card\": 10, "
+                      "\"tributes\": [2, {\"type\": \"Dragon\"}], \"tributes_from\": \"hand\", \"result\": 5}\n    ]\n}\n");
+        /* A new list, and a body that takes the ritual away ("result": null is written). */
+        static const ModProjectRitual gone[] = { { 20, "{\"result\": null}", 0 } };
+        check_rituals("a new list, a ritual taken away", "{\"id\": \"m\"}", gone, 1,
+                      "{\n    \"id\": \"m\",\n    \"rituals\": [{\"card\": 20, \"result\": null}]\n}\n");
+        /* A card written by name in the file is the same ritual as its number: it is not the
+         * editor's own entry (the script decides that: its own entries are card numbers), so it
+         * stays as it is, and the editor's entry goes after it. */
+        static const ModProjectRitual by_name[] = { { 3, "{\"tributes\": [1], \"result\": 2}", 0 } };
+        check_rituals("a card named in the file is kept, the editor's entry after it",
+                      "{\"id\": \"m\", \"rituals\": [{\"card\": \"Blue-Eyes\", \"tributes\": [1], \"result\": 9}]}",
+                      by_name, 1,
+                      "{\n    \"id\": \"m\",\n    \"rituals\": [{\"card\": \"Blue-Eyes\", \"tributes\": [1], "
+                      "\"result\": 9}, {\"card\": 3, \"tributes\": [1], \"result\": 2}]\n}\n");
+        /* A list given as a file is kept untouched when nothing is edited. */
+        check_rituals("a list given as a file is kept untouched", "{\"rituals\": \"rituals.json\"}", NULL, 0,
+                      "{\n    \"rituals\": \"rituals.json\"\n}\n");
+        static const ModProjectRitual bad_card[] = { { 0, "{}", 0 } };
+        static const ModProjectRitual bad_body[] = { { 5, "[1]", 0 } };
+        refuse_rituals("a ritual with no card", "{}", bad_card, 1);
+        refuse_rituals("a body that is not an object", "{}", bad_body, 1);
+        refuse_rituals("a list given as a file, with an edit", "{\"rituals\": \"rituals.json\"}", changed, 1);
     }
     {
         /* A card the disc does not have, kept by name (editor/project.lua kept_cards): the written pool

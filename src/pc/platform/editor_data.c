@@ -6,6 +6,7 @@
 #include "pc/cards/cards_on_screen.h"
 #include "pc/cards/disc_equips.h"
 #include "pc/cards/disc_fusions.h"
+#include "pc/cards/disc_rituals.h"
 #include "pc/cards/disc_pools.h"
 #include "pc/cards/tables.h"
 #include "pc/compat/fs.h"
@@ -32,6 +33,8 @@
 #define FUSION_EDITS_MAX DISC_FUSION_LIST_MAX
 /* The equip entries one Save writes: an entry at most per equip card of the disc. */
 #define EQUIP_EDITS_MAX CARD_COUNT
+/* The ritual rules one Save writes: one per ritual card the editor changed. */
+#define RITUAL_EDITS_MAX CARD_COUNT
 
 /* --- yfm.cards --------------------------------------------------------- */
 
@@ -152,6 +155,36 @@ static int equips_disc(lua_State *L)
             lua_createtable(L, 2, 0);
             for (int j = 0; j < 2; j++) {
                 lua_pushinteger(L, rows[i * 2 + j]);
+                lua_rawseti(L, -2, j + 1);
+            }
+            lua_rawseti(L, -2, i + 1);
+        }
+    }
+    return 1;
+}
+
+/* --- yfm.cards.rituals ------------------------------------------------- */
+
+/* The disc's ritual table: a list of {ritual, tribute 1-3, result}, `limit` records at most
+ * (all when nil), as DiscRituals_List gives them, in the table's order. Empty when the disc
+ * cannot be read. The table is one sector (204 bytes of records at most). */
+static int rituals_disc(lua_State *L)
+{
+    lua_Integer limit = luaL_optinteger(L, 1, DISC_RITUAL_MAX);
+    int have = DiscRituals_Count();
+    int max = limit < 0 ? 0 : limit > have ? have : (int)limit;
+    /* The records' buffer is Lua's own userdata: if building the list raises (no memory for a
+     * table), Lua frees it with the state, and nothing leaks.
+     */
+    int *rows = max > 0 ? lua_newuserdatauv(L, (size_t)max * DISC_RITUAL_WORDS * sizeof(*rows), 0) : NULL;
+    int count = 0;
+    lua_newtable(L);
+    if (rows) {
+        count = DiscRituals_List(rows, max);
+        for (int i = 0; i < count; i++) {
+            lua_createtable(L, DISC_RITUAL_WORDS, 0);
+            for (int j = 0; j < DISC_RITUAL_WORDS; j++) {
+                lua_pushinteger(L, rows[i * DISC_RITUAL_WORDS + j]);
                 lua_rawseti(L, -2, j + 1);
             }
             lua_rawseti(L, -2, i + 1);
@@ -452,6 +485,14 @@ typedef struct SaveEquips {
     SaveEquip *entries;
     int count, room;
 } SaveEquips;
+/* The ritual rules the script changed: one entry per ritual card, its card and
+ * its whole body (tributes, tributes_from, result...) as JSON object text, every
+ * key the screen has. */
+typedef struct SaveRituals {
+    ModProjectRitual *edits;
+    JsonText *bodies;
+    int count, room;
+} SaveRituals;
 
 static int fusion_card(lua_State *L, int index, const char *what)
 {
@@ -559,6 +600,109 @@ static int collect_equips(lua_State *L)
         entry->edit.present = present;
         entry->edit.body = entry->body.text ? entry->body.text : "{}";
         equips->count++;
+    }
+    return 0;
+}
+
+/* The keys a ritual's body may hold, as the game reads an entry (tables.c
+ * read_rituals, ritual_requirement) or switches it (mods.c entry_used): each
+ * is written as the screen gives it. Anything else is an error, not silently
+ * left out. */
+static const char *const ritual_keys[] = {"tributes", "tributes_from", "result", "setting", "value", NULL};
+
+/* A tribute key's value as JSON: a number, a text, true or false, a list (card, type...) or an
+ * object (a tribute's conditions: {"type": "Dragon", "max_level": 4}). A hand-written value may be
+ * nested as deeply as the JSON reader allows (json.c DEPTH_MAX); past RITUAL_VALUE_DEPTH it is an
+ * error, and each level checks the Lua stack first (it recurses once per level). */
+#define RITUAL_VALUE_DEPTH 70
+static void add_ritual_value(lua_State *L, JsonText *out, const char *key, int depth)
+{
+    luaL_checkstack(L, 5, "a ritual's value is nested too deeply");
+    if (depth > RITUAL_VALUE_DEPTH) luaL_error(L, "a ritual's \"%s\" is nested too deeply", key);
+    if (lua_isinteger(L, -1)) JsonText_Number(out, (long)lua_tointeger(L, -1));
+    else if (lua_type(L, -1) == LUA_TSTRING) JsonText_String(out, lua_tostring(L, -1));
+    else if (lua_type(L, -1) == LUA_TBOOLEAN) JsonText_Add(out, lua_toboolean(L, -1) ? "true" : "false");
+    else if (lua_istable(L, -1)) {
+        /* A list has its places 1..n; an object (a condition) has names instead. */
+        lua_Integer count = (lua_Integer)lua_rawlen(L, -1);
+        int listed = count > 0, members = 0;
+        if (!listed) {
+            for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1)) members++;
+            listed = members == 0;
+        }
+        if (listed) {
+            JsonText_Add(out, "[");
+            for (lua_Integer i = 1; i <= count; i++) {
+                lua_rawgeti(L, -1, i);
+                if (i > 1) JsonText_Add(out, ", ");
+                add_ritual_value(L, out, key, depth + 1);
+                lua_pop(L, 1);
+            }
+            JsonText_Add(out, "]");
+        } else {
+            int first = 1;
+            JsonText_Add(out, "{");
+            for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1)) {
+                if (lua_type(L, -2) != LUA_TSTRING) luaL_error(L, "a ritual's \"%s\" has a condition named by a text", key);
+                if (!first) JsonText_Add(out, ", ");
+                first = 0;
+                JsonText_String(out, lua_tostring(L, -2));
+                JsonText_Add(out, ": ");
+                add_ritual_value(L, out, key, depth + 1);
+            }
+            JsonText_Add(out, "}");
+        }
+    } else luaL_error(L, "a ritual's \"%s\" holds a value JSON cannot (a number, a text, true or false, or a list of them)", key);
+}
+
+static int collect_rituals(lua_State *L)
+{
+    SaveRituals *rituals = lua_touserdata(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    for (lua_Integer i = 1; i <= (lua_Integer)lua_rawlen(L, 2); i++) {
+        JsonText *text;
+        int first = 1, wrote_result = 0;
+        lua_rawgeti(L, 2, i);
+        if (!lua_istable(L, -1)) return luaL_error(L, "a ritual rule is a table");
+        if (rituals->count == rituals->room) return luaL_error(L, "too many rituals");
+        lua_getfield(L, -1, "card");
+        rituals->edits[rituals->count].card = fusion_card(L, -1, "a ritual's card");
+        lua_pop(L, 1);
+        /* Where the editor's own entry of the card was in the file, so it is not written again. */
+        lua_getfield(L, -1, "own_at");
+        rituals->edits[rituals->count].own_at = lua_isinteger(L, -1) ? (int)lua_tointeger(L, -1) : 0;
+        lua_pop(L, 1);
+        /* Every key the entry has, not a list of them: a body without one would
+         * write a rule the screen did not show. */
+        text = &rituals->bodies[rituals->count];
+        JsonText_Add(text, "{");
+        /* "result": null takes the ritual away (tables.c read_rituals), so a removed one writes
+         * it: a nil is no key otherwise (a nil member is no value to write). */
+        lua_getfield(L, -1, "removed");
+        if (lua_toboolean(L, -1)) {
+            JsonText_Add(text, "\"result\": null");
+            first = 0;
+            wrote_result = 1;
+        }
+        lua_pop(L, 1);
+        for (int k = 0; ritual_keys[k]; k++) {
+            /* A removed ritual's "result" is written above, as null. */
+            if (wrote_result && k == 2) continue;
+            lua_getfield(L, -1, ritual_keys[k]);
+            if (!lua_isnil(L, -1)) {
+                if (!first) JsonText_Add(text, ", ");
+                first = 0;
+                JsonText_String(text, ritual_keys[k]);
+                JsonText_Add(text, ": ");
+                add_ritual_value(L, text, ritual_keys[k], 0);
+            }
+            lua_pop(L, 1);
+        }
+        JsonText_Add(text, "}");
+        if (text->failed) return luaL_error(L, "not enough memory");
+        rituals->edits[rituals->count].body = text->text;
+        rituals->count++;
+        lua_pop(L, 1);
     }
     return 0;
 }
@@ -690,6 +834,8 @@ static int project_save(lua_State *L)
     static ModProjectPool edits[DUELISTS * 4];
     static ModProjectFusion fusion_edits[FUSION_EDITS_MAX];
     static int fusion_removed[FUSION_EDITS_MAX];
+    static ModProjectRitual ritual_edits[RITUAL_EDITS_MAX];
+    static JsonText ritual_bodies[RITUAL_EDITS_MAX + 1];
     /* One more than the edits, as `fields` and `bodies`: the entry under construction on an error. */
     static SaveEquip equip_entries[EQUIP_EDITS_MAX + 1];
     static ModProjectEquip equip_edits[EQUIP_EDITS_MAX];
@@ -697,17 +843,19 @@ static int project_save(lua_State *L)
     SavePools drops = {pools, bodies, 0, DUELISTS * 4};
     SaveFusions fusions = {fusion_edits, 0, FUSION_EDITS_MAX, fusion_removed, 0, FUSION_EDITS_MAX};
     SaveEquips equips = {equip_entries, 0, EQUIP_EDITS_MAX};
+    SaveRituals rituals = {ritual_edits, ritual_bodies, 0, RITUAL_EDITS_MAX};
     ModProject project = {.id = folder, .name = name, .cards = cards, .card_named = card_named,
                           .pools = edits, .same_duelist = same_duelist,
                           .fusions = fusion_edits, .fusion_removed = fusion_removed,
-                          .equips = equip_edits};
+                          .equips = equip_edits,
+                          .rituals = ritual_edits};
     JsonText out = {0};
     FILE *there;
     char *old = NULL;
     int status, ok = 0;
     for (int i = 0; i < DUELISTS * 4; i++) pools[i].present = 0;
     if (!manifest_path(L, path, folder)) return 2;
-    lua_settop(L, 6);
+    lua_settop(L, 7);
     lua_pushcfunction(L, collect_cards);
     lua_pushlightuserdata(L, &request);
     lua_pushvalue(L, 3);
@@ -730,6 +878,12 @@ static int project_save(lua_State *L)
         lua_pushvalue(L, 6);
         status = lua_pcall(L, 2, 0, 0);
     }
+    if (status == LUA_OK && !lua_isnil(L, 7)) {
+        lua_pushcfunction(L, collect_rituals);
+        lua_pushlightuserdata(L, &rituals);
+        lua_pushvalue(L, 7);
+        status = lua_pcall(L, 2, 0, 0);
+    }
     if (status == LUA_OK) {
         int count = 0;
         for (int i = 0; i < DUELISTS * 4; i++) {
@@ -746,6 +900,8 @@ static int project_save(lua_State *L)
         for (int i = 0; i < equips.count; i++) equip_edits[i] = equips.entries[i].edit;
         project.equips = equip_edits;
         project.equip_count = equips.count;
+        project.rituals = rituals.edits;
+        project.ritual_count = rituals.count;
         there = fopen(path, "rb");
         if (there) fclose(there);
         if (there && !(old = read_whole(path))) snprintf(why, sizeof(why), "mod.json cannot be read");
@@ -758,7 +914,7 @@ static int project_save(lua_State *L)
     }
     for (int i = 0; i <= request.count; i++) JsonText_Free(&fields[i]);
     for (int i = 0; i <= drops.count; i++) JsonText_Free(&bodies[i]);
-    for (int i = 0; i <= equips.count; i++) JsonText_Free(&equip_entries[i].body);
+    for (int i = 0; i <= equips.count; i++) JsonText_Free(&equip_entries[i].body);    for (int i = 0; i <= rituals.count; i++) JsonText_Free(&ritual_bodies[i]);
     JsonText_Free(&out);
     free(old);
     if (status != LUA_OK) return lua_error(L);
@@ -832,7 +988,7 @@ static int install_pools(lua_State *L)
 int EditorData_Install(lua_State *L)
 {
     static const luaL_Reg cards[] = {{"disc", cards_disc}, {"fusions", fusions_disc}, {"equips", equips_disc},
-        {NULL, NULL}};
+                                    {"rituals", rituals_disc}, {NULL, NULL}};
     static const luaL_Reg project[] = {
         {"id_used", project_id_used}, {"list", project_list}, {"play", project_play}, {"read", project_read}, {"save", project_save}, {NULL, NULL}
     };

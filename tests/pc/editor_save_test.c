@@ -52,7 +52,10 @@ int Cards_DiscFacts(int id, CardDiscFacts *facts)
     if (id < 1 || id > CARDS) return 0;
     memset(facts, 0, sizeof *facts);
     facts->attack = 1000;
-    facts->type = id == EQUIP_CARD ? 23 : 1; /* an equip card (names.lua equip_type), or a monster */
+    /* The ritual cards this test uses (5, 10, 11, 12, 20): a "rituals" entry counts only for a
+     * card the disc types Ritual (tables.c read_rituals). 10 and 20 also have a ritual record. */
+    if (id == 5 || id == 10 || id == 11 || id == 12 || id == 20) facts->type = 22;
+    else facts->type = id == EQUIP_CARD ? 23 : 1; /* an equip card (names.lua equip_type), or a monster */
     return 1;
 }
 
@@ -63,9 +66,27 @@ int Cards_OnScreen(void) { return 0; }
 int Cards_BaseId(int id) { return id; }
 int Cards_EffectId(int id) { return id; }
 
-/* The disc, as far as disc_fusions.c and disc_equips.c ask for it (linked in for editor_data.c's
- * yfm.cards.fusions and yfm.cards.equips): one equip table record, Dark Hole (EQUIP_CARD) fitting monster
- * 1, and nothing else read. */
+/* The disc, as far as disc_fusions.c, disc_equips.c and disc_rituals.c ask for it (linked in for
+ * editor_data.c's yfm.cards.fusions, equips and rituals). The fusion table has one group; the equip
+ * table one record, Dark Hole (EQUIP_CARD) fitting monster 1; and the ritual table, one sector of
+ * records at (0xB63000 + 0x34800) / 2048 = 5935 of WA_MRG (disc_rituals.h): card 10 takes 1, 2, 3
+ * and makes 4; card 20 takes 1, 2, 3 and makes 9 (a later record of 20 with a tribute of 0 is
+ * dropped). The equip and ritual tables share WA_MRG, so one file, big enough for both, and each
+ * table's read told apart by its sector count.
+ */
+#define RITUAL_SECTOR 5935
+#define RITUAL_WORDS 5
+static unsigned char ritual_block[2048];
+static void ritual_record(int at, int ritual, int t1, int t2, int t3, int result)
+{
+    int value[RITUAL_WORDS], i;
+    value[0] = ritual, value[1] = t1, value[2] = t2, value[3] = t3, value[4] = result;
+    for (i = 0; i < RITUAL_WORDS; i++) {
+        int word = at + i * 2;
+        ritual_block[word] = (unsigned char)(value[i] & 0xFF);
+        ritual_block[word + 1] = (unsigned char)((value[i] >> 8) & 0xFF);
+    }
+}
 int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
 {
     if (strstr(path, "FUSION"))
@@ -75,10 +96,11 @@ int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
         *size = (unsigned)(DISC_FUSION_SECTOR + DISC_FUSION_SECTORS) * 2048u;
         return 0;
     }
-    if (strstr(path, "WA_MRG"))
+    if (strcmp(path, DISC_EQUIP_WA_PATH) == 0)
     {
+        /* WA_MRG holds both tables: the equips' sectors and the ritual sector after them. */
         *lba = 0;
-        *size = (unsigned)(DISC_EQUIP_SECTOR + DISC_EQUIP_SECTORS) * 2048u;
+        *size = (unsigned)(RITUAL_SECTOR + 1) * 2048u;
         return 0;
     }
     (void)lba, (void)size;
@@ -99,13 +121,19 @@ int Memories_DiscReadSectors(int lba, int sectors, void *out)
         block[0x102] = 3;    /* result */
         return sectors;
     }
-    if (sectors != DISC_EQUIP_SECTORS) return 0;
-    /* {u16 equip, u16 count, u16 monsters[count]}, then an equip of 0 ends the table. */
-    block[0] = EQUIP_CARD;
-    block[2] = 1;
-    block[4] = 1;
+    if (sectors == DISC_EQUIP_SECTORS)
+    {
+        /* {u16 equip, u16 count, u16 monsters[count]}, then an equip of 0 ends the table. */
+        block[0] = EQUIP_CARD;
+        block[2] = 1;
+        block[4] = 1;
+        return sectors;
+    }
+    /* The ritual table: its one sector. */
+    memcpy(block, ritual_block, sizeof ritual_block);
     return sectors;
 }
+int Memories_DiscReadSectorsUntracked(int lba, int sectors, void *out) { return Memories_DiscReadSectors(lba, sectors, out); }
 
 const unsigned short *DiscPools_Row(int duelist, int pool)
 {
@@ -347,13 +375,28 @@ static int equip_session(int argc, char **argv, const char *what, const char *pa
     return run_script(what, script);
 }
 
+/* The "rituals" list of the saved file, parsed (the caller frees it); NULL for none. */
+static const JsonValue *rituals_in(const char *manifest, JsonDocument **keep)
+{
+    char error[256];
+    *keep = Json_Parse(manifest, error, sizeof error);
+    if (!*keep) { printf("the saved file does not parse: %s\n", error); return NULL; }
+    return Json_Member(Json_Root(*keep), "rituals");
+}
+
 int main(int argc, char **argv)
 {
     char path[4096], mods[4096], folder[4096], script[8192], fusion_script[8192], nulls_script[8192];
+    char ritual_script[8192], own_script[8192], gate_script[8192], after_script[16384], strict_script[16384];
+    char strict2_script[16384], duplicate_script[16384];
+    char gate_folder[4096], gate_path[4096];
     char fusion_folder[4096], fusion_path[4096];
     char null_folder[4096], null_path[4096];
     char deck_folder[4096], deck_path[4096], *deck_before;
     char *after, *before;
+    char duplicate_folder[4096], duplicate_path[4096];
+    char ritual_folder[4096], ritual_path[4096];
+    char strict_folder[4096], strict_path[4096], one_folder[4096], one_path[4096];
     JsonDocument *keep;
     lua_State *L;
     const JsonValue *pool;
@@ -371,16 +414,66 @@ int main(int argc, char **argv)
     snprintf(null_path, sizeof null_path, "%.4000s/mod.json", null_folder);
     snprintf(deck_folder, sizeof deck_folder, "%.4000s/deck-mod", mods);
     snprintf(deck_path, sizeof deck_path, "%.4000s/mod.json", deck_folder);
+    snprintf(duplicate_folder, sizeof duplicate_folder, "%.4000s/duplicate-mod", mods);
+    snprintf(duplicate_path, sizeof duplicate_path, "%.4000s/mod.json", duplicate_folder);
+    snprintf(ritual_folder, sizeof ritual_folder, "%.4000s/ritual-mod", mods);
+    snprintf(ritual_path, sizeof ritual_path, "%.4000s/mod.json", ritual_folder);
+    snprintf(strict_folder, sizeof strict_folder, "%.4000s/strict-mod", mods);
+    snprintf(strict_path, sizeof strict_path, "%.4000s/mod.json", strict_folder);
+    snprintf(one_folder, sizeof one_folder, "%.4000s/one-mod", mods);
+    snprintf(one_path, sizeof one_path, "%.4000s/mod.json", one_folder);
+    snprintf(gate_folder, sizeof gate_folder, "%.4000s/gate-mod", mods);
+    snprintf(gate_path, sizeof gate_path, "%.4000s/mod.json", gate_folder);
     remove(path); /* each run starts from the mod.json written below */
     remove(fusion_path);
     remove(null_path);
     remove(deck_path);
+    remove(duplicate_path);
+    remove(ritual_path);
+    remove(strict_path);
+    remove(one_path);
+    remove(gate_path);
     mkdir(getenv("MEMORIES_USER_DIR") ? getenv("MEMORIES_USER_DIR") : "", 0777);
     mkdir(mods, 0777);
     mkdir(folder, 0777);
     mkdir(fusion_folder, 0777);
     mkdir(null_folder, 0777);
     mkdir(deck_folder, 0777);
+    mkdir(duplicate_folder, 0777);
+    mkdir(ritual_folder, 0777);
+    mkdir(strict_folder, 0777);
+    mkdir(one_folder, 0777);
+    mkdir(gate_folder, 0777);
+
+    /* The disc's ritual table: card 10 takes 1, 2, 3 and makes 4; card 20 takes 1, 2, 3 and makes
+     * 9. A record naming no tribute (0) is no rule: the reader drops it, as the game never
+     * matches it. */
+    ritual_record(0, 10, 1, 2, 3, 4);
+    ritual_record(10, 20, 1, 2, 3, 9);
+    ritual_record(20, 20, 1, 2, 0, 9);
+
+    /* The Rituals tab's file: the disc's ritual 10 taken out as the game writes it (a null result), an
+     * entry for 20 whose "result" is a JSON false, and one for 10 with tributes but no "result" at all --
+     * one for 10 the editor cannot read (the game drops it: a tribute 0 is no card), which stays -- and
+     * three for 11 under a mod setting ("setting"/"value"), hand-written rules: they stay too. The first
+     * is a gate the game reads as one (the setting is declared here, its "value" a number), the second a
+     * setting the mod does not declare, the third a "value" that is not a number: the game warns of the
+     * last two and uses the entries. */
+    write_file(ritual_path,
+               "{\n"
+               "    \"id\": \"ritual-mod\",\n"
+               "    \"name\": \"Ritual\",\n"
+               "    \"settings\": [{\"key\": \"hard_only\", \"type\": \"bool\"}],\n"
+               "    \"rituals\": [\n"
+               "        {\"card\": 10, \"result\": null},\n"
+               "        {\"card\": 20, \"tributes\": [1, 2], \"result\": false},\n"
+               "        {\"card\": 10, \"tributes\": [1, 2]},\n"
+               "        {\"card\": 10, \"tributes\": [0], \"result\": 4},\n"
+               "        {\"card\": 11, \"tributes\": [1], \"result\": 5, \"setting\": \"hard_only\", \"value\": 1},\n"
+               "        {\"card\": 11, \"tributes\": [2], \"result\": 6, \"setting\": \"undeclared\", \"value\": 1},\n"
+               "        {\"card\": 11, \"tributes\": [3], \"result\": 7, \"setting\": \"hard_only\", \"value\": true}\n"
+               "    ]\n"
+               "}\n");
 
     /* The Fusions tab's file: a forbidden pair, as it writes it (result: null), a pair the
      * file makes 5, which the disc makes 3 too, and one whose result is false, which the game
@@ -393,6 +486,54 @@ int main(int argc, char **argv)
                " {\"with\": [2, 4], \"result\": false}]\n"
                "}\n");
 
+    /* The strict own-entry rule's file: a hand-written entry of card 10 for each form that is
+     * NOT the editor's own (a name, a string number, a mod's card, a false, a setting, duplicated
+     * keys, an unreadable tribute, ...), then one the editor did write (card 10, [2, 3] -> 5). The
+     * last entry of a card is the own one only if it is the editor's. */
+    write_file(strict_path,
+               "{\n"
+               "    \"id\": \"strict-mod\",\n"
+               "    \"name\": \"Strict\",\n"
+               "    \"rituals\": [\n"
+               "        {\"card\": 10, \"tributes\": [1, 2, 3], \"result\": 4, \"result\": 5},\n"
+               "        {\"card\": 10, \"tributes\": [1, 2, 3], \"result\": null},\n"
+               "        {\"card\": \"Card 10\", \"tributes\": [1], \"result\": 2},\n"
+               "        {\"card\": \"10\", \"tributes\": [1], \"result\": 2},\n"
+               "        {\"card\": 723, \"tributes\": [1], \"result\": 2},\n"
+               "        {\"card\": 11, \"tributes\": [1], \"result\": 723},\n"
+               "        {\"card\": 10, \"tributes\": [1], \"result\": false},\n"
+               "        {\"card\": 10, \"tributes\": [1], \"result\": 2, \"setting\": \"hard_only\"},\n"
+               "        {\"card\": 10, \"tributes\": [{\"card\": 1, \"bogus\": 512}], \"result\": 4},\n"
+               "        {\"card\": 10, \"tributes\": [1], \"result\": 2, \"type\": \"Ritual\"},\n"
+               "        {\"card\": 10, \"tributes\": [1, 2, 3, 4, 5, 6], \"result\": 2},\n"
+               "        {\"card\": 10, \"tributes\": [1], \"result\": 2, \"tributes_from\": \"deck\"},\n"
+               "        {\"card\": 10, \"tributes\": [2, 3], \"result\": 5},\n"
+               "        {\"card\": 12, \"tributes\": [1], \"result\": 2}\n"
+               "    ]\n"
+               "}\n");
+    write_file(one_path,
+               "{\n"
+               "    \"id\": \"one-mod\",\n"
+               "    \"name\": \"One\",\n"
+               "    \"rituals\": [{\"card\": 10, \"tributes\": [2, 3], \"result\": 5}]\n"
+               "}\n");
+
+    /* The gate script's file, in a folder of its own (it saves into it): a declared setting, and
+     * three hand-written entries of 11 under a "setting"/"value" -- a gate the game reads as one
+     * (declared, a number), one under a setting the mod does not declare, and one whose "value" is
+     * not a number (mods.c entry_used: the game warns of the last two and uses them). */
+    write_file(gate_path,
+               "{\n"
+               "    \"id\": \"gate-mod\",\n"
+               "    \"name\": \"Gate\",\n"
+               "    \"settings\": [{\"key\": \"hard_only\", \"type\": \"bool\"}],\n"
+               "    \"rituals\": [\n"
+               "        {\"card\": 11, \"tributes\": [1], \"result\": 5, \"setting\": \"hard_only\", \"value\": 1},\n"
+               "        {\"card\": 11, \"tributes\": [2], \"result\": 6, \"setting\": \"undeclared\", \"value\": 1},\n"
+               "        {\"card\": 11, \"tributes\": [3], \"result\": 7, \"setting\": \"hard_only\", \"value\": true}\n"
+               "    ]\n"
+               "}\n");
+
     /* Decks entries the game leaves out whole: a "fixed" that is null, and one in quotes
      * (tables.c read_deck_entry: neither a bool nor a number, so its cards go too). */
     write_file(deck_path,
@@ -402,6 +543,17 @@ int main(int argc, char **argv)
                "    \"decks\": {\"Teana\": {\"fixed\": null, \"4\": 512}, \"Simon Muran\": {\"fixed\": \"true\", \"4\": 512}}\n"
                "}\n");
     deck_before = whole(deck_path);
+
+    /* Members written twice, as a hand-edited file may have them: the game reads the first of a
+     * name (Json_Member), so the editor must too. */
+    write_file(duplicate_path,
+               "{\n"
+               "    \"id\": \"duplicate-mod\",\n"
+               "    \"name\": \"Duplicate\",\n"
+               "    \"decks\": {\"Teana\": {\"fixed\": false, \"fixed\": null, \"4\": 512}},\n"
+               "    \"fusions\": [{\"with\": [1, 2], \"result\": 5, \"result\": 9},\n"
+               "                 {\"with\": [1, 2], \"result\": null, \"result\": 5}]\n"
+               "}\n");
 
     /* Nulls in an object, as a modder may write them: a pool with a null weight, a deck whose
      * "fixed" is null, a card entry with null fields, an opponent with a null pools object. */
@@ -417,17 +569,25 @@ int main(int argc, char **argv)
                "    \"decks\": {\"Teana\": {\"fixed\": null, \"4\": 512}}\n"
                "}\n");
 
-    /* A mod whose S/A-POW pool has a card the disc lacks, by name, and a disc card. */
+    /* A mod whose S/A-POW pool has a card the disc lacks, by name, and a disc card; and a
+     * "rituals" entry for card 10 with a "setting" (a rule under a mod setting: never the editor's
+     * own, so it is kept and an own entry with no gate follows it) and one for card 5 (kept as
+     * written). */
     write_file(path,
                "{\n"
                "    \"id\": \"test-mod\",\n"
                "    \"name\": \"Test\",\n"
                "    \"drops\": {\n"
                "        \"Simon Muran\": {\"pow\": {\"New Card\": 100, \"3\": 512}}\n"
-               "    }\n"
+               "    },\n"
+               "    \"rituals\": [\n"
+               "        {\"card\": 10, \"tributes\": [1, 2, 3], \"result\": 4, \"setting\": \"hard_only\"},\n"
+               "        {\"card\": 5, \"tributes\": [1], \"result\": 9}\n"
+               "    ]\n"
                "}\n");
 
-    /* The editor's own Lua: open the mod, change card 3's weight, save through yfm.project.save. */
+    /* The editor's own Lua: open the mod, change card 3's weight and ritual 5's recipe, save
+     * through yfm.project.save (the real C writer). */
     snprintf(script, sizeof script,
              "local folder = '%s'" "\n"
              "local Project = dofile(folder .. 'project.lua')" "\n"
@@ -446,6 +606,8 @@ int main(int argc, char **argv)
              "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
              "local p = Project.new(yfm.cards, Names, \"test-mod\", \"Test\", manifest, pools)\n"
              "p:set_weight(1, \"pow\", 3, 700)\n"
+             "p:set_ritual(5, {2, {type = \"Dragon\"}}, \"hand\", 7)\n"
+             "p:set_ritual(10, {5, 2, 3}, nil, 4)\n"
              "assert(p:unsaved(), \"the change is unsaved\")\n"
              "local ok, why = p:save(yfm.project.save)\n"
              "if not ok then error('SAVE ' .. tostring(why) .. ' POOLS ' .. dump(p.drop_pools), 0) end\n"
@@ -575,6 +737,139 @@ int main(int argc, char **argv)
              "assert(dp:save(yfm.project.save) == true, 'the save writes nothing of them')\n",
              argv[1]);
 
+    /* The Rituals tab on a real file: a ritual taken out (a null result, as the game writes it) is
+     * read back as removed after Save and re-open -- nothing unsaved, nothing to write, and a
+     * second Take out writes nothing new; and an entry the game drops (a false result, or no
+     * "result" at all) is not used, shows the disc's recipe with why, and Save keeps it. */
+    snprintf(ritual_script, sizeof ritual_script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local function dump(t, seen) seen = seen or {} if seen[t] then return '{...}' end seen[t] = true "
+             "if type(t) ~= 'table' then return tostring(t) end "
+             "local keys = {} for k in pairs(t) do keys[#keys + 1] = k end "
+             "table.sort(keys, function(a, b) return tostring(a) < tostring(b) end) "
+             "local parts = {} for _, k in ipairs(keys) do parts[#parts + 1] = tostring(k) .. '=' .. dump(t[k], seen) end "
+             "return '{' .. table.concat(parts, ', ') .. '}' end "
+             "local function open()\n"
+             "    local manifest = yfm.project.read('ritual-mod')\n"
+             "    assert(manifest, 'the ritual mod.json is read')\n"
+             "    return Project.new(yfm.cards, Names, 'ritual-mod', 'Ritual', manifest)\n"
+             "end\n"
+             "-- The disc s table reaches the editor: 10 and 20, with their recipes. \n"
+             "assert(#yfm.cards.rituals() >= 2, 'the disc ritual table is read')\n"
+             "local p = open()\n"
+             "-- A null result is a take-out, not a false: 10 is removed, and the disc recipe is under it. \n"
+             "local row = p:ritual_of(10)\n"
+             "assert(row and row.removed and row.mod, 'a null result is the ritual taken out: ' .. dump(row))\n"
+             "assert(#p:ritual_notes(10) == 1, 'and the entry with no result is noted: ' .. dump(p:ritual_notes(10)))\n"
+             "assert(not p:ritual_of(20).removed and p:ritual_of(20).result == 9, 'a false result is not a take-out')\n"
+             "assert(#p:ritual_notes(20) == 1 and p:ritual_notes(20)[1]:find('false'), 'it is noted: ' .. dump(p:ritual_notes(20)))\n"
+             "assert(not p:unsaved(), 'opening it is no change')\n"
+             "assert(#p:ritual_edits() == 0, 'nor anything to write')\n"
+             "-- Save as it is: the entries the game drops are kept as the file has them. \n"
+             "local ok, why = p:save(yfm.project.save)\n"
+             "if not ok then error('SAVE ' .. tostring(why) .. ' ' .. dump(p:ritual_edits()), 0) end\n"
+             "local kept = yfm.project.read('ritual-mod')\n"
+             "assert(kept and #kept.rituals == 7, 'the seven entries are kept, the dropped, the unreadable and the gated ones too: ' .. (kept and #kept.rituals or -1))\n"
+             "-- The kept entries are the file s, in its order: 10 s null result (a null: its metatable says so), 20 s\n"
+             "-- false, and 10 s entry with tributes and no result member at all.\n"
+             "local function kept_at(card, has_tributes)\n"
+             "    for _, entry in ipairs(kept.rituals) do\n"
+             "        if entry.card == card and (entry.tributes ~= nil) == has_tributes then return entry end\n"
+             "    end\n"
+             "end\n"
+             "local null_entry = kept_at(10, false)\n"
+             "assert(null_entry and null_entry.result == false and getmetatable(null_entry).__null.result == true, '10 s result is kept as a null')\n"
+             "local no_result = kept_at(10, true)\n"
+             "assert(no_result and no_result.result == nil, '10 s entry without a result is kept')\n"
+             "local false_entry = kept_at(20, true)\n"
+             "assert(false_entry and false_entry.result == false and getmetatable(false_entry).__null.result == nil, '20 s false result is kept as a false')\n"
+             "assert(kept.rituals[1].card == 10 and kept.rituals[2].card == 20 and kept.rituals[3].card == 10 and\n"
+             "       kept.rituals[4].card == 10, 'in the file s order')\n"
+             "-- Take out 20 through the screen, save, and open again: removed, nothing unsaved, nothing to write. \n"
+             "p:set_ritual(20, nil, nil, nil)\n"
+             "assert(p:unsaved(), 'taking out is unsaved')\n"
+             "assert(p:save(yfm.project.save) == true, 'the save writes')\n"
+             "local q = open()\n"
+             "assert(q:ritual_of(20).removed, 're-opened: 20 is removed')\n"
+             "assert(not q:unsaved(), 're-opened: nothing is unsaved')\n"
+             "assert(#q:ritual_edits() == 0, 're-opened: nothing to write')\n"
+             "-- The false-result entry of 20 is still in the file after the take-out: kept, not replaced.\n"
+             "local still = 0\n"
+             "for _, entry in ipairs(yfm.project.read('ritual-mod').rituals) do\n"
+             "    if entry.card == 20 and entry.result == false and getmetatable(entry).__null.result == nil then still = still + 1 end\n"
+             "end\n"
+             "assert(still == 1, 'the false result entry is still there after the take-out: ' .. still)\n"
+             "-- A second Take out writes nothing new. \n"
+             "q:set_ritual(20, nil, nil, nil)\n"
+             "assert(#q:ritual_edits() == 0, 'a second Take out writes nothing new: ' .. dump(q:ritual_edits()))\n"
+             "assert(not q:unsaved(), 'and it is still nothing unsaved')\n",
+             argv[1]);
+
+    /* The own entry (item 1): a ritual entry the editor cannot read (an unknown tribute key) is kept as it
+     * is, and the screen's change goes into one own entry after it; a second Save merges into that one. */
+    snprintf(own_script, sizeof own_script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local function dump(t, seen) seen = seen or {} if seen[t] then return '{...}' end seen[t] = true "
+             "if type(t) ~= 'table' then return tostring(t) end "
+             "local keys = {} for k in pairs(t) do keys[#keys + 1] = k end "
+             "table.sort(keys, function(a, b) return tostring(a) < tostring(b) end) "
+             "local parts = {} for _, k in ipairs(keys) do parts[#parts + 1] = tostring(k) .. '=' .. dump(t[k], seen) end "
+             "return '{' .. table.concat(parts, ', ') .. '}' end "
+             "local function open()\n"
+             "    local manifest = yfm.project.read('ritual-mod')\n"
+             "    assert(manifest, 'the ritual mod.json is read')\n"
+             "    return Project.new(yfm.cards, Names, 'ritual-mod', 'Ritual', manifest)\n"
+             "end\n"
+             "-- The entries of the saved file: how many, the place of the unreadable one, and the own ones of 10.\n"
+             "local function look()\n"
+             "    local manifest = yfm.project.read('ritual-mod')\n"
+             "    local out = {count = #manifest.rituals, unreadable_at = nil, own = {}}\n"
+             "    for i, entry in ipairs(manifest.rituals) do\n"
+             "        if entry.card == 10 and type(entry.tributes) == 'table' and entry.tributes[1] == 0 then out.unreadable_at = i end\n"
+             "        if entry.card == 10 and entry.result == 4 and entry.setting == nil and entry.type == nil and\n"
+             "           type(entry.tributes) == 'table' and type(entry.tributes[1]) == 'number' and entry.tributes[1] ~= 0 then\n"
+             "            out.own[#out.own + 1] = {at = i, entry = entry}\n"
+             "        end\n"
+             "    end\n"
+             "    return out\n"
+             "end\n"
+             "local before = look()\n"
+             "assert(before.unreadable_at, 'the unreadable entry is in the file')\n"
+             "local p = open()\n"
+             "local read_10 = 0\n"
+             "for _, read in ipairs(p.ritual_file) do if read.card == 10 then read_10 = read_10 + 1 end end\n"
+             "assert(read_10 == 1, 'one entry of 10 the editor reads (the unreadable ones are not): ' .. read_10)\n"
+             "p:set_ritual(10, {5, 2, 3}, nil, 4)\n"
+             "-- The entry names a card the editor cannot resolve (a tribute 0: tables.c read_rituals' card()\n"
+             "-- fails and it continues; the game may know it when that mod is on), so the card is LOCKED:\n"
+             "-- the note says why, and Save writes and removes nothing of it (ritual_lock, ritual_edits).\n"
+             "assert(p:ritual_of(10) and p:ritual_of(10).locked == 'entry', 'the card is locked: ' .. dump(p:ritual_of(10)))\n"
+             "assert(p:ritual_note(10) == 'An entry names a card this editor does not know: edit it in mod.json',\n"
+             "       'the note says why: ' .. tostring(p:ritual_note(10)))\n"
+             "local edits = p:ritual_edits()\n"
+             "assert(#edits == 0, 'Save writes nothing for a locked card: ' .. dump(edits))\n"
+             "assert(p:save(yfm.project.save) == true, 'the save writes')\n"
+             "local first = look()\n"
+             "assert(first.count == before.count, 'nothing is added, nothing dropped: ' .. before.count .. ' -> ' .. first.count)\n"
+             "assert(first.unreadable_at == before.unreadable_at, 'the unreadable entry keeps its place')\n"
+             "local manifest = yfm.project.read('ritual-mod')\n"
+             "local unreadable = manifest.rituals[first.unreadable_at]\n"
+             "assert(unreadable.card == 10 and unreadable.tributes[1] == 0 and unreadable.result == 4,\n"
+             "       'the unreadable entry is kept, with its keys and values: ' .. dump(unreadable))\n"
+             "assert(#first.own == 0, 'no own entry is written: ' .. dump(first.own))\n"
+             "-- Saving again writes nothing either.\n"
+             "local reopened = open()\n"
+             "reopened:set_ritual(10, {7}, nil, 4)\n"
+             "assert(reopened:save(yfm.project.save) == true, 'the second save writes')\n"
+             "local second = look()\n"
+             "assert(second.count == first.count, 'no own entry: ' .. first.count .. ' -> ' .. second.count)\n"
+             "assert(second.unreadable_at == first.unreadable_at, 'the unreadable entry is still there')\n"
+             "assert(#second.own == 0, 'and no own entry after it: ' .. dump(second.own))\n",
+             argv[1]);
     L = luaL_newstate();
     {
         /* The libraries the port ships (it leaves out linit.c), as the editor's own state has them. */
@@ -594,8 +889,278 @@ int main(int argc, char **argv)
     if (luaL_dostring(L, script) != LUA_OK) fail("the editor's Save", lua_tostring(L, -1));
     if (luaL_dostring(L, fusion_script) != LUA_OK) fail("the editor's fusions", lua_tostring(L, -1));
     if (luaL_dostring(L, nulls_script) != LUA_OK) fail("the editor's nulls and decks", lua_tostring(L, -1));
-    lua_close(L);
+    if (luaL_dostring(L, ritual_script) != LUA_OK) fail("the editor's rituals", lua_tostring(L, -1));
+    if (luaL_dostring(L, own_script) != LUA_OK) fail("the editor's own ritual entry", lua_tostring(L, -1));
+    /* A gated entry (a rule under a mod setting, "setting"/"value") is never the editor's own: it stays
+     * verbatim, and the screen's change goes into an own entry after it, with no setting or value. */
+    snprintf(gate_script, sizeof gate_script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local function dump(t, seen) seen = seen or {} if seen[t] then return '{...}' end seen[t] = true "
+             "if type(t) ~= 'table' then return tostring(t) end "
+             "local keys = {} for k in pairs(t) do keys[#keys + 1] = k end "
+             "table.sort(keys, function(a, b) return tostring(a) < tostring(b) end) "
+             "local parts = {} for _, k in ipairs(keys) do parts[#parts + 1] = tostring(k) .. '=' .. dump(t[k], seen) end "
+             "return '{' .. table.concat(parts, ', ') .. '}' end "
+             "local function open()\n"
+             "    local manifest = yfm.project.read('gate-mod')\n"
+             "    assert(manifest, 'the ritual mod.json is read')\n"
+             "    return Project.new(yfm.cards, Names, 'gate-mod', 'Gate', manifest)\n"
+             "end\n"
+             "local gated_at, undeclared_at, true_at\n"
+             "for i, entry in ipairs(yfm.project.read('gate-mod').rituals) do\n"
+             "    if entry.card == 11 and entry.result == 5 then gated_at = i end\n"
+             "    if entry.card == 11 and entry.result == 6 then undeclared_at = i end\n"
+             "    if entry.card == 11 and entry.result == 7 then true_at = i end\n"
+             "end\n"
+             "assert(gated_at and undeclared_at and true_at, 'the three entries of 11 are in the file')\n"
+             "-- The entries are read in file order and the LAST read one is the answer: the two after the gate are no gate,\n"
+             "-- so 7 is shown whether the setting is on or off, and no note says another rule may take over.\n"
+             "-- (tables.c read_rituals: an entry whose setting is not active is skipped; the last one read wins.)\n"
+             "local g = open()\n"
+             "assert(g:ritual_of(11) and g:ritual_of(11).result == 7, 'the last read entry of 11 is the answer: ' .. dump(g:ritual_of(11)))\n"
+             "assert(g:ritual_note(11) == nil, 'and no gated note: the later no-gate entries win: ' .. tostring(g:ritual_note(11)))\n"
+             "-- The other two are no gate: the game warns and uses them, the last one being the answer.\n"
+             "assert(g:ritual_of(11) ~= nil and g:entry_gated({setting = 'hard_only', value = 1}) and\n"
+             "       not g:entry_gated({setting = 'undeclared', value = 1}) and not g:entry_gated({setting = 'hard_only', value = true}),\n"
+             "       'a gate is a declared setting with no value or a number')\n"
+             "g:set_ritual(11, {2, 3}, 'hand', 8)\n"
+             "assert(g:save(yfm.project.save) == true, 'the save of 11 writes')\n"
+             "local after_11 = yfm.project.read('gate-mod').rituals\n"
+             "local gate, undeclared, not_a_value = after_11[gated_at], after_11[undeclared_at], after_11[true_at]\n"
+             "local own_11, own_entries = nil, 0\n"
+             "for i = true_at + 1, #after_11 do\n"
+             "    if after_11[i].card == 11 then own_11, own_entries = after_11[i], own_entries + 1 end\n"
+             "end\n"
+             "assert(own_entries == 1, 'one own entry after the file s: ' .. own_entries)\n"
+             "assert(gate and gate.card == 11 and gate.setting == 'hard_only' and gate.value == 1 and gate.result == 5,\n"
+             "       'the gated entry is kept, with its keys and values: ' .. dump(gate))\n"
+             "assert(undeclared and undeclared.setting == 'undeclared' and undeclared.result == 6,\n"
+             "       'the one under a setting the mod does not declare too: ' .. dump(undeclared))\n"
+             "assert(not_a_value and not_a_value.setting == 'hard_only' and not_a_value.value == true and not_a_value.result == 7,\n"
+             "       'and the one whose value is not a number: ' .. dump(not_a_value))\n"
+             /* The screen's rule is what the editor's own entry says: 8, the last read entry of 11 being the answer. */
+             "assert(own_11 and own_11.result == 8 and own_11.tributes_from == 'hand' and own_11.tributes[1] == 2,\n"
+             "       'one own entry after it has the screen s rule: ' .. dump(own_11))\n"
+             "assert(own_11.setting == nil and own_11.value == nil, 'and no setting or value: ' .. dump(own_11))\n"
+             "local own_count = 0\n"
+             /* One own entry of 11: the file's entries stay, and the screen's change is written once. */
+             "for _, entry in ipairs(after_11) do if entry.card == 11 and entry.result == 8 then own_count = own_count + 1 end end\n"
+             "assert(own_count == 1, 'one own entry of 11: ' .. own_count)\n",
+             argv[1]);
+    if (luaL_dostring(L, gate_script) != LUA_OK) fail("a gated ritual entry", lua_tostring(L, -1));
 
+    /* Every Save in the rituals cases: after it the project equals one freshly opened on the saved
+     * mod.json -- the same rows, notes and warnings -- and nothing is unsaved; and three Saves in a
+     * row in one session do the same, each writing only what the last left. */
+    snprintf(after_script, sizeof after_script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local function dump(t, seen) seen = seen or {} if seen[t] then return '{...}' end seen[t] = true "
+             "if type(t) ~= 'table' then return tostring(t) end "
+             "local keys = {} for k in pairs(t) do keys[#keys + 1] = k end "
+             "table.sort(keys, function(a, b) return tostring(a) < tostring(b) end) "
+             "local parts = {} for _, k in ipairs(keys) do parts[#parts + 1] = tostring(k) .. '=' .. dump(t[k], seen) end "
+             "return '{' .. table.concat(parts, ', ') .. '}' end "
+             "local function open(where)\n"
+             "    local manifest = yfm.project.read(where)\n"
+             "    assert(manifest, where .. ' is read')\n"
+             "    return Project.new(yfm.cards, Names, where, 'Ritual', manifest)\n"
+             "end\n"
+             "-- What a project shows: its rows, the notes and warnings of each, and the own marks.\n"
+             "local function state(p)\n"
+             "    local out = {rows = {}, notes = {}, warnings = {}, own = {}, unsaved = p:unsaved()}\n"
+             "    for _, row in ipairs(p:ritual_rows()) do\n"
+             "        local at = #out.rows + 1\n"
+             "        out.rows[at] = dump({ritual = row.ritual, tributes = row.tributes, from = row.from, result = row.result,\n"
+             "                             removed = row.removed, mod = row.mod, gated = row.gated})\n"
+             "        out.notes[at] = tostring(p:ritual_note(row.ritual))\n"
+             "        out.warnings[at] = table.concat(p:ritual_notes(row.ritual), '; ')\n"
+             "    end\n"
+             "    for _, read in ipairs(p.ritual_file) do\n"
+             "        if read.own then out.own[#out.own + 1] = read.at .. ':' .. read.card end\n"
+             "    end\n"
+             "    return dump(out)\n"
+             "end\n"
+             "local function check(p, what)\n"
+             "    local fresh = open('ritual-mod')\n"
+             "    assert(state(p) == state(fresh), what .. ': Save leaves what opening gives\\n  saved: ' .. state(p) ..\n"
+             "           '\\n  opened: ' .. state(fresh))\n"
+             "    assert(not p:unsaved(), what .. ': nothing is unsaved after it')\n"
+             "end\n"
+             "local p = open('ritual-mod')\n"
+             "p:set_ritual(10, {5, 2, 3}, nil, 6)\n"
+             "assert(p:save(yfm.project.save), 'save 1')\n"
+             "check(p, 'save 1')\n"
+             "p:set_ritual(20, {4, 4}, 'hand', 8)\n"
+             "assert(p:save(yfm.project.save), 'save 2')\n"
+             "check(p, 'save 2')\n"
+             "p:set_ritual(11, {2, 4}, nil, 6)\n"
+             "assert(p:save(yfm.project.save), 'save 3')\n"
+             "check(p, 'save 3')\n"
+             "assert(#p:ritual_edits() == 0, 'and nothing more to write: ' .. dump(p:ritual_edits()))\n",
+             argv[1]);
+    if (luaL_dostring(L, after_script) != LUA_OK) fail("the rituals after Save", lua_tostring(L, -1));
+
+    /* The strict own-entry rule: an entry is the editor's own only if its keys (duplicates
+     * included) are exactly card+result (a null) or card+tributes+result with an optional
+     * tributes_from, its values are the game's, and it is the LAST entry of its card. Every other
+     * entry of the file stays byte for byte, and the screen's change goes into a NEW own entry at
+     * the end -- or, when there is nothing left to say, no entry at all (not {"card": C}). */
+    snprintf(strict_script, sizeof strict_script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local function open()\n"
+             "    local manifest = yfm.project.read('strict-mod')\n"
+             "    assert(manifest, 'strict-mod is read')\n"
+             "    return Project.new(yfm.cards, Names, 'strict-mod', 'Strict', manifest), manifest\n"
+             "end\n"
+             "-- The own entries of card 10 in the file: their places.\n"
+             "local function owns(p)\n"
+             "    local out = {}\n"
+             "    for _, read in ipairs(p.ritual_file) do if read.card == 10 and read.own then out[#out + 1] = read.at end end\n"
+             "    return table.concat(out, ',')\n"
+             "end\n"
+             "local p, manifest = open()\n"
+             "assert(#manifest.rituals == 14, 'the file has 14 entries: ' .. #manifest.rituals)\n"
+             "assert(owns(p) == '13', 'only the last entry of card 10 that is strict is the own one: ' .. owns(p))\n"
+             "-- A strict entry with a later entry of its card (even an unreadable one) is not own.\n"
+             "local pair = Project.new(yfm.cards, Names, 'pair-mod', 'Pair', {rituals = {\n"
+             "    {card = 10, tributes = {7}, result = 8}, {card = 10, tributes = {9}, result = 1, type = 'Ritual'}}})\n"
+             "assert(owns(pair) == '', 'a strict entry followed by one of its card is not own: ' .. owns(pair))\n"
+             "-- Every entry but the own one has its real place kept.\n"
+             "local places = {}\n"
+             "for _, read in ipairs(p.ritual_file) do places[#places + 1] = read.at end\n"
+             "-- 6 is 11's entry with a result of a mod card: it is read and kept (unread), as the game may read it.\n"
+             "-- Its card 11 is LOCKED for it: read_rituals' result card() fails (723 is past the disc's 722), so\n"
+             "-- the game may still read the entry when that mod is on, and this tab cannot say what it answers.\n"
+             "assert(table.concat(places, ',') == '1,2,3,4,6,8,9,10,13,14', 'the places of the readable ones: ' .. table.concat(places, ','))\n"
+             "assert(p:ritual_of(11) and p:ritual_of(11).locked == 'entry', '11 is locked by the entry')\n"
+             "assert(p:ritual_note(11) == 'An entry names a card this editor does not know: edit it in mod.json',\n"
+             "       'with the note: ' .. tostring(p:ritual_note(11)))\n"
+             "-- A requirement with a key the game ignores (\"bogus\") is read and shown -- the game uses\n"
+             "-- the entry -- but it is never the editor's own: it stays in the file byte for byte.\n"
+             "local ignored\n"
+             "for _, read in ipairs(p.ritual_file) do if read.at == 9 then ignored = read end end\n"
+             "assert(ignored and ignored.card == 10 and ignored.tributes[1].card == 1 and\n"
+             "       type(ignored.tributes[1]) == 'table' and ignored.tributes[1].bogus == nil,\n"
+             "       'the key the game ignores is left out of the read requirement')\n"
+             "assert(not ignored.own, 'and the entry is not the editor s own')\n"
+             "-- An edit of 10: a new own entry at the end, every other entry kept byte for byte.\n"
+             "p:set_ritual(10, {4, 4}, nil, 6)\n"
+             "local edits = p:ritual_edits()\n"
+             "assert(#edits == 1 and edits[1].own_at == 13, 'the edit names the own entry s place: ' .. #edits .. ' ' .. tostring(edits[1] and edits[1].own_at))\n"
+             "assert(p:save(yfm.project.save), 'the save writes')\n"
+             "local q, again = open()\n"
+             "assert(#again.rituals == 14, 'still 14 entries: the own one replaced, not added: ' .. #again.rituals)\n"
+             "-- A member written twice is the first one, as the game's Json_Member reads it (editor_data.c push_json).\n"
+             "assert(again.rituals[1].result == 4 and again.rituals[2].result == false and\n"
+             "       again.rituals[3].card == 'Card 10' and again.rituals[5].card == 723 and again.rituals[8].setting == 'hard_only',\n"
+             "       'the hand-written ones are kept as they were: 1 ' .. tostring(again.rituals[1].result) .. ' 2 ' .. tostring(again.rituals[2].result) .. ' 3 ' .. tostring(again.rituals[3].card) .. ' 5 ' .. tostring(again.rituals[5].card) .. ' 8 ' .. tostring(again.rituals[8].setting))\n"
+             "assert(again.rituals[9].tributes[1].bogus == 512, 'the unreadable one too')\n"
+             "assert(again.rituals[14].tributes[1] == 4 and again.rituals[14].tributes[2] == 4 and again.rituals[14].result == 6,\n"
+             "       'the own entry has the new recipe')\n"
+             "assert(owns(q) == '14', 'and it is the own one: ' .. owns(q))\n",
+             argv[1]);
+    if (luaL_dostring(L, strict_script) != LUA_OK) fail("the strict own ritual entry", lua_tostring(L, -1));
+    snprintf(strict2_script, sizeof strict2_script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local function dump(t, seen) seen = seen or {} if seen[t] then return '{...}' end seen[t] = true "
+             "if type(t) ~= 'table' then return tostring(t) end "
+             "local keys = {} for k in pairs(t) do keys[#keys + 1] = k end "
+             "table.sort(keys, function(a, b) return tostring(a) < tostring(b) end) "
+             "local parts = {} for _, k in ipairs(keys) do parts[#parts + 1] = tostring(k) .. '=' .. dump(t[k], seen) end "
+             "return '{' .. table.concat(parts, ', ') .. '}' end "
+             "local function open(where)\n"
+             "    local manifest = yfm.project.read(where)\n"
+             "    assert(manifest, where .. ' is read')\n"
+             "    return Project.new(yfm.cards, Names, where, 'Strict', manifest), manifest\n"
+             "end\n"
+             "local function owns(p)\n"
+             "    local out = {}\n"
+             "    for _, read in ipairs(p.ritual_file) do if read.card == 10 and read.own then out[#out + 1] = read.at end end\n"
+             "    return table.concat(out, ',')\n"
+             "end\n"
+             "-- Take out: an own entry written as a null result is not removed again (nothing to say).\n"
+             "local r = open('strict-mod')\n"
+             "r:set_ritual(10, nil, nil, nil)\n"
+             "assert(r:save(yfm.project.save), 'the take out writes')\n"
+             "local _, third = open('strict-mod')\n"
+             "assert(third.rituals[14].result == false and getmetatable(third.rituals[14]).__null.result == true,\n"
+             "       'the own entry is a null result')\n"
+             "r:set_ritual(10, nil, nil, nil)\n"
+             "assert(#r:ritual_edits() == 0, 'a second take out writes nothing: ' .. #r:ritual_edits())\n"
+             "-- As on the disc: what the file's other entries still say is written after the own entry,\n"
+             "-- never an entry with a card only (the defect: {\"card\": 10}). The own entry is card 10's\n"
+             "-- last (14) and strict, so it is the own one.\n"
+             "assert(owns(r) == '14', 'the null own entry is the own one: ' .. owns(r))\n"
+             "r:set_ritual(10, nil, nil, 'disc')\n"
+             "assert(r:save(yfm.project.save), 'the disc save writes')\n"
+             "local s, fourth = open('strict-mod')\n"
+             "for _, entry in ipairs(fourth.rituals) do\n"
+             "    assert(not (entry.card == 10 and entry.tributes == nil and entry.result == nil), 'no {card: 10} entry')\n"
+             "end\n"
+             "assert(fourth.rituals[13].card == 12 and fourth.rituals[13].result == 2, 'the entries after it in the file are kept')\n"
+             "assert(#s:ritual_edits() == 0, 'and nothing more to write: ' .. #s:ritual_edits())\n"
+             "-- A file with only a strict own entry: As on the disc leaves nothing of it, and no entry is\n"
+             "-- written in its place.\n"
+             "local e, one = open('one-mod')\n"
+             "assert(#one.rituals == 1, 'the one-entry mod has one entry: ' .. #one.rituals)\n"
+             "e:set_ritual(10, nil, nil, 'disc')\n"
+             "local last = e:ritual_edits()\n"
+             "assert(#last == 1 and last[1].tributes == nil and last[1].result == nil and last[1].own_at == 1,\n"
+             "       'the rule has no body: ' .. dump(last))\n"
+             "assert(e:save(yfm.project.save), 'the one-entry save writes')\n"
+             "local _, emptied = open('one-mod')\n"
+             "assert(#emptied.rituals == 0, 'the own entry is gone, nothing written for it: ' .. #emptied.rituals)\n",
+             argv[1]);
+    if (luaL_dostring(L, strict2_script) != LUA_OK) fail("the strict own ritual entry after Save", lua_tostring(L, -1));
+    /* A member written twice: the game's Json_Member gives the FIRST, so the editor's Lua has the
+     * first's value and null mark, while `__order` lists the name every time it is written (it is
+     * the file's members, duplicates too). */
+    snprintf(duplicate_script, sizeof duplicate_script,
+             "local folder = '%s'" "\n"
+             "local function two() return yfm.project.read('duplicate-mod') end\n"
+             "local mod = two()\n"
+             "assert(mod, 'duplicate-mod is read')\n"
+             "local deck = mod.decks.Teana\n"
+             "local n = getmetatable(deck).__null\n"
+             "assert(deck.fixed == false and n.fixed == nil,\n"
+             "       'a name twice, false then null: the first is the game s, a false: ' .. tostring(deck.fixed))\n"
+             "local order = table.concat(getmetatable(deck).__order, ',')\n"
+             "assert(order == 'fixed,fixed,4', 'the order lists the repeated name too: ' .. order)\n"
+             "local pair = mod.fusions[1]\n"
+             "assert(pair.result == 5, 'a name twice, 5 then 9: the first: ' .. tostring(pair.result))\n"
+             "assert(getmetatable(pair).__null.result == nil, 'and no null mark from the later one')\n"
+             "local twice = mod.fusions[2]\n"
+             "assert(twice.result == false and getmetatable(twice).__null.result == true,\n"
+             "       'a name twice, null then 5: the first, a null: ' .. tostring(twice.result))\n"
+             "local order2 = table.concat(getmetatable(twice).__order, ',')\n"
+             "assert(order2 == 'with,result,result', 'its order too: ' .. order2)\n",
+             argv[1]);
+    if (luaL_dostring(L, duplicate_script) != LUA_OK) fail("a member written twice", lua_tostring(L, -1));
+    /* A hand-written value nested as deep as the JSON reader allows is written by Save, and one
+     * nested deeper than the writer recurses (a value a script makes, not the file) is an error, not
+     * a crash of the Lua C stack. one-mod's folder is used: strict2 has done with it. */
+    if (luaL_dostring(L,
+                      "local deep, value = {}, 1\n"
+                      "for i = 1, 20 do deep, value = {deep}, {value} end\n"
+                      "local ok_deep, why_deep = yfm.project.save('one-mod', 'Deep', {}, {}, {}, {}, {{card = 10, tributes = {deep, 7},\n"
+                      "    result = 4}})\n"
+                      "assert(ok_deep, 'the deep value is written: ' .. tostring(why_deep))\n"
+                      "assert(yfm.project.read('one-mod'), 'and the file is read')\n"
+                      "local too, node = {}, 1\n"
+                      "for i = 1, 500 do too, node = {too}, {node} end\n"
+                      "local ok, why = pcall(yfm.project.save, 'one-mod', 'Deep', {}, {}, {}, {},\n"
+                      "    {{card = 10, tributes = {too, 7}, result = 4}})\n"
+                      "assert(not ok and tostring(why):find('nested too deeply'), 'a value nested past the limit is an error: ' .. tostring(why))\n") != LUA_OK)
+        fail("a deeply nested ritual value", lua_tostring(L, -1));
+    lua_close(L);
     after = whole(path);
     if (!after) fail("the saved file", "it is gone");
     else {
@@ -609,6 +1174,56 @@ int main(int argc, char **argv)
                 fail("the saved pool has the new weight", "Card 3 is not 700");
         }
         if (keep) Json_Free(keep);
+        /* The rituals: card 10's gated entry is kept as it is, and the screen's change is an own
+         * entry after it, with no "setting" (else it would only apply while that setting is on);
+         * card 5's changed one is written with every key of its body. */
+        {
+            const JsonValue *list = rituals_in(after, &keep), *entry, *last;
+            int kept = 0, changed = 0, gated = 0;
+            if (Json_TypeOf(list) != JSON_ARRAY) fail("the saved rituals", "there is none");
+            else {
+                for (entry = Json_At(list, 0); entry; entry = Json_Next(entry)) {
+                    int card = (int)Json_Number(Json_Member(entry, "card"), -1);
+                    const JsonValue *tributes = Json_Member(entry, "tributes");
+                    if (card == 10) {
+                        const JsonValue *setting = Json_Member(entry, "setting");
+                        if (setting) {
+                            /* The hand-written gated rule: kept verbatim. */
+                            gated++;
+                            if (Json_TypeOf(setting) != JSON_STRING ||
+                                strcmp(Json_String(setting, ""), "hard_only"))
+                                fail("the gated ritual keeps its setting", "not hard_only");
+                            if (Json_Count(tributes) != 3 || Json_Number(Json_At(tributes, 0), -1) != 1)
+                                fail("the gated ritual keeps its tributes", "not [1, 2, 3]");
+                            if (Json_Number(Json_Member(entry, "result"), -1) != 4)
+                                fail("the gated ritual keeps its result", "not 4");
+                        } else {
+                            kept++;
+                            if (Json_Count(tributes) != 3 || Json_Number(Json_At(tributes, 0), -1) != 5)
+                                fail("the edited ritual has its tributes", "not [5, 2, 3]");
+                            if (Json_Number(Json_Member(entry, "result"), -1) != 4)
+                                fail("the edited ritual has its result", "not 4");
+                        }
+                    } else if (card == 5) {
+                        changed++;
+                        if (Json_Count(tributes) != 2 || Json_Number(Json_At(tributes, 0), -1) != 2)
+                            fail("the saved ritual has its tributes", "not [2, {...}]");
+                        else if (Json_TypeOf(Json_Member(Json_At(tributes, 1), "type")) != JSON_STRING)
+                            fail("the saved ritual has its condition", "the second tribute is not {type = ...}");
+                        if (Json_TypeOf(Json_Member(entry, "tributes_from")) != JSON_STRING)
+                            fail("the saved ritual has tributes_from", "none");
+                        if (Json_Number(Json_Member(entry, "result"), -1) != 7)
+                            fail("the saved ritual has its result", "not 7");
+                    }
+                }
+                last = Json_At(list, Json_Count(list) - 1);
+                if (!last || Json_Number(Json_Member(last, "card"), -1) != 10)
+                    fail("the edited rituals go last", "the last entry is not card 10's");
+                if (kept != 1 || changed != 1 || gated != 1)
+                    fail("the saved rituals", "one edited entry for each of the two cards, and the gated one, is not there");
+            }
+            if (keep) Json_Free(keep);
+        }
     }
     /* B: the entries the game leaves out are kept as the file had them (Save writes nothing of them:
      * their cards are not the game's pools), value for value. Not byte for byte: the writer lays a

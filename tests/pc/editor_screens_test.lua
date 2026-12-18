@@ -7,7 +7,7 @@ local press
 local texts = {}        -- what the last draw wrote: {x = , middle = , text = }
 local fills = {}        -- what it filled: {x = , y = , w = , h = , color = }
 local closed = false
-local saved = {}        -- every yfm.project.save call: {folder = , name = , cards = , drops = }
+local saved = {}        -- every yfm.project.save call: {folder = , name = , cards = , drops = , fusions = , rituals = }
 local played = {}       -- every yfm.project.play call's folder
 local save_fails = false
 local mods = {}         -- what yfm.project.list gives
@@ -24,9 +24,13 @@ function ui.include(name) return dofile(folder .. name) end
 
 local cards = {count = 30, on_screen = nil}
 local card_types = {}   -- the type of some cards, the disc's otherwise: card 4 is an equip
+-- The disc's cards: 20, 24, 25 and 30 are Ritual cards (24 and 25 have a disc ritual, 20 and 30 the
+-- entries the tests edit), the others monsters. 24 and 25 have a disc ritual and no other test
+-- presses or edits them; 7 (Kuriboh) stays a monster, as the cards' tests edit it.
 function cards.disc(id)
     return {id = id, name = id == 7 and "Kuriboh" or "Card " .. id, attack = 1000, defense = 500,
-            level = 4, type = card_types[id] or 3, attribute = 1, star1 = 1, star2 = 2}
+            level = 4, type = card_types[id] or ((id == 20 or id == 24 or id == 25 or id == 30) and 22 or 3),
+            attribute = 1, star1 = 1, star2 = 2}
 end
 card_types[4] = dofile(folder .. "names.lua").equip_type
 
@@ -59,6 +63,15 @@ function cards.equips(limit)
     return out
 end
 
+-- The disc's ritual table, as yfm.cards.rituals gives it: records {ritual, t1, t2, t3, result}.
+-- 24 and 25 are the ritual cards the rituals' tests start from: no other test presses them.
+local disc_rituals = {{24, 2, 3, 4, 5}, {25, 1, 2, 3, 9}}
+function cards.rituals(limit)
+    local out = {}
+    for i = 1, math.min(#disc_rituals, limit or #disc_rituals) do out[i] = disc_rituals[i] end
+    return out
+end
+
 local project = {}
 function project.list() return mods end
 function project.id_used() return false end
@@ -67,9 +80,10 @@ function project.read(name)
     if manifest then return manifest end
     return nil, "cannot read " .. name
 end
-function project.save(name, title, changed, drops, fusions, equips)
+function project.save(name, title, changed, drops, fusions, equips, rituals)
     if save_fails then return nil, "disk full" end
-    saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = drops, fusions = fusions, equips = equips}
+    saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = drops, fusions = fusions,
+                        equips = equips, rituals = rituals}
     return true
 end
 function project.play(name)
@@ -268,7 +282,8 @@ check("5. leaving with changes asks, and each answer does its part", function()
     save_fails = true
     press("Back")
     press("Save")
-    assert(has("Search a name or number") and has("disk full"), "stayed, and says why")
+    -- The question stays up, and its bar says why (the editor is not left).
+    assert(has("Keep editing") and has("disk full"), "stayed, and says why")
 end)
 
 check("6. Escape gives back the old name, then leaves, then closes", function()
@@ -548,6 +563,225 @@ check("9. request_close is true with nothing unsaved and false otherwise", funct
     press("1000")
     type("1500")
     assert(request_close() == false, "a change")
+end)
+
+-- --- rituals --------------------------------------------------------------
+
+-- The disc's rituals of this test: 24 takes 2, 3, 4 and makes 5; 7 takes 1, 2, 3 and makes 9.
+
+check("8j. a ritual's result is changed through the screen and saved", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Rituals")
+    assert(has("024  Card 24"), "the disc's rituals are listed")
+    press("024  Card 24")
+    press("Card 5")   -- the result button, above the list
+    press("A name or number")
+    type("card 22")
+    press("022  Card 22")
+    assert(has("Card 2 + Card 3 + Card 4 = Card 22"), "the ritual's line is the new result")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    local rules = saved[1].rituals
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].card == 24 and rules[1].result == 22 and #rules[1].tributes == 3, "its card, result and tributes")
+    assert(rules[1].tributes[1] == 2 and rules[1].tributes[3] == 4, "the disc's tributes kept")
+end)
+
+check("8k. a tribute is changed, and a condition is shown and left to mod.json", function()
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", rituals = {{card = 30, tributes = {{type = "Dragon", max_level = 4}, 3, 4},
+                                                       result = 5}}}}})
+    press("Old")
+    press("Rituals")
+    press("030  Card 30")
+    assert(starts("Dragon, max level 4 + Card 3 + Card 4 = Card 5"), "the condition reads as what it asks")
+    assert(starts("This ritual's tributes have conditions: edit conditions in mod.json"), "and says where to edit it")
+    press("Card 3")
+    press("A name or number")
+    type("card 20")
+    press("020  Card 20")
+    press("Save")
+    local rule = saved[1].rituals[1]
+    assert(rule.tributes[1].type == "Dragon" and rule.tributes[1].max_level == 4, "the condition is kept as it was")
+    assert(rule.tributes[2] == 20, "the tribute changed")
+end)
+
+check("8l. taking a ritual out, and back to the disc's", function()
+    local colors = dofile(folder .. "widgets.lua").colors
+    start()
+    create_mod("My Mod 2!")
+    press("Rituals")
+    press("024  Card 24")
+    press("Take out")
+    assert(has("Taken away"), "the ritual is taken away")
+    press("Save")
+    assert(saved[1].rituals[1].removed, "written as removed")
+    -- 25 is on the disc: taken out, it stays listed, and As on the disc is on to bring it back.
+    press("025  Card 25")
+    press("Take out")
+    assert(has("025  Card 25"), "the disc's ritual is still listed")
+    assert(button_of("As on the disc").color ~= colors.disabled, "As on the disc is on for a taken out ritual")
+    press("As on the disc")
+    assert(starts("Card 1 + Card 2 + Card 3 = Card 9"), "the disc's recipe is back")
+    assert(button_of("As on the disc").color == colors.disabled, "as the disc has it again")
+end)
+
+check("8m. a ritual the mod adds is listed, and taking it out lets go of it", function()
+    local colors = dofile(folder .. "widgets.lua").colors
+    -- 20 is no ritual on the disc: the mod makes it one.
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", rituals = {{card = 20, tributes = {1, 2, 3}, result = 5}}}}})
+    press("Old")
+    press("Rituals")
+    assert(has("020  Card 20"), "the ritual is listed")
+    press("020  Card 20")
+    press("Take out")
+    assert(not has("020  Card 20"), "the row is gone")
+    assert(button_of("Take out").color == colors.disabled, "Take out is off: nothing is chosen")
+    assert(button_of("As on the disc").color == colors.disabled, "As on the disc is off too")
+end)
+
+check("8n. a ritual with no recipe: its buttons work from an empty one", function()
+    -- 30 has only an entry under a mod setting (one the mod declares), and the disc has no ritual
+    -- for it: the row has no recipe at all (no tributes, no result), and Tribute 1 must still work.
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", settings = {{key = "hard_only", type = "bool"}},
+                               rituals = {{card = 30, tributes = {1}, result = 5,
+                                           setting = "hard_only", value = 1}}}}})
+    press("Old")
+    press("Rituals")
+    press("030  Card 30")
+    press("Tribute 1")
+    press("A name or number")
+    type("card 22")
+    press("022  Card 22")
+    assert(has("Card 22"), "the picked tribute is shown")
+    assert(starts("Card 22 = never"), "the line has the tribute, and no result yet")
+    assert(starts("Not saved yet: it needs a result"), "and says what is missing")
+    -- Nothing is written, and it is unsaved all the same.
+    assert(#(saved[1] and saved[1].rituals or {}) == 0, "nothing is written while it is incomplete")
+    press("Save")
+    assert(#saved == 0 or #(saved[1].rituals or {}) == 0, "a Save writes no incomplete entry")
+    -- Tribute 2 is the next free place; Tribute 3 is past it, so disabled.
+    local colors = dofile(folder .. "widgets.lua").colors
+    assert(button_of("Tribute 2").color ~= colors.disabled, "Tribute 2 is the next free place")
+    assert(button_of("Tribute 3").color == colors.disabled, "Tribute 3 is past it: disabled")
+    press("Result")
+    press("A name or number")
+    type("card 20")
+    press("020  Card 20")
+    assert(not starts("Not saved yet"), "a result is there: nothing missing")
+    press("Save")
+    local written
+    for _, write in ipairs(saved) do
+        for _, rule in ipairs(write.rituals or {}) do
+            if rule.card == 30 then written = rule end
+        end
+    end
+    assert(written and written.tributes[1] == 22 and written.result == 20,
+           "one entry, with the tribute and the result: " .. tostring(written and written.card) .. " " ..
+           tostring(written and written.result))
+end)
+
+check("8o. an incomplete ritual is never lost silently: Save names it, Back stays, Play does not restart", function()
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", settings = {{key = "hard_only", type = "bool"}},
+                               rituals = {{card = 30, tributes = {1}, result = 5,
+                                           setting = "hard_only", value = 1}}}}})
+    press("Old")
+    press("Rituals")
+    press("030  Card 30")
+    press("Tribute 1")
+    press("A name or number")
+    type("card 22")
+    press("022  Card 22")   -- a tribute, no result: incomplete
+    -- Save: the bar names the ritual and what it needs, not only "Saved.".
+    press("Save")
+    assert(starts("Saved, but Card 30 needs a result"), "Save names it: " .. tostring(starts("Saved")))
+    assert(not has("Saved."), "and does not say only Saved.")
+    -- Save and leave: the question stays, with the same message; the mod is not left.
+    press("Back")
+    assert(has("This mod has changes that are not saved."), "Back asks")
+    press("Save")
+    assert(has("Keep editing") and has("Discard"), "Save and leave stays: the question is up")
+    assert(starts("Saved, but Card 30 needs a result"), "with the ritual named: " .. tostring(starts("Saved")))
+    assert(not has("Create"), "and the mod is not left")
+    -- Discard still leaves.
+    press("Discard")
+    assert(has("Create") and not has("Search a name or number"), "Discard leaves")
+    -- Play it: Restart does not restart the game while the change is not saved.
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", settings = {{key = "hard_only", type = "bool"}},
+                               rituals = {{card = 30, tributes = {1}, result = 5,
+                                           setting = "hard_only", value = 1}}}}})
+    press("Old")
+    press("Rituals")
+    press("030  Card 30")
+    press("Tribute 1")
+    press("A name or number")
+    type("card 22")
+    press("022  Card 22")
+    press("Play it")
+    press("Restart")
+    assert(#played == 0, "the game is not restarted: the change would be lost")
+    local said = starts("Saved, but Card 30 needs a result")
+    assert(said, "and the bar says what is missing: " .. tostring(said and said.text))
+    -- Completing it, then Restart, plays.
+    press("Cancel")
+    press("Result")
+    press("A name or number")
+    type("card 20")
+    press("020  Card 20")
+    press("Play it")
+    press("Restart")
+    assert(played[1] == "old", "a complete change plays")
+end)
+
+check("8q. a locked ritual shows its note, its buttons are off, and Save writes nothing", function()
+    local colors = dofile(folder .. "widgets.lua").colors
+    -- 30's entry names a card of another mod: the editor cannot read it, so it locks the card.
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", rituals = {{card = 30, tributes = {1}, result = "other_mod:card:1"}}}}})
+    press("Old")
+    press("Rituals")
+    press("030  Card 30")
+    assert(has("An entry names a card this editor does not know: edit it in mod.json"), "the note says why")
+    for _, text in ipairs({"Tribute 1", "Tribute 2", "Tribute 3", "Result", "Take out", "As on the disc"}) do
+        assert(button_of(text).color == colors.disabled, text .. " is off")
+    end
+    press("Save")
+    assert(#saved == 0 or #(saved[1].rituals or {}) == 0, "Save writes nothing for it")
+    -- A card playing by another's effect: locked too, with its own note (the tribute buttons too:
+    -- the row's recipe is not the game's).
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", rituals = {{card = 20, tributes = {1}, result = 5}},
+                               cards = {{replace = 20, effect = 24}}}}})
+    press("Old")
+    press("Rituals")
+    press("020  Card 20")
+    assert(has("Plays by another card's ritual (effect): edit it in mod.json"), "the effect's note")
+    for _, text in ipairs({"Card 5", "Take out", "As on the disc"}) do
+        assert(button_of(text).color == colors.disabled, text .. " is off")
+    end
+end)
+
+check("8n. the Rituals screen draws whole at 960 and at 640", function()
+    for _, width in ipairs({960, 640}) do
+        start()
+        create_mod("My Mod 2!")
+        press("Rituals")
+        press("024  Card 24")
+        texts = {}
+        draw(width, 720)
+        for _, text in ipairs({"Cards", "Drops", "Decks", "Fusions", "Rituals", "Take out", "As on the disc",
+                              "Save", "024  Card 24"}) do
+            assert(has(text), width .. ": " .. text .. " is drawn whole")
+        end
+        local right = 0
+        for _, t in ipairs(texts) do right = math.max(right, t.x + 8 * (utf8.len(t.text) or 0)) end
+        assert(right <= width, width .. ": nothing is drawn past the right edge")
+    end
 end)
 
 -- --- drops ----------------------------------------------------------------

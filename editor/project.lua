@@ -77,7 +77,10 @@ local function declared_types(manifest, first_magic)
         if math.type(id) == "integer" and id >= 0 and id < 256 and
            (id < first_magic or id > first_magic + 3) and type(name) == "string" and name ~= "" and not seen[letters(name)] then
             seen[letters(name)] = true
+            -- By its letters, the id (type_named, type_of) ...
             out[letters(name)] = id
+            -- ... and in the file's order, its name (the Rituals tab's ritual_type_ok).
+            out[#out + 1] = name
         end
     end
     return out
@@ -93,6 +96,7 @@ function Project.new(game, names, folder, name, manifest, pools)
                                fixed_cards = {}, fixed_entry = {}, fixed_used_entry = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
                                equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {},
+                               ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
                                declared = declared_settings(manifest),
                                monster_types = declared_types(manifest, names.first_magic or 20)}, Project)
     if manifest then
@@ -103,6 +107,7 @@ function Project.new(game, names, folder, name, manifest, pools)
         end
         self:read_drops(manifest.drops)
         self:read_fusions(manifest.fusions)
+        self:read_rituals(manifest.rituals)
         self:read_decks(manifest.decks)
         self:read_equips(manifest.equips)
     end
@@ -181,6 +186,13 @@ function Project:differs(card, disc)
     return false
 end
 
+-- Whether `table_[name]` was a JSON null in the file: it reaches Lua as false, as JSON false does, and the file's
+-- metatable keeps the nulls' names (`__null`, editor_data.c push_json). A table made by a script has none.
+local function is_null(table_, name)
+    local meta = getmetatable(table_)
+    return type(meta) == "table" and type(meta.__null) == "table" and meta.__null[name] == true
+end
+
 local function same(a, b)
     if type(a) ~= "table" or type(b) ~= "table" then return a == b end
     for key, value in pairs(a) do
@@ -194,7 +206,7 @@ end
 
 -- The fields whose change can change an equip answer: the type (type_of, kind_changed: a card made an
 -- Equip or no more). What else feeds an equip answer is not a card's field the screen sets: the card it plays
--- as ("effect") is read from the entry, never set; base is the disc's ("base": base_of reads self:disc, never
+-- as ("effect") is read from the entry, and set refuses it (file-only); base is the disc's ("base": base_of reads self:disc, never
 -- a mod's card); a name is no target the game matches (number_of and type_named read the disc's names, not a
 -- mod's); and attack, defense, level, attribute and stars are read by no equip answer.
 local EQUIP_FIELDS = {type = true}
@@ -206,6 +218,7 @@ local EQUIP_FIELDS = {type = true}
 -- Otherwise they are left as they are: a name or attack typed in is no reason to re-read them all.
 function Project:touch(id, change, equip)
     self.written[id] = self.written[id] or self:fields(id)
+    local type_, effect = self:type_of(id), self:effect_of(id)
     change()
     self.changed[id] = self.entries[id] and self:differs(self.entries[id], self:disc(id)) or nil
     self.touched[id] = not same(self:fields(id), self.written[id]) or nil
@@ -214,9 +227,20 @@ function Project:touch(id, change, equip)
         self:read_equips(self.equip_items)
         self:equip_touched()
     end
+    -- The rituals read a card's type and its "effect": read again only when one of them changed
+    -- (a name or a number typed leaves them as they were).
+    if self:type_of(id) ~= type_ or self:effect_of(id) ~= effect then
+        -- The file's entries are read again, as opening the mod reads them (a card made no ritual
+        -- drops its entries), and the screen's changes with them.
+        self:read_rituals(self.ritual_items)
+        self:ritual_touched()
+    end
 end
 
 function Project:set(id, key, value)
+    -- The "effect" is file-only: read_entry reads it into card_effects, and no screen sets it (the
+    -- mod.json is where it is changed). Setting it would leave the file's and the card's apart.
+    if key == "effect" then return false end
     if self:card(id)[key] == value then return end
     self:touch(id, function() self:edit(id)[key] = value end, EQUIP_FIELDS[key] == true)
 end
@@ -228,7 +252,10 @@ end
 
 function Project:is_changed(id) return self.changed[id] == true end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
-    #self:equip_edits() > 0 end
+    #self:equip_edits() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() end
+
+-- Whether the rituals are what is unsaved: a ritual change Save writes, or one it cannot write yet.
+function Project:ritual_unsaved() return #self:ritual_edits() > 0 or self:ritual_incomplete() end
 
 local function named(names, value) return names[value] or value end
 
@@ -986,11 +1013,14 @@ function Project:type_of(id)
     return disc and disc.type or -1
 end
 
--- The card it plays as (Cards_EffectId): the mod's "effect" when its entry states one, else the disc's "effect".
+-- The card it plays as (cards.c Cards_EffectId): the mod's "effect" when its entry states one
+-- (card_effects, the one store of it), else its base card. Never -1, and the type is no part of it.
 function Project:effect_of(card)
     local effect = self.card_effects[card]
     if effect then return effect end
-    return self:disc(card) and self:disc(card).effect or self:base_of(card)
+    local disc = self:disc(card)
+    if disc and disc.effect then return disc.effect end
+    return self:base_of(card) or card
 end
 
 -- Whether the mod changed the card's kind (Cards_KindChanged): its type is not of the kind its disc base has.
@@ -1300,6 +1330,42 @@ function Project:equip_edit_for(equip)
     return edit
 end
 
+-- --- rituals --------------------------------------------------------------
+--
+-- The disc's ritual table (yfm.cards.rituals: {ritual, tribute 1-3, result} records, the first
+-- one of a ritual being what the table has; the duel answers with the last one) with the mod's
+-- "rituals" entries over it, in the order the game applies them (src/pc/cards/tables.c
+-- read_rituals): each entry is {"card": R} and a body the game reads -- "tributes" (one to five
+-- cards or condition objects), "tributes_from" ("field", "hand" or "both"), "result" (a card, or
+-- null to take the ritual away), and "setting"/"value" to switch it. The latest entry of a
+-- ritual card is the one used (Tables_RitualRule, Tables_Ritual...), so the screen shows that
+-- one, as the game does.
+-- `ritual_file` is the file's entries as the editor reads them (each with its place `at`, and the
+-- editor's own entry of a card marked `own`), and `ritual_screen` what the screen set since the mod
+-- was opened or saved.
+
+-- A rule as the entry written for it: the keys the C writer writes (editor_data.c collect_rituals,
+-- in its order), a removed one as a null "result", and a table marked as a null where it is one.
+local function ritual_entry(rule)
+    local entry = {card = rule.card}
+    if rule.removed then entry.result = false else entry.result = rule.result end
+    if not rule.removed then
+        local tributes = {}
+        for i, tribute in ipairs(rule.tributes or {}) do tributes[i] = tribute end
+        if #tributes > 0 then entry.tributes = tributes end
+        -- "field" is the game's default: it is not written
+        local where = rule.tributes_from or rule.from
+        entry.tributes_from = where ~= "field" and where or nil
+    end
+    entry.setting, entry.value = rule.setting, rule.value
+    -- A take-out is exactly {"card": C, "result": null}: no other key (is_editor_ritual), the
+    -- null kept by the metatable as the file's own null is (push_json). The rule the C writer gets
+    -- keeps `removed` (editor_data.c collect_rituals writes the null result for it): ritual_edits
+    -- sets it on the rule, not on this entry.
+    if rule.removed then setmetatable(entry, {__null = {result = true}}) end
+    return entry
+end
+
 -- The members of an object as the file has them, duplicates too: push_json keeps every name in the
 -- metatable's `__order` (a table made by a script has none, so its pairs are its members).
 local function members_of(entry)
@@ -1421,9 +1487,762 @@ function Project:written_equip(equip)
     return at
 end
 
+-- A requirement object's keys the game reads (tables.c ritual_requirement).
+Project.RITUAL_KEYS = {"card", "type", "fusion_group", "min_attack", "min_defense", "max_attack", "max_defense",
+                       "min_level", "max_level", "defense_gt_attack"}
+
+-- The type number of a Ritual card (names.lua types: 22).
+Project.RITUAL_TYPE = 22
+
+-- The requirement values the game reads (tables.c ritual_requirement): a number from 0 to
+-- CARD_STAT_MAX (9999) for the stats, 0 to 12 for a level.
+Project.RITUAL_NUMBERS = {min_attack = 9999, min_defense = 9999, max_attack = 9999, max_defense = 9999,
+                          min_level = 12, max_level = 12}
+
+-- Whether a requirement's "type" is one the game reads: a monster type's name (cards.c
+-- Cards_IsMonsterType: the types before the first magic one, names.lua's first_magic).
+function Project:ritual_type_ok(value)
+    if type(value) ~= "string" then return false end
+    local first_magic = self.names.first_magic or 20
+    -- The game matches the letters only (cards.c Names_SameLetters): "dragon" is Dragon,
+    -- "Winged-Beast" is Winged Beast.
+    for id, name in pairs(self.names.types or {}) do
+        if letters(name) == letters(value) then return id < first_magic end
+    end
+    -- A monster type the mod itself declares (its "card_types"), as the game knows it.
+    for _, name in ipairs(self.monster_types or {}) do
+        if letters(name) == letters(value) then return true end
+    end
+    return false
+end
+
+-- Whether a requirement's "fusion_group" is one the game reads: a secondary fusion group's name
+-- (cards.c Cards_FusionGroupNamed). Another mod's group is not known here, and the game drops it.
+Project.RITUAL_GROUPS = {"AngelWinged", "Bugrothian", "Egg", "Elf", "FeatherFromBear", "FeatherFromHarpie",
+                         "FeatherFromMachine", "Female", "Jar", "Koumorian", "MercuryMagicUser",
+                         "MercurySpellcaster", "Mirror", "MusKingian", "MystElfian", "Rainbow", "Sheepian",
+                         "Thronian", "Turtle", "UsableBeast"}
+function Project:ritual_group_ok(value)
+    if type(value) ~= "string" then return false end
+    for _, name in ipairs(self.RITUAL_GROUPS) do
+        if letters(name) == letters(value) then return true end
+    end
+    return false
+end
+
+-- Whether a requirement's number is one the game reads: a whole number in its range.
+function Project:ritual_number_ok(key, value)
+    return math.type(value) == "integer" and value >= 0 and value <= (self.RITUAL_NUMBERS[key] or -1)
+end
+
+-- A tribute as the game reads it (tables.c ritual_requirement): a card, or a requirement object
+-- whose keys are the game's and whose values it reads -- a card 1 to the disc's count, a monster
+-- type by name, a fusion group by name, a number in range, a true or false -- with no bound above
+-- the other. A key the game does not know is left out of it (the rest of the requirement read).
+-- nil when the editor cannot show it; nil and why when the game drops the entry for it.
+function Project:read_tribute(tribute)
+    if type(tribute) == "table" then
+        local read, keys = {}, {}
+        for _, key in ipairs(members_of(tribute)) do
+            if keys[key] then return nil end -- written twice: the game reads one, the screen another
+            keys[key] = true
+            local value = tribute[key]
+            if key == "card" then
+                read.card = self:number_of(value)
+                -- A card the disc lacks may be a mod's, which the game knows: not a drop.
+                if not read.card then return nil end
+            elseif key == "type" then
+                if not self:ritual_type_ok(value) then return nil, "a tribute's \"type\" is not a monster type" end
+                read.type = value
+            elseif key == "fusion_group" then
+                if not self:ritual_group_ok(value) then return nil, "a tribute's \"fusion_group\" is not a known group" end
+                read.fusion_group = value
+            elseif key == "defense_gt_attack" then
+                -- A JSON null reaches Lua as false: the game wants a JSON bool, and drops the entry
+                -- for a null (tables.c ritual_requirement).
+                if type(value) ~= "boolean" or is_null(tribute, key) then
+                    return nil, "a tribute's \"defense_gt_attack\" is not true or false"
+                end
+                read.defense_gt_attack = value
+            elseif self.RITUAL_NUMBERS[key] then
+                -- The game reads the number as Json_Number does: a whole number, or a string
+                -- (decimal or 0x hex) or a boolean it makes one of (json.c). The editor shows it
+                -- as the number; a hand-written form is never the own entry (ritual_requirement_ok).
+                local number = value
+                if type(value) == "string" then
+                    local decimal, hex = value:match("^%s*([+-]?%d+)%s*$"), value:match("^%s*([+-]?0[xX]%x+)%s*$")
+                    number = decimal and math.tointeger(tonumber(decimal)) or
+                             (hex and math.tointeger(tonumber(hex)))
+                elseif type(value) == "boolean" and not is_null(tribute, key) then
+                    number = value and 1 or 0
+                end
+                if math.type(number) ~= "integer" or number < 0 or number > self.RITUAL_NUMBERS[key] then
+                    return nil, "a tribute's \"" .. key .. "\" is not 0 to " .. self.RITUAL_NUMBERS[key]
+                end
+                read[key] = number
+            end -- any other key: the game notes it and leaves it out
+        end
+        if next(read) == nil then return nil, "a tribute has no requirement" end
+        if read.min_attack and read.max_attack and read.min_attack > read.max_attack then
+            return nil, "a tribute's minimum ATK is above its maximum"
+        end
+        if read.min_defense and read.max_defense and read.min_defense > read.max_defense then
+            return nil, "a tribute's minimum DEF is above its maximum"
+        end
+        if read.min_level and read.max_level and read.min_level > read.max_level then
+            return nil, "a tribute's minimum level is above its maximum"
+        end
+        return read
+    end
+    return self:number_of(tribute)
+end
+
+
+-- Whether a ritual entry's card may count at all (tables.c read_rituals): the card, as the mod
+-- makes it, is a Ritual card, and the disc type of the card it plays by is a ritual's too.
+function Project:ritual_plays(card)
+    if self:type_of(card) ~= self.RITUAL_TYPE then return false end
+    local effect = self:effect_of(card)
+    local disc = self:disc(effect)
+    return disc ~= nil and disc.type == self.RITUAL_TYPE
+end
+
+-- Every card the file's "rituals" entries name, as numbers, once each, in the file's order.
+function Project:ritual_cards()
+    local out, seen = {}, {}
+    for _, item in ipairs(self.ritual_items or {}) do
+        local card = type(item) == "table" and self:number_of(item.card)
+        if card and not seen[card] then seen[card] = true; out[#out + 1] = card end
+    end
+    return out
+end
+
+-- Whether an entry names a card the editor cannot resolve: its result, or a tribute -- a plain id, a
+-- string, or a requirement object's card -- that is no card of the disc (a mod's card, which the game
+-- may know: tables.c Cards_Reference). A result of null or false is no card named (the second is a
+-- dropped entry, no answer).
+function Project:ritual_entry_unreadable(entry)
+    local result = entry.result
+    if result ~= nil and result ~= false and not is_null(entry, "result") and not self:number_of(result) then
+        return true
+    end
+    -- A tribute the editor cannot read (read_tribute nil): a card it cannot name, a requirement it
+    -- cannot parse (a null where the game wants a bool, ...). Any key is read: no key-only test.
+    for _, tribute in ipairs(type(entry.tributes) == "table" and entry.tributes or {}) do
+        if self:read_tribute(tribute) == nil then return true end
+    end
+    return false
+end
+
+-- Why a ritual card is LOCKED -- the tab shows the note and writes nothing of it (ritual_note,
+-- ritual_edits) -- or nil: "effect" when the mod gives it another card's effect (the game answers it
+-- with that card's ritual: Duel_CheckRitual, Cards_EffectId), "entry" when any of its entries, gated
+-- or not, names a card the editor cannot resolve. Over-locking is safe: mod.json is the way to edit it.
+function Project:ritual_lock(card)
+    -- Any card playing by another's ritual (its mod "effect", or a copy whose base is another card):
+    -- the game's answer may be that card's rule, which this tab cannot show or write safely.
+    if self:effect_of(card) ~= card then return "effect" end
+    for _, item in ipairs(self.ritual_items or {}) do
+        if type(item) == "table" and self:number_of(item.card) == card and self:ritual_entry_unreadable(item) then
+            return "entry"
+        end
+    end
+    return nil
+end
+
+-- The body of a ritual entry as the game reads it: {tributes = {...}, from = ..., result = ...,
+-- removed = true, setting = ...}. nil when the editor cannot show it (it stays in the file).
+-- `dropped` is set (with why) for an entry the game itself leaves out: it changes nothing, so it
+-- is shown as the disc's recipe with the why.
+function Project:read_ritual(entry, dropped)
+    if type(entry) ~= "table" then return nil end
+    local card = self:number_of(entry.card)
+    if not card then
+        if dropped then dropped.why = "its \"card\" is not a card the disc has" end
+        return nil
+    end
+    -- The game leaves the entry out when the card is no ritual played as one.
+    if not self:ritual_plays(card) then
+        if dropped then dropped.why = "its \"card\" is not a ritual card whose effect is a ritual's" end
+        return nil
+    end
+    local out = {card = card, tributes = {}, setting = entry.setting, value = entry.value}
+    -- A JSON null reaches Lua as false, as JSON false does: the entry's metatable keeps which
+    -- members were nulls (editor_data.c push_json, project.lua's is_null). A null result takes
+    -- the ritual away (tables.c read_rituals); no "result" member at all, or a false, drops the
+    -- entry.
+    local null_result = is_null(entry, "result")
+    if null_result then
+        -- The game reads the result first and ignores tributes and tributes_from with a null
+        -- (tables.c read_rituals): they are not parsed, so a take-out with anything beside it is
+        -- still a take-out.
+        out.removed = true
+        return out
+    elseif entry.result == nil then
+        if dropped then dropped.why = "it has no \"result\"" end
+        return nil
+    elseif entry.result == false then
+        if dropped then dropped.why = "its \"result\" is false, not a card" end
+        return nil
+    else
+        out.result = self:number_of(entry.result)
+        if not out.result then
+            -- A mod's card (a number past the disc's, or a stable identity like "mod:id:n") is
+            -- one the game may know when that mod is on (tables.c Cards_Reference): the editor
+            -- cannot show it, and it is no reason to say the game does not use the rule.
+            -- It is kept, marked unread: the game may read it when that mod is on, so the tab
+            -- shows it as the file's and Save writes nothing for it (ritual_unread).
+            if type(entry.result) == "string" or
+               (math.type(entry.result) == "integer" and entry.result > self.game.count) then
+                out.unread = true
+                return out
+            end
+            if dropped then dropped.why = "its \"result\" is not a card the disc has" end
+            return nil
+        end
+    end
+    if type(entry.tributes) ~= "table" then
+        if dropped then dropped.why = "its \"tributes\" is not a list" end
+        return nil
+    end
+    -- The game checks the count before it reads any tribute (tables.c read_rituals): six of them
+    -- is dropped whatever they are.
+    local given = 0
+    for _ in pairs(entry.tributes) do given = given + 1 end
+    if given > 5 then
+        if dropped then dropped.why = "it has more than five tributes" end
+        return nil
+    end
+    if entry.tributes_from ~= nil then
+        local where = entry.tributes_from
+        if where ~= "field" and where ~= "hand" and where ~= "both" then
+            if dropped then dropped.why = "its \"tributes_from\" is not \"field\", \"hand\" or \"both\"" end
+            return nil
+        end
+        out.from = where
+    end
+    for _, tribute in ipairs(entry.tributes) do
+        local read, why = self:read_tribute(tribute)
+        if not read then
+            if dropped and why then dropped.why = why end
+            return nil
+        end
+        out.tributes[#out.tributes + 1] = read
+    end
+    if #out.tributes > 5 then
+        if dropped then dropped.why = "it has more than five tributes" end
+        return nil
+    end
+    if #out.tributes < 1 then
+        if dropped then dropped.why = "it has no tributes" end
+        return nil
+    end
+    return out
+end
+
+-- A "rituals" list read from its start into a fresh result -- {file = the entries the editor
+-- reads (each with its real place `at` and its own mark), dropped = the entries the game leaves
+-- out (with why), entries = how many the list has} -- leaving the project's own state alone: the
+-- screen reads the list Save would write with it, as opening the mod reads the file.
+function Project:ritual_list(rituals, no_own)
+    local out = {file = {}, dropped = {}, entries = 0}
+    if type(rituals) ~= "table" then return out end
+    -- The place of each card's last entry, in one pass: an entry of a card is the editor's own
+    -- only when no entry of the same card comes after it (is_editor_ritual).
+    local last_at
+    if not no_own then
+        last_at = {}
+        for at, entry in ipairs(rituals) do
+            -- By the card number it names: 10, "10" and the card's name are one card (number_of).
+            local card = type(entry) == "table" and self:number_of(entry.card)
+            if card then last_at[card] = at end
+        end
+    end
+    for at, entry in ipairs(rituals) do
+        -- An entry the game leaves out is kept too, with why: it changes nothing, and the tab
+        -- shows the disc's recipe for it with that (and Save keeps it as the file has it).
+        local dropped = {}
+        local read = self:read_ritual(entry, dropped)
+        out.entries = out.entries + 1
+        if read then
+            -- Its place in the file, and whether it is the editor's own entry (a later one of the
+            -- card wins, so only the last one of a card is).
+            read.at = out.entries
+            out.file[#out.file + 1] = read
+            if last_at and self:is_editor_ritual(entry, at, last_at) then read.own = true end
+            -- A readable entry the game still leaves out (a false result, a tribute of no card):
+            -- it changes nothing, and the tab notes why, as a reopened mod notes it. The editor's
+            -- own entry is not one of them: what it writes, the game reads.
+            if dropped.why and not read.own then
+                out.dropped[#out.dropped + 1] = {card = read.card, why = dropped.why, at = out.entries}
+            end
+        elseif dropped.why then
+            local card = type(entry) == "table" and self:number_of(entry.card)
+            if card then
+                out.dropped[#out.dropped + 1] = {card = card, why = dropped.why, at = out.entries}
+            end
+        end
+    end
+    return out
+end
+
+-- A "rituals" list read again from its start: `ritual_file` (each entry's real place `at` and its
+-- own mark), `ritual_dropped` and `ritual_entries` are the list's, and `ritual_items` keeps the
+-- list's entries themselves, for Save to rebuild it (ritual_saved).
+function Project:read_rituals(rituals)
+    local read = self:ritual_list(rituals)
+    self.ritual_file, self.ritual_dropped, self.ritual_entries = read.file, read.dropped, read.entries
+    self.ritual_items = type(rituals) == "table" and rituals or nil
+end
+
+-- The disc's ritual records, read once: {ritual, t1, t2, t3, result} each, in the table's
+-- order, and the first at ritual_disc_at[ritual] (the game's table lookup is the first record:
+-- Duel_CheckRitual walks it from the start, a mod's rule searched from the end).
+function Project:disc_ritual_rows()
+    if self.ritual_rows_disc then return self.ritual_rows_disc end
+    local rows, at = {}, {}
+    local source = self.game.rituals
+    for _, row in ipairs(source and source() or {}) do
+        rows[#rows + 1] = {ritual = row[1], tributes = {row[2], row[3], row[4]}, result = row[5]}
+        if at[row[1]] == nil then at[row[1]] = rows[#rows] end
+    end
+    self.ritual_rows_disc, self.ritual_disc_at = rows, at
+    return rows
+end
+
+-- The disc's recipe of a ritual, if it has one: the card's, or -- a card that plays by another
+-- card's ritual ("effect") -- that card's.
+function Project:disc_ritual(ritual)
+    self:disc_ritual_rows()
+    local row = self.ritual_disc_at[ritual]
+    if row then return row end
+    local effect = self:effect_of(ritual)
+    if effect ~= ritual and self.ritual_disc_at[effect] then
+        -- A card that only plays by another's ritual is no ritual itself: it is shown as that one
+        -- when the mod makes it a Ritual too.
+        return self:ritual_plays(ritual) and self.ritual_disc_at[effect] or nil
+    end
+    return nil
+end
+
+function Project:ritual_touched()
+    self.ritual_cache, self.ritual_rows_cache, self.ritual_edit_cache = nil, nil, nil
+    self.ritual_projection = nil
+end
+
+-- The "rituals" list Save would leave in the file: the file's entries without the own entries the
+-- pending complete changes replace (own_at), then the entries Save writes, in the order it writes
+-- them (mod_project.c add_rituals). nil when the file has no list (no "rituals" member).
+function Project:ritual_projected()
+    if self.ritual_projection then return self.ritual_projection end
+    local items = self.ritual_items or {}
+    local rules = self:ritual_edits()
+    local function empty(rule)
+        return rule.tributes == nil and rule.result == nil and not rule.removed and rule.setting == nil
+    end
+    local replaced = {}
+    for _, rule in ipairs(rules) do
+        if rule.own_at and rule.own_at > 0 then replaced[rule.own_at] = true end
+    end
+    local out = {}
+    for i, entry in ipairs(items) do
+        if not replaced[i] then out[#out + 1] = entry end
+    end
+    for _, rule in ipairs(rules) do
+        if not empty(rule) then out[#out + 1] = ritual_entry(rule) end
+    end
+    self.ritual_projection = out
+    return out
+end
+
+-- The table as the mod makes it: the disc's rituals, the file's entries, then the screen's.
+-- Each is {ritual, tributes, from, result, removed, mod, setting}: the latest entry of a ritual
+-- is the game's, the file's entries in the file's order and the screen's after them.
+function Project:ritual_table()
+    if self.ritual_cache then return self.ritual_cache end
+    local at, list = {}, {}
+    local function entry(ritual)
+        if not at[ritual] then
+            at[ritual] = {ritual = ritual}
+            list[#list + 1] = at[ritual]
+        end
+        return at[ritual]
+    end
+    for _, row in ipairs(self:disc_ritual_rows()) do
+        -- A record the disc's bytes make no card of (0 or past CARD_COUNT) is no ritual: the
+        -- game's table has no row for it, so the editor shows none (and never indexes a nil card).
+        -- A card the mod makes no Ritual has no ritual the game reads, the disc's table's
+        -- included: the game drops any entry for it (tables.c read_rituals), so no row is shown.
+        if self:disc(row.ritual) and self:ritual_plays(row.ritual) and not at[row.ritual] then
+            local e = entry(row.ritual)
+            e.tributes, e.result, e.disc = row.tributes, row.result, true
+        end
+    end
+    -- A card the mod makes a ritual through its "effect" (a copy of a ritual, or one naming one)
+    -- and the disc has no ritual of its own: the effect's recipe is its, as the game plays it.
+    -- Every card with a mod entry or a mod "effect" (card_effects, kept off the card's fields).
+    local inherited, seen = {}, {}
+    for id in pairs(self.entries or {}) do seen[id] = true end
+    for id in pairs(self.card_effects or {}) do seen[id] = true end
+    for id in pairs(seen) do inherited[#inherited + 1] = id end
+    table.sort(inherited)
+    for _, id in ipairs(inherited) do
+        if not at[id] and self:ritual_plays(id) then
+            local row = self:disc_ritual(id)
+            if row then
+                local e = entry(id)
+                e.tributes, e.result, e.disc = row.tributes, row.result, true
+            end
+        end
+    end
+    local function put(read, mod)
+        -- A gated entry (a rule under a mod setting) applies only while the setting has its value
+        -- (mods.c Mods_EntryUsed), which the editor cannot read: it is no answer of the row, and the
+        -- row keeps the ungated answer before it -- with the setting noted (ritual_note).
+        if self:entry_gated(read) then
+            -- A gated entry is a row of its own when the card has none yet (no disc ritual, no other
+            -- entry): the note says what may take over.
+            local e = at[read.card]
+            if e then e.gated = read.setting else entry(read.card).gated = read.setting end
+            return
+        end
+        -- An entry the editor cannot read (a card of another mod) may still be the game's: it is no
+        -- answer shown, and the row keeps the one before it. Its card is locked (ritual_lock).
+        if read.unread then return end
+        local e = entry(read.card)
+        e.tributes, e.from, e.result, e.removed = read.tributes, read.from, read.result, read.removed
+        e.mod, e.setting, e.disc = mod, nil, false
+        e.gated = nil
+    end
+    -- The file as Save would leave it, read by the same reader that opens the mod: the rows, the
+    -- notes and the dropped warnings are those after Save and after reopening, by construction.
+    -- With nothing pending the file is as it is: its own reading (ritual_file) is reused, no own
+    -- mark read again (the rows take no own mark).
+    local file
+    if #self:ritual_edits() == 0 then
+        file = self.ritual_file
+    else
+        local projected = self:ritual_projected()
+        file = projected and self:ritual_list(projected, true).file or self.ritual_file
+    end
+    for _, read in ipairs(file) do put(read, true) end
+    -- Then the changes Save cannot write yet, laid over as the incomplete rows they are, and the
+    -- gate of a change that writes nothing (the row's own, kept: set_ritual).
+    for _, read in ipairs(self.ritual_screen) do
+        -- A change of a card no longer a ritual is not shown (its row is gone); it is kept.
+        if read.incomplete and self:ritual_plays(read.card) then put(read, true) end
+    end
+    for _, read in ipairs(self.ritual_screen) do
+        local e = read.gated and at[read.card]
+        if e then e.gated = read.gated end
+    end
+    -- Every row is locked by ritual_lock, whatever made it (the disc's ritual, a mod entry, an
+    -- inherited effect's): it says why (ritual_note), its buttons are off (the screen reads
+    -- ritual_locked), and set_ritual refuses it. A card of the file with no row gets one, locked.
+    for _, card in ipairs(self:ritual_cards()) do
+        local why = self:ritual_lock(card)
+        if why then entry(card).locked = why end
+    end
+    for _, e in ipairs(list) do
+        local why = self:ritual_lock(e.ritual)
+        if why then e.locked = why end
+    end
+    self.ritual_cache = list
+    return list
+end
+
+-- The rituals shown, in the disc's order then the mod's own: the disc's table, the ones a mod
+-- entry changes, and the ones a mod adds (a card past the disc's, a removed ritual's row).
+function Project:ritual_rows()
+    if self.ritual_rows_cache then return self.ritual_rows_cache end
+    local rows = {}
+    for _, e in ipairs(self:ritual_table()) do rows[#rows + 1] = e end
+    -- The disc's, by card, then the mod's own.
+    table.sort(rows, function(a, b)
+        local da, db = self:disc_ritual(a.ritual) ~= nil, self:disc_ritual(b.ritual) ~= nil
+        if da ~= db then return da end
+        return a.ritual < b.ritual
+    end)
+    self.ritual_rows_cache = rows
+    return rows
+end
+
+function Project:ritual_name(id) return self:disc(id) and self:disc(id).name or tostring(id) end
+
+-- The note of a ritual whose answer shown is not always the game's: a gated entry after it (a rule
+-- under a mod setting, which applies only while the setting has its value: mods.c Mods_EntryUsed)
+-- takes over then. nil when there is none.
+function Project:ritual_note(ritual)
+    local row = self:ritual_of(ritual)
+    if not row then return nil end
+    -- A locked card: the recipe shown is not what the game answers (ritual_lock).
+    if row.locked == "effect" then return "Plays by another card's ritual (effect): edit it in mod.json" end
+    if row.locked == "entry" then return "An entry names a card this editor does not know: edit it in mod.json" end
+    if not row.gated then return nil end
+    return "Another rule takes over while " .. tostring(row.gated) .. " is set"
+end
+
+-- Why the game leaves out the mod's entries for a ritual (tables.c read_rituals), in the file's
+-- order: a "result" that is false, or no "result" at all. They change nothing -- the disc's
+-- recipe (or an earlier entry) is what the game uses -- so the tab shows that with these, and
+-- Save keeps them as the file has them.
+function Project:ritual_notes(ritual)
+    local out = {}
+    for _, each in ipairs(self.ritual_dropped) do
+        if each.card == ritual then out[#out + 1] = each.why end
+    end
+    return out
+end
+
+function Project:ritual_of(ritual)
+    for _, row in ipairs(self:ritual_rows()) do
+        if row.ritual == ritual then return row end
+    end
+end
+
+-- Whether a ritual is not as the disc has it.
+function Project:ritual_changed(ritual)
+    local row = self:ritual_of(ritual)
+    if not row or row.mod ~= true then return false end
+    local disc = self:disc_ritual(ritual)
+    -- Taken out: a change when the disc has the ritual (a mod's own is just let go of).
+    if row.removed then return disc ~= nil end
+    if not disc then return true end
+    -- A mod's entry the disc's own table gives the same answer for is no change shown.
+    if not same(row.tributes, disc.tributes) or row.result ~= disc.result then return true end
+    return (row.from or "field") ~= "field"
+end
+
+-- Sets a ritual: its tributes, where from, what it summons (nil: take it away), or "disc" for
+-- as the disc has it (the disc's entries over it again). A recipe with tributes but no result yet
+-- (or a result but no tributes) is kept as the screen's, marked incomplete: Save never writes it
+-- (a ritual entry needs both), until the other is there.
+function Project:set_ritual(ritual, tributes, from, result)
+    -- A locked card writes nothing (ritual_edits): an edit of it would never be written, and a half
+    -- one would keep Save blocked for ever (ritual_incomplete). Refused, nothing recorded.
+    if self:ritual_lock(ritual) then return false end
+    -- One edit per ritual card: the last one made is the one the screen shows. The own entry written
+    -- has no gate (a gated entry is never the editor's own: mod_project.c ritual_entry_is_editor).
+    for i = #self.ritual_screen, 1, -1 do
+        if self.ritual_screen[i].card == ritual then table.remove(self.ritual_screen, i) end
+    end
+    -- A card whose row is only a gated entry's: the gate is the row's, kept while what is set
+    -- writes nothing (see ritual_table).
+    local row = self:ritual_of(ritual)
+    local gate = row and row.gated or nil
+    local edit = {card = ritual}
+    if result == "disc" then edit.disc = true
+    elseif result == nil and tributes == nil then edit.removed = true
+    else
+        edit.tributes, edit.from, edit.result = tributes, from, result
+        local count = tributes and #tributes or 0
+        if result == nil or count == 0 then edit.incomplete = true end
+    end
+    self.ritual_screen[#self.ritual_screen + 1] = edit
+    self:ritual_touched()
+    -- Read after the edit is the screen's: the row's gate stays while what is set writes nothing.
+    if gate and not edit.incomplete then
+        -- Whether the file changes for it: an own entry written (or removed), not a change the
+        -- disc or the file's other entries already answer (then the row's gate stays).
+        local writes = false
+        for _, rule in ipairs(self:ritual_edits()) do
+            if rule.card == ritual then writes = true end
+        end
+        if not writes then
+            edit.gated = gate
+            self:ritual_touched()
+        end
+    end
+    return true
+end
+
+-- Whether the screen holds a ritual change Save cannot write yet: a recipe with no tribute or no
+-- result (set_ritual).
+function Project:ritual_incomplete()
+    for _, read in ipairs(self.ritual_screen) do
+        -- A change of a card no longer played as a ritual is kept, but blocks nothing; a locked
+        -- card's is never written either (set_ritual refuses one now, an older one may stay).
+        if read.incomplete and self:ritual_plays(read.card) and not self:ritual_lock(read.card) then return true end
+    end
+    return false
+end
+
+-- The ritual changes Save cannot write yet, each with the ritual's name and what it needs
+-- ("Card 30 needs a result"): nil when there is none.
+function Project:ritual_incomplete_text()
+    local out = {}
+    for _, read in ipairs(self.ritual_screen) do
+        if read.incomplete and self:ritual_plays(read.card) and not self:ritual_lock(read.card) then
+            local missing = {}
+            if #(read.tributes or {}) == 0 then missing[#missing + 1] = "a tribute" end
+            if read.result == nil then missing[#missing + 1] = "a result" end
+            out[#out + 1] = self:ritual_name(read.card) .. " needs " .. table.concat(missing, " and ")
+        end
+    end
+    return #out > 0 and table.concat(out, ", ") or nil
+end
+
+
+-- A body as the C writer reads it: every key the screen has, the tributes as the game reads them.
+local function ritual_body(read)
+    local body = {}
+    local tributes = {}
+    for i, tribute in ipairs(read.tributes or {}) do
+        if type(tribute) == "table" then
+            local out = {}
+            for key, value in pairs(tribute) do out[key] = value end
+            tributes[i] = out
+        else
+            tributes[i] = tribute
+        end
+    end
+    -- A taken-out rule writes only its "result": null (and its gate): the game reads that first
+    -- and the ritual is gone, so tributes beside it would say nothing.
+    if not read.removed then
+        if #tributes > 0 then body.tributes = tributes end
+        body.tributes_from = read.from ~= "field" and read.from or nil -- "field" is the game's default
+        body.result = read.result
+    end
+    -- A gated entry stays gated: the game leaves it out when its setting is off
+    -- (src/pc/mods/mods.c Mods_EntryUsed), so the rule shown writes its gate too.
+    body.setting = read.setting
+    body.value = read.value
+    return body
+end
+
+-- A rule as the writer and the reader make it, for comparing two: the empty tributes a removed
+-- rule reads as are no part of it, and "tributes_from" is read as "from".
+local function rule_key(read)
+    local tributes = {}
+    for i, tribute in ipairs(read.tributes or {}) do tributes[i] = tribute end
+    return {card = read.card, tributes = #tributes > 0 and tributes or nil, from = read.from or read.tributes_from,
+            result = read.result, removed = read.removed or nil, setting = read.setting, value = read.value}
+end
+
+-- The keys an entry the editor writes has: what the game reads of it (tables.c read_rituals), and
+-- nothing else -- a "setting"/"value" makes an entry a hand-written rule under a setting (a gate the
+-- game may read as one, entry_gated, or not), never the editor's own.
+Project.RITUAL_ENTRY_KEYS = {card = true, tributes = true, tributes_from = true, result = true}
+
+-- The members of an object as the file has them, duplicates too: push_json keeps every name in the
+-- metatable's `__order` (a table made by a script has none, so its pairs are its members).
+-- Whether a value is a whole number the disc has a card of (1 to its count).
+function Project:ritual_card_number(value)
+    return math.type(value) == "integer" and value >= 1 and value <= self.game.count
+end
+
+-- Whether a "result" member is a null (a removed rule) or a card of the disc.
+function Project:ritual_result_ok(entry)
+    if is_null(entry, "result") then return true end
+    local result = entry.result
+    return self:ritual_card_number(result)
+end
+
+-- Whether a requirement object is one read_ritual fully reads: only the game's keys, each value
+-- of the game's type (a card 1 to the disc's count, a monster type by name, a fusion group by
+-- name, a number in range, a true or false), at least one of them, and no bound above the other.
+function Project:ritual_requirement_ok(tribute)
+    local keys = {}
+    for _, key in ipairs(members_of(tribute)) do
+        if keys[key] then return false end -- written twice: the game reads one, the screen another
+        keys[key] = true
+        local value = tribute[key]
+        if key == "card" then
+            if not self:ritual_card_number(value) then return false end
+        elseif key == "type" then
+            if not self:ritual_type_ok(value) then return false end
+        elseif key == "fusion_group" then
+            if not self:ritual_group_ok(value) then return false end
+        elseif key == "defense_gt_attack" then
+            -- A null is no bool to the game, which drops the entry for it (a null is Lua's false).
+            if type(value) ~= "boolean" or is_null(tribute, key) then return false end
+        elseif self.RITUAL_NUMBERS[key] then
+            if not self:ritual_number_ok(key, value) then return false end
+        else
+            return false
+        end
+    end
+    if next(keys) == nil then return false end
+    if keys.min_attack and keys.max_attack and tribute.min_attack > tribute.max_attack then return false end
+    if keys.min_defense and keys.max_defense and tribute.min_defense > tribute.max_defense then return false end
+    if keys.min_level and keys.max_level and tribute.min_level > tribute.max_level then return false end
+    return true
+end
+
+-- Whether a tributes list is one read_ritual reads: one to five items, each a card of the disc or
+-- a requirement object it reads.
+function Project:ritual_tributes_ok(tributes)
+    if type(tributes) ~= "table" then return false end
+    local count = 0
+    for _, tribute in ipairs(tributes) do
+        count = count + 1
+        if type(tribute) == "table" then
+            if not self:ritual_requirement_ok(tribute) then return false end
+        elseif not self:ritual_card_number(tribute) then
+            return false
+        end
+    end
+    if count < 1 or count > 5 then return false end
+    if #tributes ~= count then return false end -- a list with a hole is no list the editor writes
+    return true
+end
+
+-- Whether a ritual entry of the file is one the editor wrote, exactly: its keys, duplicates
+-- included, are "card" and "result" (a null: a take-out), or "card", "tributes", "result" (a
+-- card) and an optional "tributes_from" of the game's; its card is a whole number the disc has;
+-- and no entry of the same card comes after it (the game reads the last one, Tables_RitualRule).
+-- `last_at` is ritual_list's one pass over the list: the place of each card's last entry, by the
+-- card number the entry names.
+function Project:is_editor_ritual(entry, index, last_at)
+    if type(entry) ~= "table" then return false end
+    local keys, count = {}, 0
+    for _, key in ipairs(members_of(entry)) do
+        if keys[key] then return false end -- a duplicate key: the game reads one, the screen another
+        keys[key] = true
+        count = count + 1
+        if not self.RITUAL_ENTRY_KEYS[key] then return false end
+    end
+    if count < 2 or not keys.card or not keys.result then return false end
+    if not self:ritual_card_number(entry.card) then return false end
+    if not self:ritual_result_ok(entry) then return false end
+    -- A take-out is exactly {"card": C, "result": null}: the game reads nothing else of it, and
+    -- the editor writes nothing else.
+    if is_null(entry, "result") then
+        if count ~= 2 then return false end
+    elseif keys.tributes and not self:ritual_tributes_ok(entry.tributes) then
+        return false
+    elseif not keys.tributes then
+        return false
+    end
+    if keys.tributes_from then
+        local where = entry.tributes_from
+        if where ~= "field" and where ~= "hand" and where ~= "both" then return false end
+    end
+    -- An entry of a card that is no ritual played as one never counts (the game leaves it out).
+    local card = self:number_of(entry.card)
+    if not card or not self:ritual_plays(card) then return false end
+    return last_at[card] == index
+end
+
+-- Where the editor's own entry of a ritual is in the file (its place, 1-based, of every entry), or
+-- nil when there is none.
+function Project:written_ritual(card)
+    local at
+    for _, read in ipairs(self.ritual_file) do
+        if read.card == card and read.own then at = read.at end
+    end
+    return at
+end
+
 -- The read entry at a place in the file, or nil.
 function Project:equip_at(at)
     for _, read in ipairs(self.equip_file) do
+        if read.at == at then return read end
+    end
+end
+
+function Project:ritual_at(at)
+    for _, read in ipairs(self.ritual_file) do
         if read.at == at then return read end
     end
 end
@@ -1446,6 +2265,17 @@ function Project:equip_answer_without(equip, monster, own, entries)
             local said = read_entry_answer(entry, monster, monster_type, base_monster)
             if said ~= nil then answer = said end
         end
+    end
+    return answer
+end
+
+-- What the file's entries say of a ritual without the editor's own entry (at `own`): its other
+-- entries, in the file's order, then the disc. A gated entry is no answer, as in ritual_table.
+function Project:ritual_answer_without(card, own)
+    local answer = self:disc_ritual(card)
+    for _, read in ipairs(self.ritual_file) do
+        -- An entry the editor cannot read is kept, not an answer: its card is locked (ritual_lock).
+        if read.at ~= own and read.card == card and not read.unread and not self:entry_gated(read) then answer = read end
     end
     return answer
 end
@@ -1739,6 +2569,120 @@ function Project:equip_saved()
     self.equip_written = {}
     for _, entry in ipairs(self.equip_file) do self.equip_written[#self.equip_written + 1] = entry end
     self:equip_touched()
+end
+
+-- What an entry says of a ritual, for comparing two: its recipe (or its take-out) and its tributes.
+-- A take-out says only that it is one: the game reads nothing else of it. "tributes_from": "field"
+-- is the game's default (tables.c read_rituals), so it is none.
+local function ritual_answer(read)
+    if not read then return nil end
+    if read.removed then return {removed = true} end
+    local tributes = {}
+    for i, tribute in ipairs(read.tributes or {}) do tributes[i] = tribute end
+    local where = read.from or read.tributes_from
+    if where == "field" then where = nil end
+    return {tributes = tributes, from = where, result = read.result}
+end
+
+-- What a rule the screen shows is written as: nothing for one the own entry has already (a gate is
+-- never the editor's own: an entry with one is a hand-written rule, kept as the file has it).
+local function ritual_empty(rule)
+    return rule.tributes == nil and rule.result == nil and not rule.removed and rule.setting == nil
+end
+
+-- The rules Save writes: for each ritual card the screen touched, MERGE(old, screen) -- the rule of
+-- the card's current own entry (the last entry with only the keys the editor writes), overridden by
+-- what the screen says of it -- less what the file's other entries and the disc already answer. The
+-- own entry is written after every other entry of the card (mod_project.c add_rituals: `own_at` is
+-- the old one's place, so it is not written again), and taken away when nothing of it is left (a
+-- rule with no body: {card = C, own_at = its place}). A rule the editor cannot read is left in the
+-- file, untouched.
+function Project:ritual_edits()
+    if self.ritual_edit_cache then return self.ritual_edit_cache end
+    local out = {}
+    local edited = {}
+    for _, read in ipairs(self.ritual_screen) do edited[read.card] = read end
+    local cards = {}
+    for card in pairs(edited) do cards[#cards + 1] = card end
+    table.sort(cards)
+    for _, card in ipairs(cards) do
+        local screen = edited[card]
+        -- A card the mod no longer makes a ritual (a type changed on the Cards tab) has no ritual
+        -- the game reads: nothing of it is written. Its change is kept for a type given back.
+        if not self:ritual_plays(card) then
+            -- nothing
+        elseif self:ritual_lock(card) then
+            -- A locked card: nothing is written, and nothing of the file's is taken away.
+        elseif screen.incomplete then
+            -- Saved when both are there: what is missing is the screen's to say.
+        else
+            local own = self:written_ritual(card)
+            local old = own and self:ritual_at(own) or nil
+            local merged
+            if screen.disc then
+                -- As on the disc: the disc's own recipe; for a ritual only the mod has, nothing when no
+                -- other entry of the file answers it, else a take-out (the file's entries stay).
+                local disc = self:disc_ritual(card)
+                if disc then
+                    merged = {card = card, tributes = disc.tributes, result = disc.result}
+                elseif self:ritual_answer_without(card, own) then
+                    merged = {card = card, removed = true}
+                end
+            else
+                -- The screen's change is the whole recipe it wants (set_ritual filled it from
+                -- the row shown): it is written as it is, not merged with the old own entry.
+                merged = {card = card, tributes = screen.tributes, from = screen.from,
+                          result = screen.result, removed = screen.removed}
+            end
+            -- What the old own entry already says is not written again.
+            if not (old and same(ritual_answer(merged), ritual_answer(old))) then
+                local without = ritual_answer(self:ritual_answer_without(card, own))
+                -- A ritual the disc has none of and no other entry answers gets no row back: a take-out
+                -- would leave one (the row would show as removed, as the screen does not).
+                local only_mod = self:disc_ritual(card) == nil and without == nil
+                if merged and ((only_mod and not merged.removed) or (not only_mod and
+                               not same(ritual_answer(merged), without))) then
+                    local e = ritual_entry(merged)
+                    e.own_at = own or 0
+                    -- The C writer writes the null result for a rule that says removed; the
+                    -- entry's own keys stay the file's (no "removed" member).
+                    e.removed = merged.removed
+                    out[#out + 1] = e
+                elseif old then
+                    out[#out + 1] = {card = card, own_at = own} -- nothing left: the own entry goes
+                end
+            end
+        end
+    end
+    self.ritual_edit_cache = out
+    return out
+end
+
+-- The rules Save wrote are the file's now. The file it wrote is rebuilt from what it wrote -- the
+-- file's entries less the own entries the rules replaced (own_at), then the rules' bodies -- and
+-- read again with read_rituals, so that the project equals one opened on the saved mod: the same
+-- places (a dropped or unreadable entry keeps its own), the same own marks, warnings and notes.
+-- A rule with no body took its own entry away and wrote nothing in its place.
+function Project:ritual_saved(rules)
+    -- The list Save leaves is the projected one (ritual_projected: the file's entries less the
+    -- own entries the rules replaced, then the rules). A rule with no body took its own entry
+    -- away and wrote nothing in its place.
+    local kept = self:ritual_projected()
+    if not kept then return end
+    -- A change Save could not write yet (an incomplete recipe) is still the screen's: it stays,
+    -- and only it -- everything else is the file's now, as opening the mod shows it. An edit that
+    -- wrote nothing new is gone too (the rule was the own entry's already, or nothing was left).
+    -- A change of a card locked now (its effect another's, an entry naming a card the editor
+    -- cannot) writes nothing: it stays, for the lock to go.
+    local pending = {}
+    for _, read in ipairs(self.ritual_screen) do
+        if read.incomplete or not self:ritual_plays(read.card) or self:ritual_lock(read.card) then
+            pending[#pending + 1] = read
+        end
+    end
+    self.ritual_screen = pending
+    self:read_rituals(kept)
+    self:ritual_touched()
 end
 
 -- The cards a pool's file names that the disc does not have (a mod's cards, which the game may know by name:
@@ -2075,7 +3019,8 @@ function Project:save(write)
     local fusions = self:fusion_edits()
     local equips, why_equips = self:equip_edits()
     if not equips then return nil, why_equips end
-    local ok, why = write(self.folder, self.is_new and self.name or nil, cards, drops, fusions, equips)
+    local rituals = self:ritual_edits()
+    local ok, why = write(self.folder, self.is_new and self.name or nil, cards, drops, fusions, equips, rituals)
     if not ok then return nil, why end
     self.touched, self.written, self.is_new, self.drop_pools = {}, {}, false, {}
     for key in pairs(self.drop_written) do
@@ -2084,6 +3029,7 @@ function Project:save(write)
     end
     self:fusion_saved(fusions)
     self:equip_saved()
+    self:ritual_saved(rituals)
     return true
 end
 

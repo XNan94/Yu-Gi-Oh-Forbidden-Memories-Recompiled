@@ -1,7 +1,7 @@
 -- Tests editor/project.lua without the game:
 -- ./tmp/luatest.exe tests/pc/editor_project_test.lua editor/project.lua editor/names.lua editor/pools.lua
 local paths = {...}
-local project_path, names_path, pools_path, fusion_path, equip_path, random_path = ...
+local project_path, names_path, pools_path, fusion_path, equip_path, random_path, ritual_random_path = ...
 local Project, Names = dofile(project_path), dofile(names_path)
 local Pools = pools_path and dofile(pools_path)
 
@@ -464,7 +464,696 @@ local function fusion_tests()
     assert(big:disc_result(1, 1030) == 7 and big:disc_result(2, 6) == 8, "each keeps its own result")
 end
 
--- --- decks ----------------------------------------------------------------
+-- --- rituals --------------------------------------------------------------
+--
+-- The disc's table is the reader's list, records {ritual, t1, t2, t3, result}, each card named by
+-- yfm.cards.disc. The mod's "rituals" is the game's own list of entries (notes/gameplay-tables.md):
+-- the latest entry of a ritual card is the one used, as the game reads them from the end.
+
+-- The disc's rituals of this test's cards: 4 takes 1, 2, 3 and makes 5; 3 takes 2, 4, 1 and
+-- makes 2; and 4 again, which the first record wins for the disc's table.
+local DISC_RITUALS = {{4, 1, 2, 3, 5}, {3, 2, 4, 1, 2}, {4, 1, 2, 3, 1}}
+local function disc_rituals(limit)
+    local out = {}
+    for i = 1, math.min(#DISC_RITUALS, limit or #DISC_RITUALS) do out[i] = DISC_RITUALS[i] end
+    return out
+end
+
+local function ritualed(manifest, bases)
+    -- The game's ritual table lookup is the disc's, first record of a ritual: a record of
+    -- RITUALS_DISC's cards only. The Rituals tests' own disc types cards 3, 4 and 5 as Ritual cards
+    -- (tables.c read_rituals keeps no entry of any other), leaving the shared CARDS as the Equips
+    -- tests read them. `bases` gives a card's base id (cards.c Cards_BaseId).
+    local ritual_types = {[3] = 22, [4] = 22, [5] = 22}
+    local function disc(id)
+        local card = game.disc(id)
+        if card and ritual_types[id] then card.type = ritual_types[id] end
+        if card and bases and bases[id] then card.base = bases[id] end
+        return card
+    end
+    local cards_with_rituals = {count = game.count, disc = disc, rituals = disc_rituals}
+    local p = Project.new(cards_with_rituals, Names, "mods/x", "x", manifest)
+    return p
+end
+
+-- The repros of tmp/agy_review2.md's defects 1 and 4: after Save, everything the Rituals tab shows
+-- of a ritual -- its rows, its notes and the warnings of the entries the game leaves out -- is what
+-- a freshly opened project shows, nothing is unsaved, and a second Save writes the same list.
+-- `do_it` is what the player did through the screen.
+-- The mod's file after Save: its "rituals" less the own entries the rules replaced (own_at), then
+-- the rules' entries as the C writer writes them (editor_data.c collect_rituals).
+local function saved_manifest(manifest, rules)
+    local items, out, replaced = manifest.rituals or {}, {}, {}
+    for _, rule in ipairs(rules or {}) do
+        if rule.own_at and rule.own_at > 0 then replaced[rule.own_at] = true end
+    end
+    for i, entry in ipairs(items) do if not replaced[i] then out[#out + 1] = entry end end
+    for _, rule in ipairs(rules or {}) do
+        -- A rule with no body takes its own entry away and writes nothing in its place
+        -- (mod_project.c skips an empty body).
+        if rule.removed or rule.result ~= nil then
+            local entry = {card = rule.card, setting = rule.setting, value = rule.value}
+            if rule.removed then
+                entry.result = false
+                setmetatable(entry, {__null = {result = true}})
+            else
+                entry.result = rule.result
+                if rule.tributes then entry.tributes = rule.tributes end
+                entry.tributes_from = rule.tributes_from
+            end
+            out[#out + 1] = entry
+        end
+    end
+    local copy = {}
+    for key, value in pairs(manifest) do copy[key] = value end
+    -- Save writes the member it wrote rules into, even when the file had none.
+    copy.rituals = out
+    return copy
+end
+
+local function saved_as_reopened(manifest, do_it, what)
+    local p = ritualed(manifest)
+    do_it(p)
+    -- What the tab shows of each row before Save: the row, its note, its warnings.
+    local function shown(who)
+        local out = {}
+        for _, row in ipairs(who:ritual_rows()) do
+            local ritual = row.ritual
+            out[#out + 1] = table.concat({tostring(ritual), tostring(row.result), tostring(row.removed),
+                tostring(row.mod), tostring(row.gated), tostring(#(row.tributes or {})),
+                tostring(who:ritual_note(ritual))}, " | ")
+        end
+        -- The warnings of the entries the game leaves out, for every ritual of the table.
+        for _, row in ipairs(who:ritual_rows()) do
+            local notes = who:ritual_notes(row.ritual)
+            if #notes > 0 then out[#out + 1] = row.ritual .. ": " .. table.concat(notes, "; ") end
+        end
+        return out
+    end
+    local before = shown(p)
+    local function compare(a, b, why)
+        assert(#a == #b, what .. ": " .. why .. ": " .. #a .. " rows, not " .. #b)
+        for i = 1, #a do assert(a[i] == b[i], what .. ": " .. why .. ", row " .. i .. ": " .. a[i] .. "  ~  " .. b[i]) end
+    end
+    local first = {}
+    assert(p:save(function(folder, name, cards, drops, fusions, equips, rituals)
+        first = rituals
+        return true
+    end), what .. ": the save writes")
+    assert(not p:unsaved(), what .. ": nothing is unsaved after Save")
+    local reopened = ritualed(saved_manifest(manifest, first))
+
+    compare(before, shown(reopened), "the screen before Save and a freshly opened project")
+    compare(shown(p), shown(reopened), "the screen after Save and a freshly opened project")
+    -- A second Save writes the same list: the first list is the file's now, so nothing (a
+    -- duplicate of it would be a second entry the game reads over the first -- the defect).
+    local second = {}
+    assert(p:save(function(folder, name, cards, drops, fusions, equips, rituals) second = rituals return true end),
+           what .. ": the second save writes")
+    assert(#second == 0, what .. ": the second Save writes nothing: " .. #second)
+    assert(#reopened:ritual_edits() == 0, what .. ": and a reopened one has nothing to write: " ..
+           #reopened:ritual_edits())
+    return first, p
+end
+
+local function ritual_merge_tests()
+    -- F3: an entry of a card named later by a string ("4", the card's name) is not the editor's
+    -- own: the game keys a rule by the card number it resolves to (tables.c read_rituals) as
+    -- last_at does now, so the hand-written later entry wins for the card.
+    local mixed = ritualed({rituals = {{card = 4, tributes = {1}, result = 3}, {card = "4", tributes = {2}, result = 3},
+                                    {card = "Dark Hole", tributes = {3}, result = 3}}})
+    local own = {}
+    for i, read in ipairs(mixed.ritual_file) do if read.own then own[#own + 1] = i end end
+    assert(#own == 0, "no entry is the editor's own: a later entry of the card is: " .. table.concat(own, ","))
+end
+
+local function ritual_effect_tests()
+    -- F1: a card's mod "effect" is kept in one store (card_effects), not on the card: the Cards tab
+    -- does not mark an effect-only entry as a change, and "As on the disc" does not lose it.
+    local inherited = ritualed({cards = {{replace = 5, effect = 4}}})
+    assert(inherited:ritual_of(5) and inherited:ritual_of(5).result == 5, "5 plays by 4's recipe")
+    assert(not inherited:is_changed(5), "an effect-only entry is no change of the card")
+    inherited:reset(5)
+    -- The table worked out again (any later change does): card_effects is all that is left of 5's effect.
+    inherited.ritual_cache = nil
+    assert(inherited:ritual_of(5) and inherited:ritual_of(5).result == 5,
+           "after As on the disc 5 still plays by 4: " .. tostring(inherited:ritual_of(5) and inherited:ritual_of(5).result))
+    -- F4: a card playing by another card's ritual (its mod "effect") is LOCKED: the game's answer
+    -- is the other card's, which this tab cannot show or write safely. The note says why, and Save
+    -- writes nothing for it.
+    local redirected = ritualed({cards = {{replace = 5, type = "Ritual", effect = 4}},
+                                 rituals = {{card = 4, tributes = {1, 2}, result = 3}}})
+    local row5 = redirected:ritual_of(5)
+    assert(row5 and row5.locked, "5 plays by 4's ritual: it is locked")
+    assert(redirected:ritual_note(5) == "Plays by another card's ritual (effect): edit it in mod.json",
+           "and the note says why: " .. tostring(redirected:ritual_note(5)))
+    redirected:set_ritual(5, {1}, nil, 2)
+    assert(#redirected:ritual_edits() == 0, "Save writes nothing for it: " .. #redirected:ritual_edits())
+    -- 4 itself is not locked: it plays by its own effect.
+    assert(not redirected:ritual_of(4).locked, "4 is not locked")
+    -- A copy: card 3's base is 4 (cards.c Cards_BaseId), so it plays by 4's ritual, with no mod
+    -- "effect" entry of its own. Every row is locked by ritual_lock, whatever makes it: the row
+    -- shows the lock and its note, and set_ritual refuses it.
+    local copied = ritualed({}, {[3] = 4})
+    assert(copied:effect_of(3) == 4, "3 plays by 4: " .. copied:effect_of(3))
+    local row3 = copied:ritual_of(3)
+    assert(row3 and row3.locked == "effect", "the copy's row is locked: " .. tostring(row3 and row3.locked))
+    assert(copied:ritual_note(3) == "Plays by another card's ritual (effect): edit it in mod.json",
+           "with the note: " .. tostring(copied:ritual_note(3)))
+    assert(copied:set_ritual(3, {1}, nil, 2) == false, "and it takes no edit")
+    assert(#copied.ritual_screen == 0, "nothing is recorded")
+    -- F5: an entry of a result the editor cannot read (a mod card) is kept in the file and the
+    -- game may read it: it is kept as the file has it, not silently missing from the file's reading.
+    local unread = ritualed({rituals = {{card = 4, tributes = {1}, result = "other_mod:card:1"}}})
+    assert(#unread.ritual_file == 1 and unread.ritual_file[1].unread, "the entry is read, kept (unread): " .. #unread.ritual_file)
+    -- F2: effect_of mirrors cards.c Cards_EffectId -- the mod's effect, else the base card -- and is
+    -- never -1: a card whose type text nothing knows still plays by its base.
+    local unknown = ritualed({cards = {{replace = 5, type = "Nope"}}})
+    assert(unknown:effect_of(5) == 5, "an unknown type text leaves the effect the card itself: " .. unknown:effect_of(5))
+end
+local function ritual_unread_tests()
+    -- F5: the game's answer of a card may be an entry this editor cannot read (its result or a tribute
+    -- names a card of another mod, tables.c Cards_Reference): the card is LOCKED -- the tab shows why,
+    -- its buttons are off, and Save writes (or takes away) nothing of it. Over-locking is safe.
+    local note = "An entry names a card this editor does not know: edit it in mod.json"
+    local unread = {card = 4, tributes = {1}, result = "other_mod:card:1"}
+    local p = ritualed({rituals = {unread}})
+    assert(p:ritual_of(4) and p:ritual_of(4).locked, "an unreadable result locks the card")
+    assert(p:ritual_note(4) == note, "and the note says why: " .. tostring(p:ritual_note(4)))
+    -- Any edit is written for nothing: nothing new, and nothing taken away.
+    p:set_ritual(4, {1, 2, 3}, nil, 5)
+    assert(#p:ritual_edits() == 0, "Save writes nothing for a locked card: " .. #p:ritual_edits())
+    assert(p:save(function() return true end), "the save writes")
+    assert(#p.ritual_file == 1 and p.ritual_file[1].unread, "the file's entry stays, as it is: " .. #p.ritual_file)
+    -- An old own entry of the card stays too: nothing of a locked card is removed (it is the last
+    -- entry, the unread one before it).
+    local own = ritualed({rituals = {unread, {card = 4, tributes = {2}, result = 3}}})
+    assert(own:written_ritual(4) == 2, "the editor's own entry is the second: " .. tostring(own:written_ritual(4)))
+    own:set_ritual(4, nil, nil, "disc")
+    assert(#own:ritual_edits() == 0, "As on the disc writes nothing either: " .. #own:ritual_edits())
+    -- A tribute the editor cannot name locks it too (a plain id, a string, a requirement object's card).
+    for _, tribute in ipairs({"other_mod:card:1", {card = "other_mod:card:1"}}) do
+        local t = ritualed({rituals = {{card = 4, tributes = {tribute}, result = 3}}})
+        assert(t:ritual_of(4) and t:ritual_of(4).locked, "an unreadable tribute locks the card: " .. tostring(tribute))
+        assert(t:ritual_note(4) == note, "with the note")
+    end
+    -- A gated entry is read too: its card is locked whatever the setting.
+    local gated = ritualed({settings = {{key = "hard_only", type = "bool"}},
+                            rituals = {{card = 4, tributes = {1}, result = "other_mod:card:1", setting = "hard_only"}}})
+    assert(gated:ritual_of(4) and gated:ritual_of(4).locked, "a gated entry naming a card locks it too")
+end
+
+local function ritual_retype_tests()
+    -- F7: a pending ritual change of a card retyped away from Ritual is kept (equip_saved keeps one
+    -- too), and written when the type is given back.
+    local p = ritualed()
+    p:set_ritual(4, {1, 2}, nil, 3)
+    p:set(4, "type", 3)
+    assert(p:save(function() return true end), "the save writes")
+    p:set(4, "type", 22)
+    local edits = p:ritual_edits()
+    assert(#edits == 1 and edits[1].card == 4 and edits[1].result == 3,
+           "the edit is kept while the card is no ritual, and written once it is one again: " .. #edits)
+end
+
+local function ritual_tests()
+    local p = ritualed()
+    assert(#p:ritual_rows() == 2, "the disc's rituals, one row each")
+    local row = p:ritual_of(4)
+    assert(row and row.result == 5 and row.tributes[1] == 1 and not row.mod, "a disc row: its tributes and result")
+    assert(p:ritual_of(4).result == 5, "the first record of a ritual is the disc's table's")
+
+    -- An entry counts only when the card, as the mod makes it, is a Ritual card and the disc type of
+    -- the card it plays by is a ritual's too (tables.c read_rituals). Cards 3, 4 and 5 are Rituals
+    -- on this disc; card 1 is a Dragon, and card 2 a Beast.
+    local typed = ritualed({rituals = {{card = 5, tributes = {1}, result = 2},
+                                       {card = 1, tributes = {5}, result = 5},
+                                       {card = 2, tributes = {5}, result = 5}}})
+    assert(typed:ritual_of(5) and typed:ritual_of(5).result == 2,
+           "a Ritual card's entry counts: notes " .. table.concat(typed:ritual_notes(5), "; ") .. " rows " .. #typed:ritual_rows())
+    assert(#typed:ritual_notes(1) == 1, "a Dragon's entry is dropped, with why: " .. #typed:ritual_notes(1))
+    assert(typed:ritual_notes(1)[1]:find("ritual"), "the why says it: " .. tostring(typed:ritual_notes(1)[1]))
+    assert(#typed:ritual_notes(2) == 1, "a Beast's entry is dropped too")
+    -- A card the mod types Ritual, whose effect (its own card, when it names none) is no ritual: the
+    -- game drops its entry, as it does for any card only typed Ritual.
+    local made = ritualed({cards = {{replace = 1, type = "Ritual"}},
+                           rituals = {{card = 1, tributes = {2, 3}, result = 5}}})
+    assert(#made:ritual_notes(1) == 1, "a card the mod makes a Ritual, but whose effect is a Dragon: dropped: " ..
+           #made:ritual_notes(1))
+    local made_effect = ritualed({cards = {{replace = 1, type = "Ritual", effect = 4}},
+                                  rituals = {{card = 1, tributes = {2, 3}, result = 5}}})
+    assert(made_effect:ritual_of(1) and #made_effect:ritual_notes(1) == 0,
+           "a card the mod makes a Ritual whose effect is 4's: its entry counts")
+    local no_effect = ritualed({cards = {{replace = 5, type = "Ritual", effect = 1}},
+                                rituals = {{card = 5, tributes = {1}, result = 2}}})
+    assert(#no_effect:ritual_notes(5) == 1, "a Ritual whose effect is a Dragon: dropped: " .. #no_effect:ritual_notes(5))
+    -- A card that is a ritual through its "effect" only, with no entry of its own, shows the effect's
+    -- recipe; "As on the disc" on it gives that recipe.
+    local copy = ritualed({cards = {{replace = 1, type = "Ritual", effect = 4}}})
+    assert(copy:ritual_of(1) and copy:ritual_of(1).result == 5 and copy:ritual_of(1).tributes[1] == 1,
+           "a card playing by 4's ritual shows 4's recipe: " .. tostring(copy:ritual_of(1) and copy:ritual_of(1).result))
+    copy:set_ritual(1, {1, 2, 3}, nil, 5) -- 4's recipe, written as 1's own entry
+    assert(copy:save(function() return true end), "the save writes")
+    copy:set_ritual(1, nil, nil, "disc")
+    local back_effect = copy:ritual_edits()
+    assert(#back_effect == 0, "as on the disc: it is 4's recipe again, nothing more to write: " .. #back_effect)
+    -- A card changed on the Cards tab changes what the Rituals tab shows (the caches are cleared).
+    local live = ritualed({cards = {{replace = 1, effect = 4}}})
+    assert(live:ritual_of(1) == nil, "card 1 is no ritual yet: no row")
+    live:set(1, "type", 22)
+    assert(live:ritual_of(1) and live:ritual_of(1).result == 5,
+           "made a Ritual playing by 4's: its row shows 4's recipe: " .. tostring(live:ritual_of(1) and live:ritual_of(1).result))
+    -- 5A: the "effect" given as a card's name is the card's number (cards.c Cards_Reference).
+    local by_name = ritualed({cards = {{replace = 1, type = "Ritual", effect = "Tiny"}},
+                              rituals = {{card = 1, tributes = {2, 3}, result = 5}}})
+    assert(by_name:ritual_of(1) and #by_name:ritual_notes(1) == 0,
+           "an effect by name counts: " .. tostring(by_name:ritual_of(1) and by_name:ritual_of(1).result) ..
+           " " .. table.concat(by_name:ritual_notes(1), "; "))
+    -- 5B: the type changed on the Cards tab is read again for the file's entries.
+    local retyped = ritualed({rituals = {{card = 5, tributes = {1}, result = 2}}})
+    assert(retyped:ritual_of(5) and #retyped:ritual_notes(5) == 0, "card 5 is a Ritual: its entry counts")
+    retyped:set(5, "type", 3)
+    assert(#retyped:ritual_notes(5) == 1, "typed a Warrior: its entry is dropped, as a reopened mod drops it: " ..
+           #retyped:ritual_notes(5))
+    retyped:set(5, "type", 22)
+    assert(#retyped:ritual_notes(5) == 0, "typed a Ritual again: it counts again")
+
+    -- The mod's entry over the disc's: the latest one is the one used.
+    local q = ritualed({rituals = {{card = 4, tributes = {1, 2, 5}, result = 3},
+                                   {card = 4, tributes = {2, 3}, result = 1}}})
+    assert(q:ritual_of(4).result == 1 and #q:ritual_of(4).tributes == 2, "the latest entry of a ritual wins")
+    assert(q:ritual_changed(4), "and the row says so")
+    -- A gated entry (a rule under a mod setting) applies only while the setting has its value
+    -- (mods.c Mods_EntryUsed, entry_used): the row shows the ungated answer, with a note naming the
+    -- setting when a gated entry comes after it. A gate is a "setting" the mod declares in its own
+    -- mod.json, with no "value" or a number one.
+    local function gated(rituals)
+        return ritualed({settings = {{key = "hard_only", type = "bool"}}, rituals = rituals})
+    end
+    local gated_after = gated({{card = 4, tributes = {2}, result = 5},
+                               {card = 3, tributes = {1}, result = 1, setting = "hard_only", value = 1},
+                               {card = 4, tributes = {2}, result = 1}})
+    assert(gated_after:ritual_of(3).result == 2,
+           "the ungated answer is shown: " .. tostring(gated_after:ritual_of(3).result))
+    assert(gated_after:ritual_note(3) == "Another rule takes over while hard_only is set",
+           "and the gated entry after it is noted: " .. tostring(gated_after:ritual_note(3)))
+    -- A gated entry before the ungated answer is no note: the later entry wins anyway.
+    local gated_before = gated({{card = 3, tributes = {1}, result = 1, setting = "hard_only"},
+                                {card = 3, tributes = {2}, result = 4}})
+    assert(gated_before:ritual_of(3).result == 4 and gated_before:ritual_note(3) == nil,
+           "a gated entry before it is no note: " .. tostring(gated_before:ritual_note(3)))
+    -- A card with only a gated entry, and no disc ritual, still gets a row: the disc's recipe of a card
+    -- the disc has as a ritual, or none -- with the note.
+    local gated_only = gated({{card = 5, tributes = {1}, result = 2, setting = "hard_only"}})
+    assert(gated_only:ritual_of(5) ~= nil, "a row for a card with only a gated entry")
+    assert(gated_only:ritual_of(5).result == nil and not gated_only:ritual_of(5).mod,
+           "with no answer of its own: " .. tostring(gated_only:ritual_of(5).result))
+    assert(gated_only:ritual_note(5) == "Another rule takes over while hard_only is set",
+           "and the note: " .. tostring(gated_only:ritual_note(5)))
+    -- Not a gate, and the game warns of it and uses the entry (mods.c entry_used): a "setting" the mod
+    -- does not declare, and a "value" that is not a number (a true).
+    local undeclared = ritualed({rituals = {{card = 5, tributes = {1}, result = 2, setting = "hard_only", value = 1}}})
+    assert(undeclared:ritual_of(5).result == 2 and undeclared:ritual_note(5) == nil,
+           "a setting the mod does not declare: the entry is used: " .. tostring(undeclared:ritual_of(5).result) ..
+           " " .. tostring(undeclared:ritual_note(5)))
+    local true_value = gated({{card = 5, tributes = {1}, result = 2, setting = "hard_only", value = true}})
+    assert(true_value:ritual_of(5).result == 2 and true_value:ritual_note(5) == nil,
+           "a value that is not a number: the entry is used: " .. tostring(true_value:ritual_of(5).result) ..
+           " " .. tostring(true_value:ritual_note(5)))
+    -- An empty "setting" is no gate either: the game warns and uses the entry.
+    local empty = gated({{card = 5, tributes = {1}, result = 2, setting = ""}})
+    assert(empty:ritual_of(5).result == 2 and empty:ritual_note(5) == nil,
+           "an empty setting: the entry is used: " .. tostring(empty:ritual_of(5).result))
+
+    -- A result of null takes the ritual away: a null reaches Lua as false, and the entry's metatable
+    -- keeps its name (editor_data.c push_json). A JSON false is not a null: the game drops the entry.
+    local nulled = setmetatable({card = 3, tributes = {1, 2, 3}, result = false}, {__null = {result = true}})
+    local r = ritualed({rituals = {nulled}})
+    assert(r:ritual_of(3).removed, "a ritual taken away is shown as removed")
+    assert(#r:ritual_edits() == 0, "and the file's entry is not written again")
+    -- With a null result the game reads no tributes: one the editor cannot read (a mod's card, six
+    -- of them, a bad tributes_from) is still a take-out, and Take out again writes nothing.
+    local odd = setmetatable({card = 3, tributes = {"my-mod:card:1", 1, 2, 3, 4, 5}, tributes_from = "deck",
+                              result = false}, {__null = {result = true}})
+    local o = ritualed({rituals = {odd}})
+    assert(o:ritual_of(3).removed and #o:ritual_of(3).tributes == 0, "a null result is a take-out whatever tributes it has")
+    o:set_ritual(3, nil, nil, nil)
+    assert(#o:ritual_edits() == 0, "a second Take out writes nothing: " .. #o:ritual_edits())
+    -- And an own take-out with anything beside the null is not the editor's own (it is hand-written).
+    local beside = setmetatable({card = 3, tributes = {1}, result = false}, {__null = {result = true}})
+    local b = ritualed({rituals = {beside}})
+    assert(not (b.ritual_file[1] and b.ritual_file[1].own), "a take-out with tributes beside it is not the own entry")
+    local falsed = ritualed({rituals = {{card = 3, tributes = {1, 2, 3}, result = false}}})
+    assert(not falsed:ritual_of(3).removed and falsed:ritual_of(3).result == 2,
+           "a false result is dropped by the game: the disc's recipe is shown")
+    assert(#falsed:ritual_notes(3) == 1, "and why is noted")
+    -- Save keeps the dropped entry, and the notes are the saved file's: not the old file's, which is
+    -- gone (a warning of an entry that is not there any more would stay until the mod is opened again).
+    local saved_writes = {}
+    assert(falsed:save(function(folder, name, cards, drops, fusions, equips, rituals)
+        saved_writes = rituals
+        return true
+    end), "the save writes")
+    assert(#saved_writes == 0, "nothing of the dropped entry is written: " .. #saved_writes)
+    assert(#falsed:ritual_notes(3) == 1, "the kept entry is still noted: " .. #falsed:ritual_notes(3))
+    local reopened = ritualed({rituals = {{card = 3, tributes = {1, 2, 3}, result = false}}})
+    assert(#reopened:ritual_notes(3) == 1, "and a re-opened mod notes it too")
+    -- The kept dropped entry is still noted after Save, as a re-opened mod notes it: Save keeps
+    -- the entry in the file (the own entry written for the card does not take its warning away).
+    local taken = ritualed({rituals = {{card = 3, tributes = {1, 2, 3}, result = false}}})
+    assert(#taken:ritual_notes(3) == 1, "the dropped entry is noted")
+    taken:set_ritual(3, {1, 2, 3}, nil, 6)
+    assert(taken:save(function() return true end), "the save writes")
+    assert(#taken:ritual_notes(3) == 1, "the kept entry is still noted after Save: " .. #taken:ritual_notes(3))
+    local taken_again = ritualed({rituals = {{card = 3, tributes = {1, 2, 3}, result = false}}})
+    assert(#taken_again:ritual_notes(3) == 1, "as a re-opened mod notes it")
+    -- A ritual card whose entry names a card the editor cannot resolve is locked: its row says why,
+    -- its buttons are off, and nothing of it is written. Card 4's first entry names card 99.
+    local s = ritualed({rituals = {{card = 4, tributes = {1, 2, 3}, result = 99},
+                                   {card = 1, tributes = {1}, result = 2}, "text"}})
+    assert(s:ritual_of(4).locked == "entry", "an entry naming a card the disc lacks locks the card")
+    assert(#s:ritual_edits() == 0, "and nothing is written for a file the editor did not change")
+
+    -- A change through the screen of an unlocked card is written, every key of it.
+    local s2 = ritualed()
+    s2:set_ritual(4, {2, {type = "Dragon"}}, "hand", 3)
+    assert(s2:ritual_changed(4), "a changed ritual")
+    local edits = s2:ritual_edits()
+    assert(#edits == 1 and edits[1].card == 4 and edits[1].tributes[1] == 2 and edits[1].tributes[2].type == "Dragon"
+           and edits[1].tributes_from == "hand" and edits[1].result == 3, "written with its tributes, from and result")
+
+    -- Save hands them to write(), and they are then the file's.
+    local writes = {}
+    s2:save(function(folder, name, cards, drops, fusions, equips, rituals)
+        writes[#writes + 1] = {folder, name, cards, drops, fusions, equips, rituals}
+        return true
+    end)
+    assert(writes[1][7] and writes[1][7][1].card == 4, "the rituals go with the cards")
+    assert(not s2:unsaved(), "after a save nothing is unsaved")
+    assert(#s2:ritual_edits() == 0, "and nothing is written again")
+
+    -- Back to the disc's: the own entry the Save wrote is not the file's any more (it said the
+    -- screen's recipe, and the disc's is what the screen shows now): one write with no body takes it
+    -- away, and after it nothing more is written.
+    s2:set_ritual(4, nil, nil, "disc")
+    local back = s2:ritual_edits()
+    assert(not s2:ritual_changed(4), "as on the disc again")
+    assert(#back == 1 and back[1].card == 4 and back[1].tributes == nil and back[1].result == nil,
+           "the own entry goes: " .. #back .. " writes")
+    local back_writes = {}
+    s2:save(function(folder, name, cards, drops, fusions, equips, rituals)
+        back_writes[#back_writes + 1] = rituals
+        return true
+    end)
+    assert(#back_writes[1] == 1 and back_writes[1][1].tributes == nil, "one entry, with no body")
+    assert(#s2:ritual_edits() == 0, "and nothing more is written")
+
+    -- Taking a ritual away through the screen writes result null.
+    local t = ritualed()
+    t:set_ritual(4, nil, nil, nil)
+    assert(#t:ritual_edits() == 1 and t:ritual_edits()[1].removed, "a removed ritual is written")
+    assert(t:ritual_changed(4), "and the disc's ritual is shown as changed")
+
+    -- The same edit made twice: one entry written, and the list Save wrote is not used up.
+    local u = ritualed()
+    u:set_ritual(4, {2, 3}, nil, 5)
+    u:set_ritual(4, {2, 3}, nil, 5)
+    local same_edits = u:ritual_edits()
+    assert(#same_edits == 1, "the same edit twice is one entry")
+    assert(#u:ritual_edits() == 1, "and the list stays for the next Save")
+    local written = {}
+    u:save(function(folder, name, cards, drops, fusions, equips, rituals)
+        written = rituals
+        return true
+    end)
+    assert(#written == 1, "one entry is handed to the writer")
+    -- Save and open again: the written entry is the file's, so nothing is unsaved.
+    local v = ritualed({rituals = written})
+    assert(not v:unsaved(), "after Save and re-open nothing is unsaved")
+    assert(#v:ritual_edits() == 0, "and ritual_edits is empty")
+
+    -- A ritual the mod ADDED (the disc has none for the card), set back to the disc's: no entry of the
+    -- file answers the card any more, so the row goes (not a phantom one of the disc's recipe).
+    -- Card 5 is no ritual on this test's disc (4 and 3 are).
+    local added = ritualed({rituals = {{card = 5, tributes = {1, 2}, result = 2}}})
+    assert(added:ritual_of(5) and added:ritual_of(5).result == 2, "the mod's own ritual is listed")
+    added:set_ritual(5, nil, nil, "disc")
+    assert(added:ritual_of(5) == nil, "as on the disc: the row of a ritual the disc does not have goes")
+    -- The file's entry is the card's last with only the editor's keys: the own entry, which Save removes --
+    -- a rule with no body, not a take-out after it.
+    local added_writes = {}
+    added:save(function(folder, name, cards, drops, fusions, equips, rituals) added_writes = rituals return true end)
+    assert(#added_writes == 1 and added_writes[1].card == 5 and added_writes[1].removed == nil and
+           added_writes[1].tributes == nil, "the own entry is taken away: " .. #added_writes)
+    assert(added:ritual_of(5) == nil, "after Save the row is still gone")
+
+    -- But an older hand-written entry of the file still adds the ritual (a key the editor does not write
+    -- makes it no own entry): Save keeps it, so the own entry is a take-out after it, and the row shows
+    -- as removed.
+    local older = ritualed({rituals = {{card = 5, tributes = {1, 2}, result = 2},
+                                       {card = 5, tributes = {1}, result = 3, bonus = 1}}})
+    assert(older:ritual_of(5).result == 3, "the last entry of the card is the one shown")
+    older:set_ritual(5, nil, nil, "disc")
+    local older_writes = older:ritual_edits()
+    assert(#older_writes == 1 and older_writes[1].card == 5 and older_writes[1].removed,
+           "an older entry still adds it: the own entry is a take-out: " .. #older_writes)
+    assert(older:ritual_of(5) and older:ritual_of(5).removed, "and the row shows as removed")
+    older:save(function() return true end)
+    assert(older:ritual_of(5) and older:ritual_of(5).removed, "after Save it is still removed")
+    -- Save and re-open: the take-out is the file's (a null result), and the row is still the removed one.
+    local taken = setmetatable({card = 5, result = false}, {__null = {result = true}})
+    local reopened = ritualed({rituals = {{card = 5, tributes = {1}, result = 3, bonus = 1}, taken}})
+    assert(reopened:ritual_of(5) and reopened:ritual_of(5).removed, "re-opened: still removed")
+
+    -- A gated entry is read as it is, but it is never the editor's own: it is a rule under a mod
+    -- setting, and the screen's change is written after it, with no gate (else it would only apply
+    -- while that setting is on).
+    local g = ritualed({settings = {{key = "hard_only"}},
+                        rituals = {{card = 4, tributes = {1, 2, 5}, result = 3, setting = "hard_only"}}})
+    assert(g:ritual_of(4).result == 5 and not g:ritual_of(4).mod, "the gated entry is not the answer shown")
+    assert(g:ritual_note(4) and g:ritual_note(4):find("hard_only"), "but it is noted: " .. tostring(g:ritual_note(4)))
+    g:set_ritual(4, {1, 2, 5}, nil, 3)
+    local gated = g:ritual_edits()
+    assert(#gated == 1 and gated[1].setting == nil and gated[1].value == nil and gated[1].tributes[3] == 5,
+           "the change is an own entry with no gate")
+    assert(g:ritual_note(4) == nil, "and the own entry is the latest: no note")
+
+    -- A requirement object is read as the game reads it (tables.c ritual_requirement): a value the
+    -- game refuses drops its entry, which stays in the file with its warning, as a false result does.
+    local function condition(tribute)
+        return ritualed({rituals = {{card = 4, tributes = {tribute}, result = 3}}})
+    end
+    local ok_condition = condition({type = "Dragon", min_attack = 500, max_attack = 2500})
+    assert(ok_condition:ritual_of(4).result == 3 and #ok_condition:ritual_notes(4) == 0,
+           "a condition the game reads keeps its entry")
+    local too_big = condition({min_attack = 10000})
+    assert(too_big:ritual_of(4).result == 5, "a min_attack past the cards' is dropped: the disc's recipe is shown")
+    assert(#too_big:ritual_notes(4) == 1 and too_big:ritual_notes(4)[1]:find("min_attack"),
+           "and why is noted: " .. table.concat(too_big:ritual_notes(4), "; "))
+    local inverted = condition({min_attack = 2000, max_attack = 1000})
+    assert(#inverted:ritual_notes(4) == 1, "a minimum above its maximum is dropped")
+    local bad_type = condition({type = "Ritual"})
+    assert(#bad_type:ritual_notes(4) == 1, "a type no monster has is dropped")
+    -- 6A: the game matches a type's letters only (cards.c Names_SameLetters), and knows the mod's own.
+    local lower_type = condition({type = "dragon"})
+    assert(#lower_type:ritual_notes(4) == 0 and lower_type:ritual_of(4).result == 3, "a type by its letters")
+    local spaced_type = condition({type = "Winged-Beast"})
+    assert(#spaced_type:ritual_notes(4) == 0 and spaced_type:ritual_of(4).result == 3,
+           "punctuation and space are no part of a type's name")
+    -- The game reads "card_types" as {"types": [{"id":, "name":}]} (cards.c), names only for monster
+    -- type ids (0..19, 24..255).
+    local own_type = ritualed({card_types = {types = {{id = 24, name = "Yokai"}}},
+                               rituals = {{card = 4, tributes = {{type = "yokai"}}, result = 3}}})
+    assert(#own_type:ritual_notes(4) == 0 and own_type:ritual_of(4).result == 3,
+           "a monster type the mod declares: " .. table.concat(own_type:ritual_notes(4), "; "))
+    local not_monster = ritualed({card_types = {types = {{id = 22, name = "Yokai"}}},
+                                  rituals = {{card = 4, tributes = {{type = "yokai"}}, result = 3}}})
+    assert(#not_monster:ritual_notes(4) == 1, "a declared name of a non-monster type id is no monster type")
+    -- A type text the editor cannot resolve gives no type, not the disc's.
+    local unresolved = ritualed({card_types = {types = {{id = 24, name = "Yokai"}}},
+                                 cards = {{replace = 4, type = "Nope"}}})
+    assert(unresolved:type_of(4) == -1, "an unresolved type text is no type: " .. tostring(unresolved:type_of(4)))
+    assert(ritualed({card_types = {types = {{id = 24, name = "Yokai"}}}, cards = {{replace = 4, type = "Yokai"}}}):type_of(4) == 24, "a declared type text is its id, as cards.c type_choice reads it")
+    assert(not unresolved:ritual_plays(4), "so the card plays no ritual")
+    -- 6B: a number as Json_Number reads it (a string in decimal or hex, a boolean) is read, and it is
+    -- never the own entry (the editor writes whole numbers only).
+    local stringed = ritualed({rituals = {{card = 4, tributes = {{min_attack = "1500", max_level = "4"}}, result = 3}}})
+    assert(#stringed:ritual_notes(4) == 0 and stringed:ritual_of(4).result == 3, "numbers in strings are read")
+    assert(not (stringed.ritual_file[1] and stringed.ritual_file[1].own), "but the entry is not the own one")
+    local hexed = ritualed({rituals = {{card = 4, tributes = {{min_attack = "0x10"}}, result = 3}}})
+    assert(#hexed:ritual_notes(4) == 0, "a hex string is a number to Json_Number")
+    local booleaned = ritualed({rituals = {{card = 4, tributes = {{min_attack = true}}, result = 3}}})
+    assert(#booleaned:ritual_notes(4) == 0 and not (booleaned.ritual_file[1] and booleaned.ritual_file[1].own),
+           "a boolean is 1 or 0 to Json_Number, and not the own entry")
+    -- 6E: the count is checked before the tributes are read: six, one unreadable, is still "more than five".
+    local six_entry = {card = 4, tributes = {{}, 1, 2, 3, 4, 5}, result = 3}
+    local six = ritualed({rituals = {six_entry}})
+    assert(#six:ritual_notes(4) == 1 and six:ritual_notes(4)[1]:find("more than five"),
+           "six tributes are dropped for their count: " .. table.concat(six:ritual_notes(4), "; "))
+    local bad_level = condition({min_level = 13})
+    assert(#bad_level:ritual_notes(4) == 1, "a level past 12 is dropped")
+    -- 4: a null in a numeric requirement field is dropped by the game, not 0.
+    local num_null = setmetatable({min_attack = false}, {__null = {min_attack = true}})
+    local dropped_null = condition(num_null)
+    assert(#dropped_null:ritual_notes(4) == 1 and dropped_null:ritual_of(4).result == 5,
+           "a null min_attack is dropped, the disc's recipe shown: " .. #dropped_null:ritual_notes(4))
+    local bad_bool = condition({defense_gt_attack = 1})
+    assert(#bad_bool:ritual_notes(4) == 1, "a defense_gt_attack that is not a boolean is dropped")
+    local no_requirement = condition({})
+    assert(#no_requirement:ritual_notes(4) == 1, "an empty requirement is dropped")
+    -- A key the game does not know is left out of the requirement, the rest of it read: the entry stays.
+    local unknown_key = condition({type = "Dragon", color = 1})
+    assert(#unknown_key:ritual_notes(4) == 0 and unknown_key:ritual_of(4).result == 3,
+           "an unknown key is left out, not the whole entry")
+
+    -- "tributes_from": "field" is the disc's default (tables.c read_rituals: from = FIELD unless
+    -- written): an entry saying it is the disc's answer, so it goes when the recipe is the disc's.
+    local fielded = ritualed({rituals = {{card = 4, tributes = {1, 2, 3}, tributes_from = "field", result = 5}}})
+    assert(fielded:ritual_of(4).result == 5, "the same recipe as the disc's, from the field")
+    assert(#fielded:ritual_edits() == 0, "is no change to write: " .. #fielded:ritual_edits())
+    assert(not fielded:ritual_changed(4), "and is not shown as changed")
+    local handled = ritualed({rituals = {{card = 4, tributes = {1, 2, 3}, tributes_from = "hand", result = 5}}})
+    assert(handled:ritual_changed(4) and #handled:ritual_edits() == 0,
+           "a hand recipe is a change shown, and it is the file's already")
+
+    -- An incomplete recipe (a tribute but no result yet, or a result but no tribute) is the screen's
+    -- change, but Save writes no entry for it: the game needs both. It stays unsaved, and a Save of
+    -- nothing else leaves it on the screen. Completing it writes one entry the game reads.
+    local half = ritualed()
+    half:set_ritual(4, {2, 3}, nil, nil)
+    assert(#half:ritual_edits() == 0, "nothing is written while it has no result: " .. #half:ritual_edits())
+    assert(half:ritual_incomplete() and half:unsaved(), "but it is a change, unsaved")
+    half:save(function() return true end)
+    assert(half:ritual_incomplete() and half:unsaved(), "a Save writes nothing of it, and it stays")
+    local no_tributes = ritualed()
+    no_tributes:set_ritual(4, nil, nil, 5)
+    assert(#no_tributes:ritual_edits() == 0 and no_tributes:unsaved(),
+           "a result with no tribute is not written either, and is unsaved")
+    half:set_ritual(4, {2, 3}, nil, 5)
+    local complete = half:ritual_edits()
+    assert(#complete == 1 and complete[1].card == 4 and complete[1].tributes[1] == 2 and complete[1].result == 5,
+           "both there: one entry, with the tribute and the result")
+    assert(not half:ritual_incomplete(), "and nothing is incomplete any more")
+    -- The entry read back is one the game reads: its keys are the game's.
+    local writes = {}
+    half:save(function(folder, name, cards, drops, fusions, equips, rituals) writes = rituals return true end)
+    assert(#writes == 1 and writes[1].result == 5 and writes[1].tributes[2] == 3, "it is handed to Save whole")
+
+    -- The review's repros (tmp/agy_review2.md, defects 1 and 4): the screen before Save, after Save
+    -- and a freshly opened project show the same rows, notes and warnings, and a second Save writes
+    -- nothing more.
+
+    -- 1A: a mod-added ritual with a gated entry and an own entry, taken out.
+    saved_as_reopened({settings = {{key = "hard_only", type = "bool"}},
+                       rituals = {{card = 5, tributes = {1}, result = 3, setting = "hard_only"},
+                                  {card = 5, tributes = {1, 2}, result = 2}}},
+                      function(g) g:set_ritual(5, nil, nil, nil) end,
+                      "1A a mod-added ritual with a gated entry, taken out")
+    -- 1A again, with no gated entry: the row of a ritual only the mod has goes.
+    saved_as_reopened({rituals = {{card = 5, tributes = {1, 2}, result = 2}}},
+                      function(g) g:set_ritual(5, nil, nil, nil) end,
+                      "1A a mod-added ritual, taken out")
+    -- 1B: a disc ritual whose card the mod makes no Ritual, edited.
+    saved_as_reopened({cards = {{replace = 4, type = "Dragon"}}},
+                      function(g) g:set_ritual(4, {1, 1, 1}, nil, 2) end,
+                      "1B a disc ritual whose card is no Ritual, edited")
+    -- 4A: a mod-added [gated, own] ritual, As on the disc.
+    saved_as_reopened({settings = {{key = "hard_only", type = "bool"}},
+                       rituals = {{card = 5, tributes = {1}, result = 3, setting = "hard_only"},
+                                  {card = 5, tributes = {2, 3}, result = 6}}},
+                      function(g) g:set_ritual(5, nil, nil, "disc") end,
+                      "4A a mod-added [gated, own] ritual, As on the disc")
+    -- 4B: a disc ritual [gated, own], As on the disc.
+    saved_as_reopened({settings = {{key = "hard_only", type = "bool"}},
+                       rituals = {{card = 4, tributes = {1, 2, 3}, result = 6, setting = "hard_only"},
+                                  {card = 4, tributes = {5, 2, 3}, result = 1}}},
+                      function(g) g:set_ritual(4, nil, nil, "disc") end,
+                      "4B a disc ritual [gated, own], As on the disc")
+    -- 4C1: a gated-only row, taken out: the gated rule is untouched, so nothing changes and the row stays.
+    saved_as_reopened({settings = {{key = "hard_only", type = "bool"}},
+                       rituals = {{card = 5, tributes = {1}, result = 3, setting = "hard_only"}}},
+                      function(g) g:set_ritual(5, nil, nil, nil) end,
+                      "4C1 a gated-only row, taken out")
+    -- 4C2: a gated entry of a disc ritual, its result picked and then put back to the disc's.
+    saved_as_reopened({settings = {{key = "hard_only", type = "bool"}},
+                       rituals = {{card = 4, tributes = {1, 2, 3}, result = 6, setting = "hard_only"}}},
+                      function(g)
+                          g:set_ritual(4, {1, 2, 3}, nil, 5)
+                          g:set_ritual(4, {1, 2, 3}, nil, 5)
+                      end,
+                      "4C2 a gated disc entry, its result put back to the disc's")
+
+    -- 2: a tribute's "defense_gt_attack": null -- the game wants a JSON bool there and drops the
+    -- entry -- so the entry is never the editor's own -- and the card is locked (the editor cannot
+    -- read it): nothing is written for it, and the hand-written entry stays as it is.
+    local def_null = setmetatable({defense_gt_attack = false}, {__null = {defense_gt_attack = true}})
+    local defended = ritualed({rituals = {{card = 4, tributes = {def_null}, result = 3}}})
+    assert(#defended:ritual_notes(4) == 1, "a null defense_gt_attack is dropped, with why: " .. #defended:ritual_notes(4))
+    assert(not (defended.ritual_file[1] and defended.ritual_file[1].own), "and it is not the editor's own entry")
+    assert(defended:ritual_of(4).locked == "entry", "the card is locked")
+    defended:set_ritual(4, {1, 2, 3}, nil, 6)
+    assert(#defended:ritual_edits() == 0, "and nothing is written for it: " .. #defended:ritual_edits())
+    local kept_null = defended.ritual_items[1].tributes[1]
+    assert(kept_null.defense_gt_attack == false and getmetatable(kept_null).__null.defense_gt_attack,
+           "the hand-written entry is kept as it was, its null too")
+
+    -- 3: a pending ritual change of a card no longer played as a ritual (its type changed on the Cards
+    -- tab) is not written, does not block Save as incomplete and is not shown -- but it is kept, so
+    -- giving the card its type back brings the change back.
+    local away = ritualed()
+    away:set_ritual(4, {1, 1, 1}, nil, 2)
+    assert(#away:ritual_edits() == 1 and away:ritual_of(4).result == 2, "the change is pending")
+    away:set(4, "type", 0)
+    assert(#away:ritual_edits() == 0, "a card no longer a ritual writes nothing: " .. #away:ritual_edits())
+    assert(not away:ritual_incomplete(), "and it is no incomplete change blocking Save")
+    assert(away:ritual_of(4) == nil or away:ritual_of(4).result ~= 2, "nor is it shown")
+    assert(not away:ritual_unsaved(), "and nothing of it is unsaved")
+    away:set(4, "type", 22)
+    assert(#away:ritual_edits() == 1 and away:ritual_of(4).result == 2, "the type back: the change is back")
+    -- The incomplete variant: the same, and the card's own half recipe is kept too.
+    local half_away = ritualed()
+    half_away:set_ritual(4, {2, 3}, nil, nil)
+    assert(half_away:ritual_incomplete(), "the half recipe is incomplete")
+    half_away:set(4, "type", 0)
+    assert(not half_away:ritual_incomplete(), "a card no longer a ritual blocks no Save")
+    assert(half_away:ritual_incomplete_text() == nil, "and nothing is said of it: " .. tostring(half_away:ritual_incomplete_text()))
+    half_away:set(4, "type", 22)
+    assert(half_away:ritual_incomplete(), "the type back: the half recipe is back")
+
+    -- A LOCKED card takes no edit: set_ritual refuses it (returns false) and records nothing, so no
+    -- half recipe of it can keep Save blocked for ever, nor show as a row's answer.
+    local locked = ritualed({rituals = {{card = 4, tributes = {1}, result = "other_mod:card:1"}}})
+    assert(locked:ritual_of(4) and locked:ritual_of(4).locked, "the card is locked")
+    assert(locked:set_ritual(4, {2, 3}, nil, nil) == false, "set_ritual refuses a locked card")
+    assert(#locked.ritual_screen == 0, "and records nothing: " .. #locked.ritual_screen)
+    assert(not locked:ritual_incomplete(), "so nothing of it is incomplete")
+    assert(locked:ritual_incomplete_text() == nil, "nor said of it: " .. tostring(locked:ritual_incomplete_text()))
+
+    -- 1 (speed): the last entry of each card is found in one pass, not by scanning forward for each
+    -- entry -- and a letter typed on the Cards tab reads the rituals not again. No time limit here:
+    -- the work is counted (a pass over a long list is a few reads of it, not one per entry).
+    local many_entries, count = {}, 400
+    for i = 1, count do many_entries[i] = {card = (i % 2 == 0) and 3 or 4, tributes = {1}, result = 2} end
+    local big = ritualed({rituals = many_entries})
+    local looked = 0
+    local number_of = big.number_of
+    big.number_of = function(self, value) looked = looked + 1 return number_of(self, value) end
+    local file = big:ritual_list(many_entries)
+    assert(#file.file == count, "every entry is read: " .. #file.file)
+    assert(looked <= 8 * count,
+           "the last entry of each card is found in one pass: " .. looked .. " lookups for " .. count)
+    -- One letter typed in a card's name: its type and effect are as they were, so the rituals are
+    -- not read again; a type changed is.
+    local typed = ritualed()
+    typed:ritual_rows()
+    local rereads = 0
+    local read_rituals = typed.read_rituals
+    typed.read_rituals = function(self, ...) rereads = rereads + 1 return read_rituals(self, ...) end
+    typed:set(1, "name", "Blue-eyes White Dragok")
+    assert(rereads == 0, "a name typed reads no ritual again: " .. rereads)
+    typed:set(1, "type", 22)
+    assert(rereads == 1, "a type changed reads the rituals again: " .. rereads)
+end
 
 local function decks_tests()
     local p = pooled({decks = {all = {[1] = 512}, ["SIMON MURAN"] = {[2] = 512, [1] = 0}}})
@@ -703,7 +1392,7 @@ local function equip_tests()
     assert(s:equip_changed(4, 6), "a new pair is a change")
     assert(s:unsaved(), "and unsaved")
     local writes = {}
-    s:save(function(folder, name, cards, drops, fusions, equips)
+    s:save(function(folder, name, cards, drops, fusions, equips, rituals)
         writes[#writes + 1] = {folder, name, cards, drops, fusions, equips}
         return true
     end)
@@ -717,14 +1406,14 @@ local function equip_tests()
     -- Save: the own entry's add of 6 is overridden by the screen, and without that entry the disc already says 6
     -- does not fit, so the pair is dropped: the own entry is emptied and taken away (defect 3).
     local s_writes = {}
-    s:save(function(folder, name, cards, drops, fusions, equips) s_writes[#s_writes + 1] = equips return true end)
+    s:save(function(folder, name, cards, drops, fusions, equips, rituals) s_writes[#s_writes + 1] = equips return true end)
     assert(#s_writes[1] == 1 and s_writes[1][1].card == 4 and #s_writes[1][1].add == 0 and
            #s_writes[1][1].remove == 0, "the pair dropped from the editor's entry")
     assert(not s:equip_changed(4, 6), "the entry written is the file's")
     assert(#s:equip_edits() == 0, "and nothing more is written for it")
     assert(s:written_equip(4) == nil, "the emptied own entry is gone from the file")
     local s_again = {}
-    s:save(function(folder, name, cards, drops, fusions, equips) s_again[#s_again + 1] = equips return true end)
+    s:save(function(folder, name, cards, drops, fusions, equips, rituals) s_again[#s_again + 1] = equips return true end)
     assert(#s_again[1] == 0, "a second Save writes the same file: nothing")
 
     -- The own entry shrinks but stays: it holds two pairs, and one is taken back to the disc's.
@@ -952,7 +1641,7 @@ local function equip_tests()
     local twice = equipped({equips = {{card = 4, add = {6}}}})
     local writes = {}
     local function save_twice()
-        twice:save(function(folder, name, cards, drops, fusions, equips)
+        twice:save(function(folder, name, cards, drops, fusions, equips, rituals)
             writes[#writes + 1] = equips
             return true
         end)
@@ -1268,7 +1957,7 @@ local function equip_tests()
            #both_edits[1].remove == 1 and both_edits[1].remove[1] == 7,
            "the add of 6 and the remove of 7, which reads it: " .. #both_edits .. " entries")
     local both_writes = {}
-    both:save(function(folder, name, cards, drops, fusions, equips)
+    both:save(function(folder, name, cards, drops, fusions, equips, rituals)
         both_writes[#both_writes + 1] = equips
         return true
     end)
@@ -1286,7 +1975,7 @@ local function equip_tests()
     cycle:set_equip(1, 4, true)
     cycle:set_equip(2, 4, true)
     local cycle_writes = {}
-    cycle:save(function(folder, name, cards, drops, fusions, equips)
+    cycle:save(function(folder, name, cards, drops, fusions, equips, rituals)
         cycle_writes[#cycle_writes + 1] = equips
         return true
     end)
@@ -1305,7 +1994,7 @@ local function equip_tests()
     ids_cycle:set_equip(3, 6, true)
     ids_cycle:set_equip(6, 6, false)
     local ids_writes = {}
-    ids_cycle:save(function(folder, name, cards, drops, fusions, equips)
+    ids_cycle:save(function(folder, name, cards, drops, fusions, equips, rituals)
         ids_writes[#ids_writes + 1] = equips
         return true
     end)
@@ -1344,7 +2033,7 @@ local function equip_tests()
     assert(same_answers(shown, answers(equipped({cards = three_cards(), equips = three:equip_projected()}, three_kinds))),
            "the screen shows the file's answer before Save")
     local three_writes = {}
-    three:save(function(folder, name, cards, drops, fusions, equips)
+    three:save(function(folder, name, cards, drops, fusions, equips, rituals)
         three_writes[#three_writes + 1] = equips
         return true
     end)
@@ -1362,7 +2051,7 @@ local function equip_tests()
         each:set_equip(2, 1, false)
         each:set_equip(3, 1, false)
         local writes = {}
-        each:save(function(folder, name, cards, drops, fusions, equips)
+        each:save(function(folder, name, cards, drops, fusions, equips, rituals)
             writes[#writes + 1] = equips
             return true
         end)
@@ -1388,7 +2077,7 @@ local function equip_tests()
     late:set_equip(1, 4, nil)
     late:set(1, "type", Names.equip_type)
     local late_writes = {}
-    late:save(function(folder, name, cards, drops, fusions, equips)
+    late:save(function(folder, name, cards, drops, fusions, equips, rituals)
         late_writes[#late_writes + 1] = equips
         return true
     end)
@@ -1398,7 +2087,9 @@ end
 
 for _, test in ipairs({test1, test2, test3, test4, test5, test6, test7, test8, test9}) do test() end
 if pools_path then drops_tests() decks_tests() end
-if fusion_path then fusion_tests() end
+if fusion_path then fusion_tests() ritual_tests() ritual_merge_tests() ritual_effect_tests() ritual_unread_tests() ritual_retype_tests() end
+-- The Rituals tab against the game's reading, over random mods (tests/pc/editor_ritual_random_test.lua).
+if fusion_path and ritual_random_path then dofile(ritual_random_path)(Project, Names) end
 if equip_path then equip_tests() end
 print("editor project: ok")
 -- The random comparison, in this same run (dofile: same folder). It finds its file by this one's.
