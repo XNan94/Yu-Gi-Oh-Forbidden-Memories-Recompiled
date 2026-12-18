@@ -1205,8 +1205,11 @@ void Platform_Screenshot(int window_image)
     if ((!renderer && !use_gl) || !picture_pixels) return;
     if (window_image) {
         /* Taken by the next show(), before its swap or present: after a
-         * present the renderer's back buffer holds nothing defined. */
+         * present the renderer's back buffer holds nothing defined. A panel
+         * pauses the game, so nothing else would paint that frame: the menu
+         * is marked dirty and the paused pump repaints and presents it. */
         window_shot_pending = 1;
+        menu_dirty = 1;
         return;
     }
     if (pass_shown.valid) {
