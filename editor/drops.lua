@@ -41,7 +41,9 @@ return function(app, kind)
 
         -- A deck is one pool, so its buttons are only where the drops have several; the warning of a deck the
         -- game would keep as it was goes in their place.
-        local fixed = decks and app.project:deck_read_only(opponent)
+        local lock = app.project:pool_lock(opponent, pool)
+        local fixed = lock ~= nil or decks and app.project:deck_read_only(opponent)
+        if fixed then adding = false end -- no card is added to a pool that is only shown
         -- A fixed deck written down but not used by the game: the screen says so, and why.
         local why = decks and not fixed and app.project:fixed_why(opponent) or nil
         if not (decks and #POOLS == 1) then
@@ -54,13 +56,13 @@ return function(app, kind)
                 end
             end)
         else
-            if fixed then
+            if fixed and not lock then
                 line({}, function()
                     w:label(x, y, room, "This deck is fixed by the mod: 40 cards written down, so it is shown only.",
                             app.colors.muted)
                 end)
                 line({}, function() w:label(x, y, room, "a fixed deck: edit it in mod.json", app.colors.muted) end)
-            else
+            elseif not lock then
                 line({}, function()
                     if why then
                         w:label(x, y, room, "The fixed deck is not used: " .. why .. "; the deck below is.",
@@ -71,6 +73,7 @@ return function(app, kind)
                 end)
             end
         end
+        if lock then line({}, function() w:label(x, y, room, lock, app.colors.muted) end) end
         if adding then
             line({search = true}, function()
                 local tag = ui.text_width("Search") + 8 * u
@@ -113,7 +116,7 @@ return function(app, kind)
                     local card = cards[i]
                     local weight = weight_of(card)
                     -- A fixed deck's counts are copies of the whole deck: no chance of a draw is weighed there.
-                    local right = fixed and tostring(weight) or string.format("%d  %.1f%%", weight, weight * 100 / 2048)
+                    local right = decks and app.project:fixed_used(opponent) and tostring(weight) or string.format("%d  %.1f%%", weight, weight * 100 / 2048)
                     return string.format("%03d  %s", card, app.project:disc(card).name), right
                 end, chosen and at[chosen])
             end
@@ -134,16 +137,20 @@ return function(app, kind)
     function screen.draw(top, width, height)
         local gap = 12 * ui.unit
         local left = width * 2 // 5
-        w:list("opponents", gap, top, left - gap, height - top - gap, app.project:opponents(), function(i)
-            return app.project:opponent_name(i), app.project:opponent_changed(i) and "changed" or nil
-        end, opponent)
+        -- The stock opponents, then the duelists this mod adds.
+        local list, at = app.project:opponent_list(), nil
+        for i, each in ipairs(list) do if each == opponent then at = i end end
+        if not at then opponent, chosen, adding, typed, at = 1, nil, false, {}, 1 end -- the one it was is gone
+        w:list("opponents", gap, top, left - gap, height - top - gap, #list, function(i)
+            return app.project:opponent_name(list[i]), app.project:opponent_changed(list[i]) and "changed" or nil
+        end, at)
         draw_lines(left + 2 * gap, top, width - left - 3 * gap, height, gap)
     end
 
     function screen.act(action)
         local key, id = action.id, action.id
         if key == "opponents" and action.row then
-            opponent, chosen, typed = action.row, nil, {}
+            opponent, chosen, typed = app.project:opponent_list()[action.row] or opponent, nil, {}
         elseif key == "drops" and action.row then
             local cards = app.project:pool_cards(opponent, pool)
             chosen, typed = cards[action.row], {}

@@ -130,15 +130,18 @@ return function(app)
             end
             y = y + w.row
             if not row.refused then
-                -- A duelist plays with its base's deck and drops, which the editor does not edit here:
-                -- they are written in mod.json under the key the game knows it by, "<mod>:<id>"
-                -- (duelists.c read_one_duelist). An entry without an id has no key of its own.
+                -- A duelist plays with its base's deck and drops until they are edited, under the key the game
+                -- knows it by, "<mod>:<id>" (duelists.c read_one_duelist). An entry without an id has none.
                 if row.positional then
                     w:label(x, y, room, "No id of its own: give it an id to name its deck and drops", app.colors.muted)
+                elseif row.kind == "copy" and not app.project:added_row(app.project:mod_id() .. ":" .. row.identity) then
+                    w:label(x, y, room, "The game has no place or name for a deck and drops of its own", app.colors.muted)
+                elseif row.kind == "copy" then
+                    w:label(x, y, room, "Its deck and drops start as its base's: they are in the Decks and Drops tabs",
+                            app.colors.muted)
                 else
-                    w:label(x, y, room, string.format(
-                        "It plays with its base's deck and drops: edit them in mod.json under \"%s:%s\" for now",
-                        app.project:mod_id(), tostring(row.identity)), app.colors.muted)
+                    w:label(x, y, room, "Its deck and drops are its stock duelist's, in the Decks and Drops tabs",
+                            app.colors.muted)
                 end
                 y = y + w.row
             end
@@ -182,18 +185,22 @@ return function(app)
                 local at = row_at(list, selected)
                 local row = at and list[at]
                 if row and named_at(list, row.identity) == at and not row.locked then
-                    if app.project:set_duelist_name(row.identity, action.text ~= "" and action.text or nil) then
+                    local renamed, why = app.project:set_duelist_name(row.identity, action.text ~= "" and action.text or nil)
+                    if renamed then
                         name_why = nil
                     else
                         -- The C refuses it (32 bytes or more: collect_duelists), so the screen says so.
-                        name_why = string.format("A name is under %d bytes", app.project.DUELIST_NAME_MAX)
+                        name_why = why or string.format("A name is under %d bytes", app.project.DUELIST_NAME_MAX)
                     end
                 end
             end
         elseif key == "remove" and selected then
             local at = row_at(list, selected)
             local row = at and list[at]
-            if row and app.project:remove_duelist(row.identity) then selected, name_why = nil, nil end
+            if row then
+                local removed, why = app.project:remove_duelist(row.identity)
+                if removed then selected, name_why = nil, nil else name_why = why end
+            end
         elseif key == "add" then
             -- A fresh panel: what was typed for a last try is not carried into this one.
             adding, add_why, add_search, add_id, add_name = true, nil, "", "", ""
@@ -219,13 +226,14 @@ return function(app)
                 end
             end
             if not add_why then
-                if app.project:add_duelist(add_base, add_id, add_name ~= "" and add_name or nil) then
+                local added, why = app.project:add_duelist(add_base, add_id, add_name ~= "" and add_name or nil)
+                if added then
                     add_id, add_name, adding = "", "", false
                 elseif add_name ~= "" and #add_name >= app.project.DUELIST_NAME_MAX then
                     -- The C refuses it (32 bytes or more: collect_duelists), so the panel says so.
                     add_why = string.format("A name is under %d bytes", app.project.DUELIST_NAME_MAX)
                 else
-                    add_why = "It could not be added"
+                    add_why = why or "It could not be added"
                 end
             end
         end

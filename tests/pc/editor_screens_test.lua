@@ -88,7 +88,7 @@ function project.save(name, title, changed, drops, fusions, equips, rituals, due
         by_opponent[edit.opponent] = by_opponent[edit.opponent] or {}
         by_opponent[edit.opponent][edit.pool] = edit.body
     end
-    saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = by_opponent, fusions = fusions,
+    saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = by_opponent, list = drops, fusions = fusions,
                         equips = equips, rituals = rituals, duelists = duelists}
     return true
 end
@@ -875,10 +875,8 @@ check("8s. a duelist is added through the screen, and a taken id is refused ther
     type("Mine")
     press("Add")
     assert(has("mine  Mine"), "the entry is listed")
-    -- An added duelist plays with its base's deck and drops, which the tab does not edit.
     press("mine  Mine")
-    assert(has_part('edit them in mod.json under "old:mine" for now'),
-           "the added duelist says where its deck and drops are edited")
+    assert(has_part("they are in the Decks and Drops tabs"), "the added duelist says where its deck and drops are edited")
     press("Save")
     local edits = saved[1].duelists
     local added
@@ -901,7 +899,7 @@ check("8s. a duelist is added through the screen, and a taken id is refused ther
     assert(not starts("  "), "nothing added")
 end)
 
-check("8u. every copy row with an id says where its deck and drops are edited, by the mod's id", function()
+check("8u. every row with an id says where its deck and drops are edited, and they are listed there", function()
     -- The mod.json's "id" is what the game names a duelist's identity with (duelists.c read_one_duelist:
     -- "<mod>:<key>"), not the folder: here the folder is "old" and the id "renamed-mod".
     start({mods = {{name = "Old", folder = "old"}},
@@ -913,13 +911,48 @@ check("8u. every copy row with an id says where its deck and drops are edited, b
     press("Old")
     press("Duelists")
     press("a  Simon Muran")
-    assert(has_part('edit them in mod.json under "renamed-mod:a" for now'),
+    assert(has_part("they are in the Decks and Drops tabs"),
            "a file entry, not added, says where its deck and drops are edited")
     press("r  Teana")
-    assert(has_part('edit them in mod.json under "renamed-mod:r" for now'), "a replacement too")
+    assert(has_part("its stock duelist's, in the Decks and Drops tabs"), "a replacement says whose they are")
     press("#2  Simon Muran")
-    assert(not has_part("edit them in mod.json"), "an entry without an id has no key to edit")
+    assert(not has_part("Decks and Drops tabs"), "an entry without an id has no pools of its own to edit")
     assert(has_part("give it an id"), "it says to give it one")
+end)
+
+check("8w. a duelist the mod adds is in the Drops and Decks tabs, and its edits go under its identity", function()
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {id = "renamed-mod", name = "Old",
+                               duelists = {{id = "a", copy = "Simon Muran", name = "Dark Simon"}, {copy = "1"}}}}})
+    press("Old")
+    press("Drops")
+    assert(has("Dark Simon"), "it is listed after the stock ones")
+    press("Dark Simon")
+    press("Add a card")
+    press("A name or number")
+    type("20")
+    press("020  Card 20")
+    press("Save")
+    assert(#saved == 1 and saved[1].list and #saved[1].list == 1, "one pool is written")
+    local edit = saved[1].list[1]
+    assert(edit.name == "renamed-mod:a" and edit.pool == "pow" and #edit.own == 0, "under its identity")
+end)
+
+check("8x. drops under a name another mod may take are shown, and say where they are", function()
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", duelists = {{id = "a", copy = "Simon Muran", name = "Dark Simon"}},
+                               drops = {["Dark Simon"] = {pow = {["20"] = 2048}}}}}})
+    press("Old")
+    press("Drops")
+    press("Add a card")
+    press("Dark Simon")
+    assert(has_part('mod.json has drops under "Dark Simon"'), "it says under what name")
+    assert(not has("Add a card") and not has("Take out") and not has("Cancel"), "and they are not edited here")
+    press("B/C/D")
+    assert(not has("Add a card"), "nor its other pools, which would go in that entry")
+    press("Decks")
+    press("Dark Simon")
+    assert(has("Add a card"), "its deck is")
 end)
 
 check("8v. the name note goes with the row it is about, and the Add panel says a name too long", function()

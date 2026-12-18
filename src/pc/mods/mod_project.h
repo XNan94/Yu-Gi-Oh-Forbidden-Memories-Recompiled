@@ -14,7 +14,7 @@ extern const char *const ModProject_Fields[];   /* "name", "description", "attac
                                                    "attribute", "level", "stars" */
 
 /* One opponent's pool the editor changed: the edit's whole text, "{}" to take it away. `key` is "drops" or "decks",
- * `duelist` the opponent's stock name, `pool` "pow", "bcd" or "tec", and NULL in "decks", whose body is the duelist's
+ * `duelist` the opponent's stock name, or the identity of one the mod adds ("<mod>:<id>"), `pool` "pow", "bcd" or "tec", and NULL in "decks", whose body is the duelist's
  * value itself. `own` are the names the opponent's own entries have in the file (none: an entry under `duelist` is
  * added), and `also` those of the others' entries that reach it too ("all"), which the edit is to come after. The
  * script decides whose an entry is; C looks for these texts and no others. Every edit of one opponent in one table
