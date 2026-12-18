@@ -56,6 +56,8 @@ int PresentPass_InitCore(void) { return 0; }
 int PresentPass_InitEs(void) { return 0; }
 void PresentPass_Lost(void) {}
 void PresentPass_TextureSize(int w, int h) { (void)w; (void)h; }
+UNUSED_GAME_FUNCTION(Cards_OnScreenAt)
+UNUSED_GAME_FUNCTION(Recorder_PlayingReplay)
 UNUSED_GAME_FUNCTION(ModsWindow_Event)
 UNUSED_GAME_FUNCTION(ModsWindow_Redraws)
 UNUSED_GAME_FUNCTION(ModsWindow_RequestClose)
