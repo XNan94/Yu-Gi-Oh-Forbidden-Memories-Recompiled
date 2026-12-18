@@ -158,6 +158,12 @@ function Pools.edit_for(retail, edited, deck)
             end
         end
     end
+    if next(listed) == nil then
+        -- Scaling alone would do, but an edit that lists no card is none to the game (tables.c read_pool): one is listed.
+        local first
+        for cid in pairs(edited) do if not first or cid < first then first = cid end end
+        if first then listed[first] = edited[first] end
+    end
     for _ = 1, 8 do
         if count(listed) >= count(best) then break end
         local result = Pools.apply(retail, listed, false, deck)

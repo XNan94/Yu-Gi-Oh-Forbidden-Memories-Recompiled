@@ -146,8 +146,23 @@ const unsigned short *DiscPools_Row(int duelist, int pool)
     return row;
 }
 
-int Duelists_Named(const char *name) { return strcmp(name, "Simon Muran") == 0 ? 1 : -1; }
-const char *Duelists_Name(int duelist) { return duelist == 1 ? "Simon Muran" : "?"; }
+/* The running game's list, as the real one answers (duelists.c): a mod's duelist "my-mod:dark"
+ * was added as a copy of Simon Muran with no name of its own, so it shows its base's; and stock
+ * Teana was renamed "Dark Teana" by a mod, while the disc's name still answers to Duelists_Named. */
+int Duelists_Named(const char *name)
+{
+    if (!name) return -1;
+    if (strcmp(name, "my-mod:dark") == 0) return 41;
+    if (strcmp(name, "Simon Muran") == 0) return 1;
+    if (strcmp(name, "Teana") == 0 || strcmp(name, "Dark Teana") == 0) return 2;
+    return -1;
+}
+const char *Duelists_Name(int duelist)
+{
+    if (duelist == 41) return "Simon Muran"; /* a copy of 1, unnamed: its base's name */
+    if (duelist == 2) return "Dark Teana";   /* renamed by a mod */
+    return duelist == 1 ? "Simon Muran" : "?";
+}
 /* 0 is no opponent, 1 to 39 the opponents (disc_pools.h DUELISTS is 39). */
 const char *const Tables_DuelistNames[TABLES_DUELIST_COUNT] = { [1] = "Simon Muran", [2] = "Teana" };
 
@@ -433,6 +448,64 @@ static int duel_session(int argc, char **argv, const char *what, const char *pat
              "    assert(not p:unsaved(), what .. ': nothing is unsaved after it')\n"
              "end\n"
              "%s", argv[1], body);
+    return run_script(what, script);
+}
+
+/* Runs `body` on a mod.json written from `manifest`, with `open`, `names_of`, `count_of` and `same` in scope:
+ * the drops/decks writer through the editor's own Lua (Project), yfm.project.save and ModProject_Merge.
+ * `open()` reads the mod `id` from the file; `names_of(t)` is an object's member names in the file's order, a
+ * repeated name each time it is written; `count_of(t, name)` how many times; `same(a, b)` a deep compare. */
+static int pool_session(int argc, char **argv, const char *what, const char *path, const char *manifest,
+                        const char *id, const char *body)
+{
+    char script[16384];
+    (void)argc;
+    write_file(path, manifest);
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local id = '%s'\n"
+             "local function open()\n"
+             "    return Project.new(yfm.cards, Names, id, 'Test', yfm.project.read(id), pools)\n"
+             "end\n"
+             "-- An object's member names in the file's order (a repeated name each time it is written).\n"
+             "local function names_of(t)\n"
+             "    local out, meta = {}, getmetatable(t)\n"
+             "    for _, name in ipairs(type(meta) == 'table' and meta.__order or {}) do out[#out + 1] = name end\n"
+             "    return table.concat(out, ',')\n"
+             "end\n"
+             "-- How many members of an object have a name.\n"
+             "local function count_of(t, name)\n"
+             "    local n = 0\n"
+             "    for _, each in ipairs(type(getmetatable(t)) == 'table' and getmetatable(t).__order or {}) do\n"
+             "        if each == name then n = n + 1 end\n"
+             "    end\n"
+             "    return n\n"
+             "end\n"
+             "-- A value as text (an object's members sorted, as dump in the other scripts).\n"
+             "local function dump(t)\n"
+             "    if type(t) ~= 'table' then return tostring(t) end\n"
+             "    local names = {}\n"
+             "    for name in pairs(t) do names[#names + 1] = name end\n"
+             "    table.sort(names, function(a, b) return tostring(a) < tostring(b) end)\n"
+             "    local parts = {}\n"
+             "    for _, name in ipairs(names) do parts[#parts + 1] = tostring(name) .. '=' .. dump(t[name]) end\n"
+             "    return '{' .. table.concat(parts, ',') .. '}'\n"
+             "end\n"
+             "-- Two values the same: every member, by name, however deep.\n"
+             "local function same(a, b)\n"
+             "    if type(a) ~= type(b) then return false end\n"
+             "    if type(a) ~= 'table' then return a == b end\n"
+             "    for k, v in pairs(a) do if not same(v, b[k]) then return false end end\n"
+             "    for k in pairs(b) do if a[k] == nil then return false end end\n"
+             "    return true\n"
+             "end\n"
+             "%s", argv[1], id, body);
     return run_script(what, script);
 }
 
@@ -1948,6 +2021,323 @@ int main(int argc, char **argv)
     EditorData_Install(L);
     if (luaL_dostring(L, script) != LUA_OK) fail("the editor's Save of a deck", lua_tostring(L, -1));
     lua_close(L);
+
+    /* --- drops: a name the running game also gives another duelist ------------ */
+    /* "my-mod:dark" is a mod's unnamed copy of Simon Muran (the game shows Simon Muran's name for
+     * it), and the file has drops for it, as the Duelists tab tells modders to write them. Editing
+     * STOCK Simon Muran's drops must not write into that entry. */
+    {
+        char pool_folder[4096], pool_path[4096];
+        snprintf(pool_folder, sizeof pool_folder, "%.4000s/pool-mod", mods);
+        snprintf(pool_path, sizeof pool_path, "%.4000s/mod.json", pool_folder);
+        remove(pool_path);
+        mkdir(pool_folder, 0777);
+        if (pool_session(argc, argv, "drops: a mod's unnamed copy is not the stock duelist", pool_path,
+                         "{\n"
+                         "    \"id\": \"pool-mod\",\n"
+                         "    \"name\": \"Pool\",\n"
+                         "    \"drops\": {\n"
+                         "        \"my-mod:dark\": {\"pow\": {\"3\": 100}},\n"
+                         "        \"Simon Muran\": {\"pow\": {\"4\": 200}}\n"
+                         "    }\n"
+                         "}\n",
+                         "pool-mod",
+                         "local p = open()\n"
+                         "p:set_weight(1, 'pow', 5, 300)\n"
+                         "assert(p:save(yfm.project.save), 'the save writes')\n"
+                         "local again = yfm.project.read('pool-mod')\n"
+                         "assert(same(again.drops['my-mod:dark'], {pow = {['3'] = 100}}),\n"
+                         "       'the mod duelist entry is the file: ' .. names_of(again.drops['my-mod:dark']))\n"
+                         "local stock = again.drops['Simon Muran']\n"
+                         "assert(count_of(again.drops, 'Simon Muran') == 1, 'one stock entry: ' .. names_of(again.drops))\n"
+                         "assert(stock and stock.pow['Card 5'] == 300, 'the stock entry has the edit: ' .. names_of(stock or {}))\n"
+                         "local q = open()\n"
+                         "assert(q:pool(1, 'pow')[5] == 300, 're-opened: the edit is shown')\n")) {
+            /* nothing else: the script's asserts are the checks */
+        }
+    }
+
+    /* --- duelists: a renamed stock duelist keeps its own entry ----------------- */
+    {
+        char pool_folder[4096], pool_path[4096];
+        snprintf(pool_folder, sizeof pool_folder, "%.4000s/rename-mod", mods);
+        snprintf(pool_path, sizeof pool_path, "%.4000s/mod.json", pool_folder);
+        remove(pool_path);
+        mkdir(pool_folder, 0777);
+        if (pool_session(argc, argv, "drops: a renamed stock duelist keeps its own entry", pool_path,
+                         "{\n"
+                         "    \"id\": \"rename-mod\",\n"
+                         "    \"name\": \"Rename\",\n"
+                         "    \"drops\": {\"Teana\": {\"pow\": {\"3\": 100}}}\n"
+                         "}\n",
+                         "rename-mod",
+                         "local p = open()\n"
+                         "p:set_weight(2, 'pow', 4, 200)\n"
+                         "assert(p:save(yfm.project.save), 'the save writes')\n"
+                         "local again = yfm.project.read('rename-mod')\n"
+                         "assert(count_of(again.drops, 'Teana') == 1, 'one entry, not a second one: ' .. names_of(again.drops))\n"
+                         "assert(count_of(again.drops.Teana.pow, 'Card 4') == 1,\n"
+                         "       'the file entry is still there: ' .. names_of(again.drops.Teana.pow))\n"
+                         "local q = open()\n"
+                         "assert(q:pool(2, 'pow')[4] == 200 and q:pool(2, 'pow')[3] == 1848,\n"
+                         "       're-opened: the edit is shown, over what the file had')\n"
+                         "assert(count_of(q.drop_pools, '2/pow') == 0, 'and it is the file\\'s, not written again')\n")) {
+            /* nothing else: the script's asserts are the checks */
+        }
+    }
+
+    /* --- drops: one entry per duelist, not one per edited pool ----------------- */
+    /* Simon Muran is not in the file: pow, bcd and tec in one Save are one entry, not three. */
+    {
+        char pool_folder[4096], pool_path[4096];
+        snprintf(pool_folder, sizeof pool_folder, "%.4000s/once-mod", mods);
+        snprintf(pool_path, sizeof pool_path, "%.4000s/mod.json", pool_folder);
+        remove(pool_path);
+        mkdir(pool_folder, 0777);
+        if (pool_session(argc, argv, "drops: three pools of a duelist not in the file are one entry", pool_path,
+                         "{\n    \"id\": \"once-mod\",\n    \"name\": \"Once\",\n    \"drops\": {\"Teana\": {\"pow\": {\"3\": 100}}}\n}\n",
+                         "once-mod",
+                         "local p = open()\n"
+                         "p:set_weight(1, 'pow', 3, 300)\n"
+                         "p:set_weight(1, 'bcd', 3, 300)\n"
+                         "p:set_weight(1, 'tec', 3, 300)\n"
+                         "assert(p:save(yfm.project.save), 'the save writes')\n"
+                         "local again = yfm.project.read('once-mod')\n"
+                         "assert(count_of(again.drops, 'Simon Muran') == 1,\n"
+                         "       'one entry of Simon Muran: ' .. names_of(again.drops))\n"
+                         "local mine = again.drops['Simon Muran']\n"
+                         "assert(mine.pow and mine.bcd and mine.tec, 'with its three pools: ' .. names_of(mine))\n"
+                         "assert(same(again.drops.Teana, {pow = {['3'] = 100}}), 'and Teana is the file\\'s')\n")) {
+            /* nothing else: the script's asserts are the checks */
+        }
+    }
+    /* Simon Muran is in the file: pow, bcd and tec in one Save are still one entry, and its other
+     * entries and keys stay byte for byte. A deck in the same Save is another table. */
+    {
+        char pool_folder[4096], pool_path[4096];
+        snprintf(pool_folder, sizeof pool_folder, "%.4000s/once2-mod", mods);
+        snprintf(pool_path, sizeof pool_path, "%.4000s/mod.json", pool_folder);
+        remove(pool_path);
+        mkdir(pool_folder, 0777);
+        if (pool_session(argc, argv, "drops: three pools of a duelist in the file are one entry", pool_path,
+                         "{\n"
+                         "    \"id\": \"once2-mod\",\n"
+                         "    \"name\": \"Once2\",\n"
+                         "    \"extra\": 7,\n"
+                         "    \"drops\": {\n"
+                         "        \"Simon Muran\": {\"pow\": {\"4\": 200}, \"bcd\": {\"4\": 200}, \"tec\": {\"4\": 200}},\n"
+                         "        \"Teana\": {\"pow\": {\"3\": 100}}\n"
+                         "    },\n"
+                         "    \"decks\": {\"Teana\": {\"3\": 64}}\n"
+                         "}\n",
+                         "once2-mod",
+                         "local p = open()\n"
+                         "p:set_weight(1, 'pow', 5, 300)\n"
+                         "p:set_weight(1, 'bcd', 5, 300)\n"
+                         "p:set_weight(1, 'tec', 5, 300)\n"
+                         "p:set_weight(2, 'deck', 5, 64)\n" /* the disc's 16 cards stay over 14 */
+                         "assert(p:save(yfm.project.save), 'the save writes')\n"
+                         "local again = yfm.project.read('once2-mod')\n"
+                         "assert(count_of(again.drops, 'Simon Muran') == 1,\n"
+                         "       'one entry of Simon Muran: ' .. names_of(again.drops))\n"
+                         "local stock = again.drops['Simon Muran']\n"
+                         "assert(next(stock.pow) and next(stock.bcd) and next(stock.tec), 'its pools kept: ' .. names_of(stock))\n"
+                         "assert(next(stock.pow) and next(stock.bcd) and next(stock.tec), 'each with the edit')\n"
+                         "assert(same(again.drops.Teana, {pow = {['3'] = 100}}), 'Teana is the file\\'s')\n"
+                         "assert(again.decks.Teana['3'] == 64, 'the deck\\'s file entry is there')\n"
+                         "assert(again.extra == 7, 'the other keys are the file\\'s')\n"
+                         "local q = open()\n"
+                         "assert(not q:unsaved(), 're-opened: nothing is unsaved')\n")) {
+            /* nothing else: the script's asserts are the checks */
+        }
+    }
+    /* A file the editor already wrote a duplicated key into: the game applies every member in order, so
+     * the editor reads every copy (__again, editor_data.c push_json), and an edited pool is written in the
+     * last one and taken out of the others. A duplicated key of a duelist not edited stays byte for byte. */
+    {
+        char pool_folder[4096], pool_path[4096];
+        snprintf(pool_folder, sizeof pool_folder, "%.4000s/dup-mod", mods);
+        snprintf(pool_path, sizeof pool_path, "%.4000s/mod.json", pool_folder);
+        remove(pool_path);
+        mkdir(pool_folder, 0777);
+        if (pool_session(argc, argv, "drops: a duplicated key, edited, saved, re-opened, edited again", pool_path,
+                         "{\n"
+                         "    \"id\": \"dup-mod\",\n"
+                         "    \"name\": \"Dup\",\n"
+                         "    \"drops\": {\n"
+                         "        \"Simon Muran\": {\"pow\": {\"3\": 300}, \"bcd\": {\"4\": 200}},\n"
+                         "        \"Teana\": {\"pow\": {\"3\": 100}},\n"
+                         "        \"Simon Muran\": {\"tec\": {\"6\": 500}},\n"
+                         "        \"Jono\": {\"pow\": {\"3\": 100}},\n"
+                         "        \"Jono\": {\"pow\": {\"4\": 100}}\n"
+                         "    }\n"
+                         "}\n",
+                         "dup-mod",
+                         "local p = open()\n"
+                         "assert(p:pool(1, 'tec')[6] == 500, 'the second copy is read too')\n"
+                         "local function copies(drops, name)\n"
+                         "    local out = {}\n"
+                         "    for _, member in ipairs(p:members_in_order(drops)) do\n"
+                         "        if member[1] == name then out[#out + 1] = member[2] end\n"
+                         "    end\n"
+                         "    return out\n"
+                         "end\n"
+                         "local function weight(pool, card) return pool[tostring(card)] or pool['Card ' .. card] end\n"
+                         "p:set_weight(1, 'pow', 7, 400)\n"
+                         "local shown = p:pool(1, 'pow')\n"
+                         "assert(p:save(yfm.project.save), 'the save writes')\n"
+                         "local drops = yfm.project.read('dup-mod').drops\n"
+                         "local simon = copies(drops, 'Simon Muran')\n"
+                         "assert(#simon == 2, 'both copies stay: ' .. names_of(drops))\n"
+                         "assert(simon[1].pow == nil and weight(simon[1].bcd, 4) == 200, 'the first one less its pow')\n"
+                         "assert(weight(simon[2].pow, 7) == 400 and weight(simon[2].tec, 6) == 500, 'the last one has the edit')\n"
+                         "assert(#copies(drops, 'Jono') == 2, 'a duplicated key not edited is the file\\'s: ' .. names_of(drops))\n"
+                         "local q = open()\n"
+                         "assert(q.pools.same(q:pool(1, 'pow'), shown), 're-opened: the pool is the one shown')\n"
+                         "q:set_weight(1, 'pow', 8, 400)\n"
+                         "shown = q:pool(1, 'pow')\n"
+                         "assert(q:save(yfm.project.save), 'the second save writes')\n"
+                         "simon = copies(yfm.project.read('dup-mod').drops, 'Simon Muran')\n"
+                         "assert(#simon == 2 and simon[1].pow == nil and weight(simon[2].pow, 8) == 400, 'with the second edit')\n"
+                         "assert(q.pools.same(open():pool(1, 'pow'), shown), 're-opened again: the pool is the one shown')\n")) {
+            /* nothing else: the script's asserts are the checks */
+        }
+    }
+
+    /* --- drops: a later copy keeps what the editor does not write ------------- */
+    /* The same pool in both copies: the editor writes pow, so both copies' pow goes and one entry
+     * has the result; the second's bcd, a pool it does not write, stays. Then a third copy and an
+     * "all" between them: everything not edited stays byte for byte, in the file's order. */
+    {
+        char pool_folder[4096], pool_path[4096];
+        snprintf(pool_folder, sizeof pool_folder, "%.4000s/dup2-mod", mods);
+        snprintf(pool_path, sizeof pool_path, "%.4000s/mod.json", pool_folder);
+        remove(pool_path);
+        mkdir(pool_folder, 0777);
+        if (pool_session(argc, argv, "drops: a later copy keeps the pools not written", pool_path,
+                         "{\n"
+                         "    \"id\": \"dup2-mod\",\n"
+                         "    \"name\": \"Dup2\",\n"
+                         "    \"drops\": {\n"
+                         "        \"Teana\": {\"pow\": {\"2\": 100}},\n"
+                         "        \"Simon Muran\": {\"pow\": {\"3\": 300}},\n"
+                         "        \"Simon Muran\": {\"pow\": {\"4\": 100}, \"bcd\": {\"5\": 500}},\n"
+                         "        \"Simon Muran\": {\"tec\": {\"6\": 600}},\n"
+                         "        \"Jono\": {\"pow\": {\"2\": 100}},\n"
+                         "        \"all\": {\"pow\": {\"7\": 700}},\n"
+                         "        \"Jono\": {\"tec\": {\"8\": 800}}\n"
+                         "    }\n"
+                         "}\n",
+                         "dup2-mod",
+                         "local p = open()\n"
+                         "p:set_weight(1, 'pow', 9, 400)\n"
+                         "local before = {}\n"
+                         "for _, pool in ipairs({'pow', 'bcd', 'tec'}) do before[pool] = p:pool(1, pool) end\n"
+                         "assert(p:save(yfm.project.save), 'the save writes')\n"
+                         "local again = yfm.project.read('dup2-mod')\n"
+                         "-- The edit is in the last copy, which goes after the \"all\" that would apply over\n"
+                         "-- it; the first copy had only a pow, so it is gone; the second keeps its bcd.\n"
+                         "assert(names_of(again.drops) == 'Teana,Simon Muran,Jono,all,Jono,Simon Muran',\n"
+                         "       'the order: ' .. names_of(again.drops))\n"
+                         "assert(again.drops.Teana.pow['2'] == 100, 'Teana is the file\\'s')\n"
+                         "local members = p:members_in_order(again.drops)\n"
+                         "assert(same(members[2][2], {bcd = {['5'] = 500}}), 'the second copy keeps its bcd alone')\n"
+                         "assert(members[6][2].pow and members[6][2].tec, 'the last one has its tec, and the edit')\n"
+                         "assert(same(members[3][2], {pow = {['2'] = 100}}) and same(members[5][2], {tec = {['8'] = 800}}),\n"
+                         "       'Jono keeps both copies')\n"
+                         "local written = open()\n"
+                         "for _, pool in ipairs({'pow', 'bcd', 'tec'}) do\n"
+                         "    assert(p.pools.same(written:pool(1, pool), before[pool]), 're-opened: ' .. pool .. ' is the one shown')\n"
+                         "end\n")) {
+            /* nothing else: the script's asserts are the checks */
+        }
+    }
+
+    /* --- drops: a written key is a number as both sides read it ---------------- */
+    /* "1e300" is a double no int can hold: the range is checked before any cast. Each key: what
+     * editor/project.lua's opponent_of says, and whether the C writer matched the entry (it has
+     * the edit and no second entry was added). They must agree. */
+    {
+        static const char *const keys[] = {"07", " 5", "1.0", "0x1", "1e300", NULL};
+        int k;
+        for (k = 0; keys[k]; k++) {
+            char pool_folder[4096], pool_path[4096], manifest[512], what[256], body[2048];
+            snprintf(pool_folder, sizeof pool_folder, "%.4000s/num%d-mod", mods, k);
+            snprintf(pool_path, sizeof pool_path, "%.4000s/mod.json", pool_folder);
+            remove(pool_path);
+            mkdir(pool_folder, 0777);
+            snprintf(manifest, sizeof manifest,
+                     "{\"id\": \"num%d-mod\", \"name\": \"Num\", \"drops\": {\"%s\": {\"pow\": {\"3\": 100}}}}\n",
+                     k, keys[k]);
+            snprintf(what, sizeof what, "a key read as a number: \"%s\"", keys[k]);
+            snprintf(body, sizeof body,
+                     "local p = open()\n"
+                     "local lua_answer = p:opponent_of('%s')\n"
+                     "p:set_weight(1, 'pow', 4, 200)\n"
+                     "assert(p:save(yfm.project.save), 'the save writes')\n"
+                     "local again = yfm.project.read('num%d-mod')\n"
+                     "-- What the C writer read the key as: the entry it edited is the one before its own\n"
+                     "-- (the file's key is kept, only its pools change), and a fresh open matches a later\n"
+                     "-- entry too, so the position, not the matching, is the answer.\n"
+                     "local order = getmetatable(again.drops).__order\n"
+                     "-- One entry: the file's was edited in place (its key kept). Two: a second one was\n"
+                     "-- added for Simon Muran.\n"
+                     "local c_answer = #order == 1\n"
+                     "print(string.format('%%-8s lua=%%-5s c=%%s', '%s', tostring(lua_answer), tostring(c_answer)))\n"
+                     "assert((lua_answer == 1) == c_answer, 'the two agree on %s')\n"
+                     "assert(not p:unsaved(), 'nothing unsaved')\n",
+                     keys[k], k, keys[k], keys[k]);
+            pool_session(argc, argv, what, pool_path, manifest, pool_folder + strlen(mods) + 1, body);
+        }
+    }
+
+    /* --- drops: what the screen shows, the file and a fresh open agree --------- */
+    /* No duplicated key: open, edit one weight of a pool, Save, and compare the screen's pool with
+     * a fresh Project's; then a second card of the same pool in the same session, Save, compare
+     * again. A file pool, one the file has not, a deck, and an "all" entry before and after. */
+    {
+        static const struct { const char *name, *manifest; } cases[] = {
+            {"a pool the file has",
+             "{\"id\": \"round-mod\", \"name\": \"Round\", \"drops\": {\"Simon Muran\": {\"pow\": {\"3\": 100}}, \"Teana\": {\"bcd\": {\"2\": 50}}}}\n"},
+            {"a pool the file has not",
+             "{\"id\": \"round-mod\", \"name\": \"Round\", \"drops\": {\"Teana\": {\"bcd\": {\"2\": 50}}}}\n"},
+            {"a deck",
+             "{\"id\": \"round-mod\", \"name\": \"Round\", \"decks\": {\"Teana\": {\"3\": 64}}}\n"},
+            {"an \"all\" entry before",
+             "{\"id\": \"round-mod\", \"name\": \"Round\", \"drops\": {\"all\": {\"pow\": {\"6\": 300}}, \"Simon Muran\": {\"pow\": {\"3\": 100}}}}\n"},
+            {"an \"all\" entry after",
+             "{\"id\": \"round-mod\", \"name\": \"Round\", \"drops\": {\"Simon Muran\": {\"pow\": {\"3\": 100}}, \"all\": {\"pow\": {\"6\": 300}}}}\n"},
+        };
+        size_t c;
+        for (c = 0; c < sizeof cases / sizeof cases[0]; c++) {
+            char pool_folder[4096], pool_path[4096];
+            const char *pool = strstr(cases[c].name, "deck") ? "deck" : "pow";
+            snprintf(pool_folder, sizeof pool_folder, "%.4000s/round-mod", mods);
+            snprintf(pool_path, sizeof pool_path, "%.4000s/mod.json", pool_folder);
+            remove(pool_path);
+            mkdir(pool_folder, 0777);
+            char body[4096];
+            snprintf(body, sizeof body,
+                     "local p = open()\n"
+                     "-- The screen's pool, and a fresh Project's over the saved file: they must be the same.\n"
+                     "local function compare(what, opponent, pool)\n"
+                     "    local shown = p:pool(opponent, pool)\n"
+                     "    local reopened = open():pool(opponent, pool)\n"
+                     "    local agree = same(shown, reopened)\n"
+                     "    print(what .. ': screen=' .. dump(shown) .. ' file=' .. dump(reopened) ..\n"
+                     "          (agree and ' agree' or ' DIFFER'))\n"
+                     "    assert(agree, what .. ': the screen and a fresh open differ')\n"
+                     "end\n"
+                     "p:set_weight(1, '%s', 5, 400)\n"
+                     "assert(p:save(yfm.project.save), 'the first save writes')\n"
+                     "compare('after save 1', 1, '%s')\n"
+                     "p:set_weight(1, '%s', 6, 400)\n"
+                     "assert(p:save(yfm.project.save), 'the second save writes')\n"
+                     "compare('after save 2', 1, '%s')\n"
+                     "assert(not p:unsaved(), 'nothing unsaved')\n", pool, pool, pool, pool);
+            pool_session(argc, argv, cases[c].name, pool_path, cases[c].manifest, "round-mod", body);
+        }
+    }
 
     /* --- duelists: the editor's duelists through the real writer --------------- */
     /* One mod.json with a mix the game reads unevenly: an untouched plain entry, a non-object, a
