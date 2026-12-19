@@ -723,30 +723,31 @@ function Project:chance(opponent, pool, card)
     return string.format("%.1f%%", weight * 100 / 2048)
 end
 
--- How near a name is to a search (`wanted` in lower case): 1 when it begins with it, 2 when one of its words does,
--- 3 when it has it elsewhere, nil when it has it not. No word begins after an apostrophe or inside an accented letter.
+-- How near a name is to a search (`wanted` in lower case): 1 when it is it, 2 when it begins with it, 3 when one of its
+-- words does, 4 when it has it elsewhere, nil when it has it not. No word begins after an apostrophe or inside an accented letter.
 local function rank(name, wanted)
     local best, at = nil, 1
     while true do
         local from = name:find(wanted, at, true)
-        if not from or from == 1 then return from or best end
-        if not name:find("^[%w'\x80-\xFF]", from - 1) then return 2 end
-        best, at = 3, from + 1
+        if not from then return best end
+        if from == 1 then return name == wanted and 1 or 2 end
+        if not name:find("^[%w'\x80-\xFF]", from - 1) then return 3 end
+        best, at = 4, from + 1
     end
 end
 
 -- The ids, 1 to `count`, whose name (name_of(id)) or number a search finds, the nearest first: the one of that number
--- and the names that begin with it, then a word of theirs, then the rest; by number in each, and all when it is empty.
+-- or name, the names that begin with it, then a word of theirs, then the rest; by number in each, all when it is empty.
 -- Groups and no sort: some screens search at every draw.
 function Project:ranked(count, name_of, wanted)
     wanted = wanted:lower()
-    local groups = {{}, {}, {}}
+    local groups = {{}, {}, {}, {}}
     for id = 1, count do
         local group = groups[(wanted == "" or tostring(id) == wanted) and 1 or rank(name_of(id):lower(), wanted)]
         if group then group[#group + 1] = id end
     end
     local out = groups[1]
-    for i = 2, 3 do table.move(groups[i], 1, #groups[i], #out + 1, out) end
+    for i = 2, 4 do table.move(groups[i], 1, #groups[i], #out + 1, out) end
     return out
 end
 

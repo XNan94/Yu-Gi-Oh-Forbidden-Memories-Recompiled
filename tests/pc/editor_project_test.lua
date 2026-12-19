@@ -392,7 +392,7 @@ local function listed(p, wanted) return table.concat(p:search(wanted), ",") end
 
 -- How near a name is to a search, read off its place among names of each kind: 1, 2, 3 or nil.
 local function near(p, name, wanted)
-    local names = {"q" .. wanted, name, "q " .. wanted, wanted}
+    local names = {"q" .. wanted, name, "q " .. wanted, wanted .. "q"}
     for place, id in ipairs(p:ranked(4, function(i) return names[i] end, wanted)) do
         if id == 2 then return place == 4 and 3 or place end
     end
@@ -423,6 +423,9 @@ local function search_tests()
     assert(listed(numbers, "witch") == "1,2", "and the names by rank: " .. listed(numbers, "witch"))
     -- Every occurrence counts: the first is inside a word, a later one begins a word.
     assert(near(numbers, "Bewitch Witch", "witch") == 2, "a later occurrence begins a word")
+    local whole = {"Fortress Whale's Oath", "Old Fortress Whale", "Fortress Whale"}
+    local found = numbers:ranked(3, function(i) return whole[i] end, "Fortress Whale")
+    assert(found[1] == 3 and found[2] == 1 and found[3] == 2, "a whole name comes before a longer one of a lower number")
 end
 
 -- --- fusions --------------------------------------------------------------
