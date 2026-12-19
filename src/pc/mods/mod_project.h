@@ -12,7 +12,8 @@ typedef struct ModProjectCard { int id; const char *fields; } ModProjectCard;
 /* The card keys the editor owns, in the order they are written; NULL ends it. */
 extern const char *const ModProject_Fields[];   /* "name", "description", "attack", "defense", "type",
                                                    "attribute", "level", "stars", "frame", "tags",
-                                                   "effect", "trap_threshold", "notes" */
+                                                   "effect", "trap_threshold",
+                                                   "monster_effects", "notes" */
 
 /* One opponent's pool the editor changed: the edit's whole text, "{}" to take it away. `key` is "drops" or "decks",
  * `duelist` the opponent's stock name, or the identity of one the mod adds ("<mod>:<id>"), `pool` "pow", "bcd" or "tec", and NULL in "decks", whose body is the duelist's

@@ -231,7 +231,7 @@ static int rituals_disc(lua_State *L)
 static void push_json(lua_State *L, const JsonValue *value)
 {
     const JsonValue *child;
-    lua_Integer at = 0, named = 0;
+    lua_Integer at = 0;
     luaL_checkstack(L, 8, "mod.json is nested too deep");
     switch (Json_TypeOf(value)) {
     case JSON_STRING: lua_pushstring(L, Json_String(value, "")); return;
@@ -254,7 +254,6 @@ static void push_json(lua_State *L, const JsonValue *value)
                 lua_pop(L, 1);
                 push_json(L, child);
                 lua_setfield(L, -2, Json_Name(child));
-                named++;
             } else {
                 lua_pop(L, 1);
             }
@@ -262,11 +261,20 @@ static void push_json(lua_State *L, const JsonValue *value)
     }
     if (Json_TypeOf(value) == JSON_ARRAY) {
         /* __list: a list is no object of cards 1, 2, 3... to the game, as the table would look. */
-        lua_createtable(L, 0, 1);
+        lua_createtable(L, 0, 2);
         lua_pushboolean(L, 1);
         lua_setfield(L, -2, "__list");
+        lua_newtable(L); /* __null: the places of its nulls, as an object's names */
+        at = 0;
+        for (child = Json_At(value, 0); child; child = Json_Next(child)) {
+            at++;
+            if (Json_TypeOf(child) != JSON_NULL) continue;
+            lua_pushboolean(L, 1);
+            lua_rawseti(L, -2, at);
+        }
+        lua_setfield(L, -2, "__null");
         lua_setmetatable(L, -2);
-    } else if (named > 0) {
+    } else { /* an empty one too: with no metatable it would be written back as a list */
         lua_newtable(L); /* the metatable */
         lua_newtable(L); /* __order: the names, in the file's order, a repeated one too */
         at = 0;
@@ -308,25 +316,125 @@ static int push_document(lua_State *L)
     return 1;
 }
 
-/* A field's value as JSON: a number, a text, or a list of those (the stars). */
+static void add_value(lua_State *L, JsonText *out, int index, const char *field);
+
+/* The value on the top of the stack, whose key in the table at `table` is under it: a false there is a null when the table's
+ * `__null` has the key, or it has no `__null`. */
+static void add_member_value(lua_State *L, JsonText *out, int table, const char *field)
+{
+    if (lua_isboolean(L, -1) && !lua_toboolean(L, -1) && luaL_getmetafield(L, table, "__null") == LUA_TTABLE) {
+        lua_pushvalue(L, -3);
+        JsonText_Add(out, lua_rawget(L, -2) == LUA_TNIL ? "false" : "null");
+        lua_pop(L, 2);
+    } else add_value(L, out, -1, field);
+}
+
+/* An object as push_json gives one: its members in the metatable's `__order`, those that are there no more left out, then
+ * the ones `__order` does not name, by their names. */
+static void add_object(lua_State *L, JsonText *out, int index, const char *field)
+{
+    const int table = index, base = lua_gettop(L);
+    lua_Integer count = 0, i;
+    int first = 1;
+    lua_newtable(L); /* base + 1: the names, in order */
+    lua_newtable(L); /* base + 2: the names put */
+    lua_newtable(L); /* base + 3: for a name written twice, the place of its later value in `__again` */
+    if (luaL_getmetafield(L, table, "__order") == LUA_TTABLE) {
+        for (i = 1; i <= (lua_Integer)lua_rawlen(L, -1); i++) {
+            if (lua_rawgeti(L, -1, i) != LUA_TSTRING) luaL_error(L, "a card's \"%s\" has a member with no name", field);
+            lua_pushvalue(L, -1);
+            if (lua_rawget(L, base + 2) == LUA_TNIL) {
+                lua_pushvalue(L, -2);
+                lua_pushboolean(L, 1);
+                lua_rawset(L, base + 2);
+                lua_pushvalue(L, -2);
+                lua_rawseti(L, base + 1, ++count);
+            } else if (luaL_getmetafield(L, table, "__again") == LUA_TTABLE) {
+                if (lua_rawgeti(L, -1, i) != LUA_TNIL) {
+                    lua_pushvalue(L, -4);
+                    lua_rawseti(L, base + 1, ++count);
+                    lua_pushinteger(L, i);
+                    lua_rawseti(L, base + 3, count);
+                }
+                lua_pop(L, 2);
+            }
+            lua_settop(L, base + 4); /* the three tables and `__order` */
+        }
+    }
+    lua_settop(L, base + 3);
+    for (lua_pushnil(L); lua_next(L, table); lua_pop(L, 1)) {
+        lua_Integer at;
+        if (lua_type(L, -2) != LUA_TSTRING) luaL_error(L, "a card's \"%s\" has a member with no name", field);
+        lua_pushvalue(L, -2);
+        if (lua_rawget(L, base + 2) != LUA_TNIL) { lua_pop(L, 1); continue; }
+        lua_pop(L, 1);
+        for (at = ++count; at > 1; at--) { /* into its place among those that have none */
+            int before;
+            lua_rawgeti(L, base + 1, at - 1);
+            lua_pushvalue(L, -1);
+            before = lua_rawget(L, base + 2) == LUA_TNIL && strcmp(lua_tostring(L, -2), lua_tostring(L, -4)) > 0;
+            lua_pop(L, 1);
+            if (!before) { lua_pop(L, 1); break; }
+            lua_rawseti(L, base + 1, at);
+        }
+        lua_pushvalue(L, -2);
+        lua_rawseti(L, base + 1, at);
+    }
+    JsonText_Add(out, "{");
+    for (i = 1; i <= count; i++) {
+        lua_rawgeti(L, base + 1, i);
+        if (lua_rawgeti(L, base + 3, i) != LUA_TNIL) {
+            luaL_getmetafield(L, table, "__again");
+            lua_rawgeti(L, -1, lua_tointeger(L, -2));
+            lua_replace(L, -3);
+            lua_pop(L, 1);
+        } else {
+            lua_pop(L, 1);
+            lua_pushvalue(L, -1);
+            lua_rawget(L, table);
+        }
+        if (!lua_isnil(L, -1)) {
+            if (!first) JsonText_Add(out, ", ");
+            first = 0;
+            JsonText_String(out, lua_tostring(L, -2));
+            JsonText_Add(out, ": ");
+            add_member_value(L, out, table, field);
+        }
+        lua_pop(L, 2);
+    }
+    JsonText_Add(out, "}");
+    lua_settop(L, base);
+}
+
+/* A field's value as JSON: a number, a text, a list (the stars) or an object (a monster's effect). A table is an object when
+ * it has a member with a name, or push_json made it from one. */
 static void add_value(lua_State *L, JsonText *out, int index, const char *field)
 {
     index = lua_absindex(L, index);
+    luaL_checkstack(L, 12, "a card's field is nested too deep");
     if (lua_isinteger(L, index)) JsonText_Number(out, (long)lua_tointeger(L, index));
     else if (lua_type(L, index) == LUA_TSTRING) JsonText_String(out, lua_tostring(L, index));
     else if (lua_istable(L, index)) {
         lua_Integer count = (lua_Integer)lua_rawlen(L, index);
+        int object = luaL_getmetafield(L, index, "__order") != LUA_TNIL;
+        if (object) lua_pop(L, 1);
+        else {
+            for (lua_pushnil(L); lua_next(L, index); lua_pop(L, 1)) {
+                if (lua_type(L, -2) == LUA_TSTRING) { object = 1; lua_pop(L, 2); break; }
+            }
+        }
+        if (object) { add_object(L, out, index, field); return; }
         JsonText_Add(out, "[");
         for (lua_Integer i = 1; i <= count; i++) {
             if (i > 1) JsonText_Add(out, ", ");
+            lua_pushinteger(L, i);
             lua_rawgeti(L, index, i);
-            if (lua_istable(L, -1)) luaL_error(L, "a card's \"%s\" holds a list in a list", field);
-            add_value(L, out, -1, field);
-            lua_pop(L, 1);
+            add_member_value(L, out, index, field);
+            lua_pop(L, 2);
         }
         JsonText_Add(out, "]");
-    } else if (lua_isboolean(L, index) && !lua_toboolean(L, index)) JsonText_Add(out, "null"); /* as push_json gives one */
-    else luaL_error(L, "a card's \"%s\" is a number, a text or a list of them", field);
+    } else if (lua_isboolean(L, index)) JsonText_Add(out, lua_toboolean(L, index) ? "true" : "null"); /* as push_json gives one */
+    else luaL_error(L, "a card's \"%s\" is a number, a text, a list or an object", field);
 }
 
 /* --- yfm.project -------------------------------------------------------- */

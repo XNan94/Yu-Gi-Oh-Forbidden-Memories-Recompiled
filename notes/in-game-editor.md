@@ -21,7 +21,7 @@ each opens what the other saved.
   empty for what every trap of that effect stops. An equip has **Adds ATK** and **Adds DEF**, a minus too: a bonus in the
   mod's `"equips"`, changed where the file has it. A bonus by type (`"bonus_if"`) stays as the author wrote it, and goes on
   deciding for those monsters; the card says when there is one.
-- **Password, frame, text**, on the card: what the Password screen asks for the card and what it costs, the card's frame,
+- **Effects, frame, text**, on the card (**Password, frame, text** on one that is no monster): a monster's effects, what the Password screen asks for the card and what it costs, the card's frame,
   its tags, its text and your notes on it, which the game does not show and **As on the disc** leaves alone. The
   password is up to eight digits (empty: none), the price 0 to 999999 starchips. Of two cards with one password the game
   gives the lower number, and the pane says so. They are the mod's `"passwords"` table, read as the game reads it: a password
@@ -32,6 +32,13 @@ each opens what the other saved.
   button opens a pane that breaks its lines as the game does, twenty
   letters each (`editor/card_text.lua`), and counts them, as the card shows eight; Enter breaks one by hand. On a phone the tabs
   give way to it while its keyboard is up.
+- **Effects**, in that pane: what the monster does on the field, up to eight, in the order they resolve. **Add** makes one and
+  opens it; a row pressed twice, or **Change**, opens the one it says; **Up**, **Down** and **Remove** act on the row lit. An
+  effect is a list of lines (when, what it does, to whom, how much, for each of which monsters), each opened by a press; only
+  what the game takes for the rest of the effect is offered (`editor/monster_effects.lua`). One that lasts while the monster
+  is face up may have up to four conditions, edited the same way. With no effects, **None at all** writes an empty list, which
+  takes away those of another mod. An effect of the file that the game leaves out says so, and stays as it is until it is changed. Write what
+  the effects do in the card's text: the game shows only the text.
 - **Mod**: the name, author, version and description the Mods window shows. Only the ones you change are written; an
   emptied author, version or description is taken out of `mod.json`. The folder and the id stay.
 - The first mod you open starts on the card the game showed behind the editor, and the bar says so ("Kuriboh is on the
@@ -358,6 +365,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | `editor/main.lua` | the functions the game calls, the bar at the top, the questions |
 | `editor/mods.lua`, `editor/cards.lua`, `editor/drops.lua`, `editor/fusions.lua`, `editor/equips.lua`, `editor/rituals.lua`, `editor/duelists.lua` | the screens (Decks is `drops.lua` with `kind = "decks"`) |
 | `editor/project.lua` | one mod being edited: the disc's cards with its changes over them |
+| `editor/effects.lua`, `editor/monster_effects.lua` | a monster's effects: the panes, and the rules they follow |
 | `editor/widgets.lua` | buttons, lists and text fields |
 | `editor/names.lua` | the disc's names of types, attributes and stars |
 | `src/pc/platform/editor_window.c` | runs the scripts in a Lua state of their own |

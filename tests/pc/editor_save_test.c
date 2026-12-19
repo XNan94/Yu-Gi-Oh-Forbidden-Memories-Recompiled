@@ -558,7 +558,7 @@ int main(int argc, char **argv)
 {
     char path[4096], mods[4096], folder[4096], script[8192], fusion_script[8192], nulls_script[8192];
     char ritual_script[8192], own_script[8192], gate_script[8192], after_script[16384], strict_script[16384];
-    char strict2_script[16384], duplicate_script[16384], password_script[16384];
+    char strict2_script[16384], duplicate_script[16384], password_script[24576];
     char gate_folder[4096], gate_path[4096];
     char password_folder[4096], password_path[4096];
     char fusion_folder[4096], fusion_path[4096];
@@ -2747,7 +2747,59 @@ int main(int argc, char **argv)
              "o:reset(11)\n"
              "is(o, 11, '10000011', 33, 'the disc s')\n"
              "local edits = o:password_edits()\n"
-             "assert(#edits == 1 and edits[1].password == '10000011' and edits[1].price == nil, 'written, over the entry s')\n"
+             "assert(#edits == 1 and edits[1].password == '10000011' and edits[1].price == nil, 'written, over the entry s')\n");
+    snprintf(password_script + strlen(password_script), sizeof password_script - strlen(password_script), "%s",
+             "-- A monster's effects, objects in a list: written in the file's order of their members, read again the same.\n"
+             "local function eq(a, b)\n"
+             "    if type(a) ~= 'table' or type(b) ~= 'table' then return a == b end\n"
+             "    for k, v in pairs(a) do if not eq(v, b[k]) then return false end end\n"
+             "    for k in pairs(b) do if a[k] == nil then return false end end\n"
+             "    return true\n"
+             "end\n"
+             "local function fx(p) return Project.new(yfm.cards, Names, 'password-fx', 'Fx', (yfm.project.read('password-fx'))) end\n"
+             "local list = {{when = 'face_up', ['do'] = 'boost', attack = -5, conditions = {{type = 'lower_lp', deep = {b = {}, a = {1, 'x', true}}}}}, {}, 7}\n"
+             "local f = Project.new(yfm.cards, Names, 'password-fx', 'Fx', nil)\n"
+             "f:set(5, 'monster_effects', list)\n"
+             "save(f)\n"
+             "local g = fx()\n"
+             "assert(eq(g:monster_effects(5), list), 'the same')\n"
+             "assert(table.concat(getmetatable(g:monster_effects(5)[1]).__order, ' ') == 'attack conditions do when', 'by their names')\n"
+             "local one = setmetatable({when = 'draw', ['do'] = 'heal', amount = 5, zz = 1, kept = false, no = false},\n"
+             "    {__order = {'when', 'do', 'gone', 'when', 'kept', 'amount'}, __null = {kept = true}})\n");
+    snprintf(password_script + strlen(password_script), sizeof password_script - strlen(password_script), "%s",
+             "-- An empty object and an empty list are two things, through a Save of something else.\n"
+             "local empty = setmetatable({}, {__order = {}})\n"
+             "g:set(5, 'monster_effects', {{each = empty, list = setmetatable({}, {__list = true})}})\n"
+             "save(g)\n"
+             "local again = fx()\n"
+             "again:set(5, 'attack', 20)\n"
+             "save(again)\n"
+             "local e5 = fx():monster_effects(5)[1]\n"
+             "assert(getmetatable(e5.each).__order and not getmetatable(e5.each).__list and getmetatable(e5.list).__list, 'empty ones')\n"
+             "-- A name written twice: both values, each in its place.\n"
+             "local twice = setmetatable({a = 1, b = 2}, {__order = {'a', 'b', 'a', 'a'}, __null = {}, __again = {[3] = 7, [4] = {x = 8}}})\n"
+             "g:set(5, 'monster_effects', {twice})\n"
+             "save(g)\n"
+             "local both = fx():monster_effects(5)[1]\n"
+             "local meta = getmetatable(both)\n"
+             "assert(both.a == 1 and both.b == 2 and table.concat(meta.__order, ' ') == 'a b a a', 'twice')\n"
+             "assert(meta.__again[3] == 7 and meta.__again[4].x == 8, 'and what it has there')\n"
+             "g:set(5, 'monster_effects', {one})\n"
+             "save(g)\n"
+             "local back = getmetatable(fx():monster_effects(5)[1])\n"
+             "assert(table.concat(back.__order, ' ') == 'when do kept amount no zz' and back.__null.kept and not back.__null.no, 'in their order')\n"
+             "-- A false and a null of a list are two things, through a Save of something else.\n"
+             "local nulls = setmetatable({false, false, true}, {__list = true, __null = {[2] = true}})\n"
+             "g:set(5, 'monster_effects', {{odd = nulls}})\n"
+             "save(g)\n"
+             "local h = fx()\n"
+             "h:set(5, 'attack', 10)\n"
+             "save(h)\n"
+             "local odd = fx():monster_effects(5)[1].odd\n"
+             "assert(#odd == 3 and odd[3] == true and not getmetatable(odd).__null[1] and getmetatable(odd).__null[2], 'false, null, true')\n"
+             "g:set(5, 'monster_effects', {})\n"
+             "save(g)\n"
+             "assert(#fx():monster_effects(5) == 0, 'none at all')\n"
              "-- What an equip adds, written by C and read again.\n"
              "local e = Project.new(yfm.cards, Names, 'password-bonus', 'Bonus', nil)\n"
              "e:set(20, 'type', 23)\n"
