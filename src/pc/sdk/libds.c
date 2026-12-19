@@ -652,7 +652,7 @@ int Memories_DiscReadOriginal(int lba, int sectors, void *out)
 {
     u8 raw[RAW_SECTOR];
     int i;
-    if (!out || lba < 0 || sectors <= 0 || lba > INT32_MAX - sectors) return 0;
+    if (!out || lba < 0 || sectors <= 0 || lba > INT32_MAX - sectors || (size_t)sectors > SIZE_MAX / 2048) return 0;
     if (disc < 0) DsInit();
     for (i = 0; i < sectors && read_physical(lba + i, raw); i++)
         memcpy((u8 *)out + (size_t)i * 2048, raw + USER_DATA, 2048);
