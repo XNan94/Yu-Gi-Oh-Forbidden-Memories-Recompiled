@@ -60,6 +60,13 @@ int Cards_DiscNameUtf8(int id, char *out, size_t size)
     return 1;
 }
 
+int Cards_DiscDescriptionUtf8(int id, char *out, size_t size)
+{
+    if (id < 1 || id > CARDS) return 0;
+    snprintf(out, size, "The text\nof card %d", id);
+    return 1;
+}
+
 typedef struct CardDiscFacts {
     int attack, defense, level, type, attribute, star1, star2;
 } CardDiscFacts;

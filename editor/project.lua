@@ -207,7 +207,6 @@ function Project:edit(id)
 end
 
 function Project:differs(card, disc)
-    if card.description ~= nil then return true end
     for key, value in pairs(disc) do
         if card[key] ~= value then return true end
     end
@@ -294,7 +293,7 @@ local function star(names, value) return value == 0 and 0 or named(names, value)
 function Project:fields(id)
     local card, disc, out = self:card(id), self:disc(id), {}
     if card.name ~= disc.name then out.name = card.name end
-    out.description = card.description
+    if card.description ~= disc.description then out.description = card.description end
     for _, key in ipairs(NUMBERS) do
         if card[key] ~= disc[key] then out[key] = card[key] end
     end

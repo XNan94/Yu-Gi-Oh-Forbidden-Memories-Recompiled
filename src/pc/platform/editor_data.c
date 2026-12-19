@@ -55,12 +55,16 @@ static int cards_disc(lua_State *L)
 {
     int id = (int)luaL_checkinteger(L, 1);
     CardDiscFacts facts;
-    char name[256];
-    if (!Cards_DiscFacts(id, &facts) || !Cards_DiscNameUtf8(id, name, sizeof(name))) return 0;
-    lua_createtable(L, 0, 11);
+    char name[256], text[1024];
+    if (!Cards_DiscFacts(id, &facts) || !Cards_DiscNameUtf8(id, name, sizeof(name)) ||
+        !Cards_DiscDescriptionUtf8(id, text, sizeof(text)))
+        return 0;
+    lua_createtable(L, 0, 12);
     set_integer(L, "id", id);
     lua_pushstring(L, name);
     lua_setfield(L, -2, "name");
+    lua_pushstring(L, text);
+    lua_setfield(L, -2, "description");
     set_integer(L, "attack", facts.attack);
     set_integer(L, "defense", facts.defense);
     set_integer(L, "level", facts.level);
