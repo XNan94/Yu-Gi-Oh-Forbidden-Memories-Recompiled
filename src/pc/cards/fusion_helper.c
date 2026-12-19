@@ -12,6 +12,7 @@
 #include "pc/mods/events.h"
 #include "pc/mods/hooks.h"
 #include "pc/mods/mods.h"
+#include "pc/rng.h"
 #include "pc/text/overlay_text.h"
 #include "game/duel_card.h"
 #include "game/ai_script.h"
@@ -154,11 +155,12 @@ static void look(void)
          * on a phone: its answer is kept while what it reads is the same.
          * That is the hand and the picks, the caps, the field (a fused
          * card's terrain bonus, for every type a mod may add), the tower
-         * floor's rules and the mods' tables. */
+         * floor's rules, the mods' tables and their hooks (one on the rules
+         * may come or go with the hand open). */
         static struct {
             FusionCard hand[FUSION_HAND];
             int prefix[FUSION_HAND], picked, caps[2], field, tower, boosts[FUSION_HELPER_TYPES];
-            unsigned tables;
+            unsigned tables, hooks;
         } key, kept;
         static int have;
         static FusionLine target, current, route;
@@ -174,6 +176,7 @@ static void look(void)
         key.tower = Tower_DuelRules();
         for (type = 0; type < FUSION_HELPER_TYPES; type++) key.boosts[type] = Duel_GetTerrainBoost(type);
         key.tables = Tables_Generation();
+        key.hooks = Hooks_Generation();
         Fusion_SetCaps(key.caps[0], key.caps[1]); /* Draw's describe reads them too */
         if (!have || memcmp(&key, &kept, sizeof(key))) {
             FusionLine none, ahead;
@@ -192,16 +195,19 @@ static void look(void)
     name(view.current.card.id, view.current_name);
 }
 
-/* A hook on the rules may draw a mod's random number: looking takes none. */
+/* A hook on the rules may draw a random number, the game's or the mods' own:
+ * looking at the hand takes none. */
 static void update(void)
 {
     unsigned char kept[16];
+    uint32_t game = gRand_dwSeed;
     unsigned size;
     void *seed = Mods_RandSeed(&size);
     if (size > sizeof(kept)) size = sizeof(kept);
     memcpy(kept, seed, size);
     look();
     memcpy(seed, kept, size);
+    gRand_dwSeed = game;
 }
 
 unsigned FusionHelper_Signature(void)

@@ -64,20 +64,22 @@ With the helper off the hand ran at about 105 frames a second.
 Previewing must not emit gameplay events, consume random numbers or modify
 the duel. If an applied code mod subscribes to fusion/equip events or hooks
 `Duel_CheckFusion`, `Duel_CheckEquip`, `DuelScene_UpdateCardPlacement` or
-`Duel_CalcCardStats`, the helper still shows what the game's and the mods' tables give, and adds whose code may
-change it: **Twin-headed Thunder Dragon ATK 2800 DEF 2100 (Some Mod may change
-it)**. Such code is in no table: it can only be asked, and the
-helper does not do that yet. Up to v0.3.1-preview.4 the helper
-turned itself off instead, for a mod that only showed numbers too.
-Data/table/card mods need no extra integration, and bring no such note.
+`Duel_CalcCardStats`, the helper still shows what the game's and the mods'
+tables give, and adds whose code may change it: **Twin-headed Thunder Dragon
+ATK 2800 DEF 2100 (Some Mod may change it)**, or after **No fusions in hand**.
+Such code is in no table: it can only be asked, and the helper does not do
+that yet. Up to v0.3.1-preview.4 the helper turned itself off instead, for a
+mod that only showed numbers too. Data/table/card mods need no extra
+integration, and bring no such note.
 
 A code mod that changes what fuses or equips and wants the helper to show it
 exactly hooks `CardRules_Fusion(a, b)` (the card made, or 0) or
 `CardRules_Equip(equip, monster)` (the monster, or 0) instead. Only these are
 asked by the duel, the CPU and the helper alike. The helper asks them many
 times for one hand, so the replacement must only answer: no counting, no
-change of the duel. Its answers are kept until the hand, the picks or the
-field change.
+change of the duel. Its answers are kept until the hand, the picks, the
+field or the mods' hooks change, and the random numbers it draws while the
+helper asks are put back.
 
 This ports the in-duel assistant concept and pick-order behaviour from the
 static recomp's `psx_fusion_assist.c` / `psx_fusion_overlay.c`. The standalone
