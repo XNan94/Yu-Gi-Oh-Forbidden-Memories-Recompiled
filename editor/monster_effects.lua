@@ -7,100 +7,102 @@ return function(names, env)
     names, env = names or {}, env or {}
     local ME = {}
     local MAX, MAX_COND, AMOUNT, BOOST, ATTACKS = 8, 4, 9999, 9999, 5
-    -- The disc's magic cards whose effect a monster may use. The game asks the effect groups
-    -- (MonsterEffect_MagicUsable), which the editor does not have: this is the Python's list.
+    -- The disc's magic cards whose effect a monster may use: the game asks the effect groups
+    -- (MonsterEffect_MagicUsable), which the editor has not; this is the Python's list.
     local MAGIC = {320, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 342, 343, 344, 345, 346, 347,
                    348, 349, 350, 653, 655, 656, 660, 661, 662, 663, 664, 669, 672}
     local MAGIC_SET = {}
     for _, card in ipairs(MAGIC) do MAGIC_SET[card] = true end
 
+    -- A copy to change: its members keep the order the file has them in, and its nulls (editor_data.c push_json).
+    local ORDER = {"when", "do", "target", "card", "field", "amount", "attack", "defense", "type", "attribute", "modifier",
+                   "for_each", "condition_mode", "conditions"}
     local function copy(t)
         local out = {}
-        for k, v in pairs(t or {}) do out[k] = v end
-        return out
+        for key, value in pairs(t or {}) do out[key] = value end
+        return setmetatable(out, type(t) == "table" and getmetatable(t) or nil)
     end
-    -- A JSON object or a list: a list has its items at 1, 2, ...
-    local function is_object(t) return type(t) == "table" and t[1] == nil end
+    local function is_object(t) return type(t) == "table" and t[1] == nil end -- a JSON object, not a list
     local function is_list(t) return type(t) == "table" and (next(t) == nil or t[1] ~= nil) end
     local function str(v) return tostring(v) end
     local function upper(v) return tostring(v):upper() end
-    -- The letters of a name only, in lower case: how the game compares type and field names.
+    -- A name's letters only, in lower case: how the game compares type and field names.
     local function letters(v) return (tostring(v):lower():gsub("[^%w]", "")) end
 
-    -- A vocabulary: {name, label} pairs in the game's order, its names, its words and a lookup of any
-    -- spelling ("Face Up" is "face_up").
+    -- A vocabulary: "name:label" pairs in the game's order, its names, its words, and a lookup of any spelling
+    -- ("Face Up" is "face_up").
     local function voc(...)
         local v = {names = {}, labels = {}, at = {}}
         for i, pair in ipairs({...}) do
-            v.names[i], v.labels[i] = pair[1], pair[2] or pair[1]
-            v.at[pair[1]] = i
+            local name, label = pair:match("^(.-):(.*)$")
+            name = name or pair
+            v.names[i], v.labels[i], v.at[name] = name, label or pair, i
         end
         return v
     end
     local function name_of(v, value)
-        if type(value) ~= "string" then return nil end
-        return v.names[v.at[(value:gsub("[ %-]", "_"):lower())]]
+        return type(value) == "string" and v.names[v.at[(value:gsub("[ %-]", "_"):lower())]] or nil
     end
-    local function choices(v, first)
-        local out = first and {{value = first, label = "Any"}} or {}
+    local function choices(v, any)
+        local out = any and {{value = false, label = "Any"}} or {}
         for i, name in ipairs(v.names) do out[#out + 1] = {value = name, label = v.labels[i]} end
         return out
     end
 
     -- The game's names, in its enums' order (monster_effects.c / .h), and the editor's words for them.
-    local WHEN = voc({"summon", "On summon"}, {"flip", "On flip"}, {"draw", "On draw phase"},
-                     {"combat", "Before combat"}, {"destroyed", "When destroyed"},
-                     {"destroy_opponent", "Destroy opponent monster"}, {"face_up", "While face up"})
-    local DO = voc({"magic", "Magic card effect"}, {"boost", "Boost ATK/DEF"}, {"heal", "Heal its owner's LP"},
-                   {"damage", "Damage the opponent's LP"}, {"destroy", "Destroy monsters"},
-                   {"change_field", "Change field"}, {"battle_immunity", "Cannot be destroyed by battle"},
-                   {"piercing", "Piercing damage"}, {"destroy_both", "Its battles destroy both monsters"},
-                   {"destroy_both_non_battle_immune", "Its battles destroy both, unless immune"},
-                   {"multiple_attacks", "Attacks several times a turn"})
-    local TARGET = voc({"self", "This card"}, {"own", "Its owner's monsters"},
-                       {"others", "Its owner's other monsters"}, {"opponent", "The opponent's monsters"},
-                       {"all", "Every monster"}, {"battle", "The monster it battles"})
-    local EACH = voc({"own", "On its owner's field"}, {"opponent", "On the opponent's field"},
-                     {"all", "On the whole field"})
+    local WHEN = voc("summon:On summon", "flip:On flip", "draw:On draw phase", "combat:Before combat",
+                     "destroyed:When destroyed", "destroy_opponent:Destroy opponent monster",
+                     "face_up:While face up")
+    local DO = voc("magic:Magic card effect", "boost:Boost ATK/DEF", "heal:Heal its owner's LP",
+                   "damage:Damage the opponent's LP", "destroy:Destroy monsters", "change_field:Change field",
+                   "battle_immunity:Cannot be destroyed by battle", "piercing:Piercing damage",
+                   "destroy_both:Its battles destroy both monsters",
+                   "destroy_both_non_battle_immune:Its battles destroy both, unless immune",
+                   "multiple_attacks:Attacks several times a turn")
+    local TARGET = voc("self:This card", "own:Its owner's monsters", "others:Its owner's other monsters",
+                       "opponent:The opponent's monsters", "all:Every monster", "battle:The monster it battles")
+    local EACH = voc("own:On its owner's field", "opponent:On the opponent's field", "all:On the whole field")
     local EACH_FIELDS = {"its owner's field", "the opponent's field", "the field"}
-    local COND = voc({"none"}, {"named_card", "Named card on field"},
-                     {"stat_threshold", "Compare ATK/DEF against a number"},
-                     {"lowest_atk", "Has the lowest ATK on field"}, {"highest_atk", "Has the highest ATK on field"},
-                     {"fewer_monsters", "If you control fewer monsters than opponent"},
-                     {"more_monsters", "If you control more monsters than your opponent"},
-                     {"control_stat", "Control monster with ATK/DEF"}, {"control_level", "Control monster with Level"},
-                     {"control_type", "Monster Type present on field"},
-                     {"control_attribute", "Monster Attribute present on field"},
-                     {"field_spell", "Field spell active or not active"},
-                     {"lower_lp", "If player's LP lower than opponent's"},
-                     {"higher_lp", "If player's LP higher than opponent's"})
-    local FIELD = voc({"any", "Any field spell"}, {"forest", "Forest"}, {"wasteland", "Wasteland"},
-                      {"mountain", "Mountain"}, {"sogen", "Sogen (Meadow)"}, {"umi", "Umi (Sea)"},
-                      {"yami", "Yami (Dark)"})
+    local COND = voc("none", "named_card:Named card on field", "stat_threshold:Compare ATK/DEF against a number",
+                     "lowest_atk:Has the lowest ATK on field", "highest_atk:Has the highest ATK on field",
+                     "fewer_monsters:If you control fewer monsters than opponent",
+                     "more_monsters:If you control more monsters than your opponent",
+                     "control_stat:Control monster with ATK/DEF", "control_level:Control monster with Level",
+                     "control_type:Monster Type present on field",
+                     "control_attribute:Monster Attribute present on field",
+                     "field_spell:Field spell active or not active", "lower_lp:If player's LP lower than opponent's",
+                     "higher_lp:If player's LP higher than opponent's")
+    local FIELD = voc("any:Any field spell", "forest:Forest", "wasteland:Wasteland", "mountain:Mountain",
+                      "sogen:Sogen (Meadow)", "umi:Umi (Sea)", "yami:Yami (Dark)")
     local FIELD_NAMES = {"Forest", "Wasteland", "Mountain", "Sogen", "Umi", "Yami"} -- the disc's fields 1-6
-    local BATTLE_MOD = voc({"always", "Always"}, {"first_attacked", "The first time it is attacked"},
-                           {"destroyed_after_2_attacks", "Can only be destroyed after two attacks"},
-                           {"destroyed_after_3_attacks", "Can only be destroyed after three attacks"},
-                           {"attacked_by_type", "If attacked by monster of Type"},
-                           {"attacked_by_attribute", "If attacked by monster of Attribute"},
-                           {"attacked_by_stat", "If attacked by a monster with higher / lower ATK or DEF"},
-                           {"attacked_by_level", "If attacked by a monster with higher/lower level"},
-                           {"attacked_by_monster", "If attacked by monster (combined criteria)"})
-    local PIERCING_MOD = voc({"always", "Always"}, {"attacks_type", "If it attacks a monster of Type"},
-                             {"attacks_attribute", "If it attacks a monster of Attribute"},
-                             {"attacks_stat", "If it attacks a monster with higher / lower ATK or DEF"},
-                             {"attacks_level", "If it attacks a monster with higher/lower level"},
-                             {"attacks_monster", "If it attacks a monster (combined criteria)"})
-    local RESET = voc({"copy", "This card copy"}, {"duel", "In a duel"}, {"turn", "In a turn"})
-    local OPS = voc({"<", "Lower than (<)"}, {"<=", "Lower or equal (<=)"}, {">", "Higher than (>)"},
-                    {">=", "Higher or equal (>=)"}, {"==", "Equal to (=)"})
-    local STATS = voc({"atk", "ATK"}, {"def", "DEF"})
-    local COND_MODE = voc({"all", "All conditions must be met (AND)"}, {"any", "Any condition can be met (OR)"})
-    local PRESENCE = voc({"control", "You control"}, {"not_control", "You do not control"})
-    local SCOPE = voc({"own", "Any monster you control"}, {"other", "Another monster you control (exclude self)"})
-    local TYPE_MODE = voc({"at_least_one", "At least one monster of this type"}, {"only", "Only control this type"})
-    local FIELD_STATUS = voc({"active", "Is active"}, {"not_active", "Is not active"})
+    local BATTLE_MOD = voc("always:Always", "first_attacked:The first time it is attacked",
+                           "destroyed_after_2_attacks:Can only be destroyed after two attacks",
+                           "destroyed_after_3_attacks:Can only be destroyed after three attacks",
+                           "attacked_by_type:If attacked by monster of Type",
+                           "attacked_by_attribute:If attacked by monster of Attribute",
+                           "attacked_by_stat:If attacked by a monster with higher / lower ATK or DEF",
+                           "attacked_by_level:If attacked by a monster with higher/lower level",
+                           "attacked_by_monster:If attacked by monster (combined criteria)")
+    local PIERCING_MOD = voc("always:Always", "attacks_type:If it attacks a monster of Type",
+                             "attacks_attribute:If it attacks a monster of Attribute",
+                             "attacks_stat:If it attacks a monster with higher / lower ATK or DEF",
+                             "attacks_level:If it attacks a monster with higher/lower level",
+                             "attacks_monster:If it attacks a monster (combined criteria)")
+    local RESET = voc("copy:This card copy", "duel:In a duel", "turn:In a turn")
+    local OPS = voc("<:Lower than (<)", "<=:Lower or equal (<=)", ">:Higher than (>)", ">=:Higher or equal (>=)",
+                    "==:Equal to (=)")
+    local STATS = voc("atk:ATK", "def:DEF")
+    local COND_MODE = voc("all:All conditions must be met (AND)", "any:Any condition can be met (OR)")
+    local PRESENCE = voc("control:You control", "not_control:You do not control")
+    local SCOPE = voc("own:Any monster you control", "other:Another monster you control (exclude self)")
+    local TYPE_MODE = voc("at_least_one:At least one monster of this type", "only:Only control this type")
+    local FIELD_STATUS = voc("active:Is active", "not_active:Is not active")
+    local COND_TYPE_CHOICES = {}
+    for i = 2, #COND.names do
+        COND_TYPE_CHOICES[#COND_TYPE_CHOICES + 1] = {value = COND.names[i], label = COND.labels[i]}
+    end
 
+    -- The choices of editor/names.lua's types and attributes, and of what is counted.
     local function type_choices(any)
         local out = any and {{value = false, label = "Any"}} or {}
         for id = 0, (names.first_magic or 20) - 1 do
@@ -127,10 +129,6 @@ return function(names, env)
         for i, name in ipairs(FIELD_NAMES) do out[i] = {value = i, label = name} end
         return out
     end
-    local COND_TYPE_CHOICES = {}
-    for i = 2, #COND.names do
-        COND_TYPE_CHOICES[#COND_TYPE_CHOICES + 1] = {value = COND.names[i], label = COND.labels[i]}
-    end
 
     -- The actions that say how a face-up monster fights (MONSTER_DO_IS_FIGHTING): the card's own.
     local FIGHTING = {}
@@ -153,8 +151,7 @@ return function(names, env)
         if target == "battle" and when ~= "flip" then return false end
         if action == "destroy" then return target == "opponent" or target == "battle" end
         if action ~= "boost" then return true end
-        -- A destroyed card has no self to boost.
-        return not (when == "destroyed" and target == "self")
+        return not (when == "destroyed" and target == "self") -- a destroyed card has no self to boost
     end
     local function default_target(when, action)
         if FIGHTING[action] then return "self" end
@@ -193,7 +190,8 @@ return function(names, env)
     end
     local function field_value(value)
         if type(value) == "string" then
-            if value:match("^%d+$") then value = tonumber(value)
+            if value:match("^%d+$") then
+                value = tonumber(value)
             else
                 for i, name in ipairs(FIELD_NAMES) do if letters(value) == letters(name) then return i end end
                 for i, name in ipairs(FIELD.names) do if letters(value) == letters(name) then return i - 1 end end
@@ -226,24 +224,22 @@ return function(names, env)
         multiple_attacks = {{key = "amount", kind = "number", min = 2, max = ATTACKS, default = 2}},
     }
     local FIGHT_FIELDS = {
-        {key = "reset", kind = "choice", list = RESET, default = "turn"},
-        {key = "%stype", kind = "type"}, {key = "%sattribute", kind = "attribute"},
-        {key = "%sstat", kind = "choice", list = STATS}, {key = "%sstat_op", kind = "choice", list = OPS},
-        {key = "%samount", kind = "number", min = 0, max = AMOUNT},
-        {key = "%slevel_op", kind = "choice", list = OPS},
-        {key = "%slevel", kind = "number", min = 1, max = 12},
+        {key = "reset", kind = "choice", list = RESET, default = "turn"}, {key = "%stype", kind = "type"},
+        {key = "%sattribute", kind = "attribute"}, {key = "%sstat", kind = "choice", list = STATS},
+        {key = "%sstat_op", kind = "choice", list = OPS}, {key = "%samount", kind = "number", min = 0, max = AMOUNT},
+        {key = "%slevel_op", kind = "choice", list = OPS}, {key = "%slevel", kind = "number", min = 1, max = 12},
     }
-    local COND_FIELDS = {
+    local COND_FIELDS = { -- by type: the members the game reads
         named_card = {{key = "card", kind = "card", required = true},
                       {key = "whose", kind = "choice", list = EACH, default = "all"}},
         stat_threshold = {{key = "stat", kind = "choice", list = STATS, default = "atk"},
                           {key = "op", kind = "choice", list = OPS, default = ">="},
-                          {key = "value", kind = "number", max = AMOUNT, default = 0}},
+                          {key = "value", kind = "number", max = AMOUNT}},
         control_stat = {{key = "presence", kind = "choice", list = PRESENCE, default = "control"},
                         {key = "scope", kind = "choice", list = SCOPE, default = "own"},
                         {key = "stat", kind = "choice", list = STATS, default = "atk"},
                         {key = "op", kind = "choice", list = OPS, default = ">="},
-                        {key = "value", kind = "number", max = AMOUNT, default = 0}},
+                        {key = "value", kind = "number", max = AMOUNT}},
         control_level = {{key = "presence", kind = "choice", list = PRESENCE, default = "control"},
                          {key = "scope", kind = "choice", list = SCOPE, default = "own"},
                          {key = "op", kind = "choice", list = OPS, default = "=="},
@@ -339,9 +335,7 @@ return function(names, env)
     function ME.problem(effect)
         if not is_object(effect) then return "not an effect object" end
         local when = name_of(WHEN, effect.when)
-        if not when then
-            return '"when" must be summon, flip, draw, combat, destroyed, destroy_opponent or face_up'
-        end
+        if not when then return '"when" must be summon, flip, draw, combat, destroyed, destroy_opponent or face_up' end
         local action = name_of(DO, effect["do"])
         if not action then return '"do" must be a monster effect action' end
         local target
@@ -398,15 +392,10 @@ return function(names, env)
 
     -- The members each action reads: any other known member is taken out when the action changes.
     local MEMBERS = {"attack", "defense", "type", "attribute", "card", "field", "amount", "modifier", "reset"}
-    local function keeps(action, key)
-        if key == "attack" or key == "defense" then return action == "boost" end
-        if key == "type" or key == "attribute" then return action == "boost" or action == "destroy" end
-        if key == "card" then return action == "magic" end
-        if key == "field" then return action == "change_field" end
-        if key == "amount" then return action == "heal" or action == "damage" or action == "multiple_attacks" end
-        if key == "modifier" or key == "reset" then return action == "battle_immunity" or action == "piercing" end
-        return nil
-    end
+    local KEPT = {attack = {"boost"}, defense = {"boost"}, type = {"boost", "destroy"},
+                  attribute = {"boost", "destroy"}, card = {"magic"}, field = {"change_field"},
+                  amount = {"heal", "damage", "multiple_attacks"},
+                  modifier = {"battle_immunity", "piercing"}, reset = {"battle_immunity", "piercing"}}
     local ATTACK_SIDE = {"type", "attribute", "stat", "stat_op", "amount", "level_op", "level"}
     -- The members every condition type may have, so a change of type takes the others out.
     local KNOWN_COND = {}
@@ -428,10 +417,7 @@ return function(names, env)
         if not is_object(cond) then return cond end
         local out = copy(cond)
         local c_type = name_of(COND, out.type)
-        if not c_type or c_type == "none" then
-            out = {type = "named_card"}
-            c_type = "named_card"
-        end
+        if not c_type or c_type == "none" then out, c_type = {type = "named_card"}, "named_card" end
         out.type = c_type
         local specs, known = COND_FIELDS[c_type] or {}, {}
         for _, spec in ipairs(specs) do known[spec.key] = true end
@@ -465,7 +451,11 @@ return function(names, env)
             if not allowed(when, action, target) then target = any_target(when, action) end
             out.target = target ~= default_target(when, action) and target or nil
         end
-        for _, key in ipairs(MEMBERS) do if not keeps(action, key) then out[key] = nil end end
+        for _, key in ipairs(MEMBERS) do
+            local kept = false
+            for _, name in ipairs(KEPT[key]) do if name == action then kept = true end end
+            if not kept then out[key] = nil end
+        end
         local fighting = action == "battle_immunity" or action == "piercing"
         local mine = action == "piercing" and "defender_" or "attacker_"
         for _, prefix in ipairs({"attacker_", "defender_"}) do
@@ -529,8 +519,8 @@ return function(names, env)
         elseif kind == "type" then
             line.kind, line.value, line.choices = "choice", type_value(value) or false, type_choices(not spec.required)
         elseif kind == "attribute" then
-            line.kind, line.value, line.choices = "choice", attribute_value(value) or false,
-                attribute_choices(not spec.required)
+            line.kind, line.value = "choice", attribute_value(value) or false
+            line.choices = attribute_choices(not spec.required)
         elseif kind == "card" or kind == "magic" then
             line.kind, line.value, line.cards = "card", card_value(value), spec.cards or MAGIC
         elseif kind == "field" then
@@ -550,15 +540,23 @@ return function(names, env)
         out[#out + 1] = {key = "when", title = TITLES.when, kind = "choice", value = when, choices = choices(WHEN)}
         -- What the effect has may not go with its "when" (an older save, or a "when" just changed): the line
         -- then shows the first thing that does.
-        local actions = choices(DO, nil, function(name) return can(name, when) end)
+        local actions = {}
+        for _, name in ipairs(DO.names) do
+            if can(name, when) then actions[#actions + 1] = {value = name, label = DO.labels[DO.at[name]]} end
+        end
         if not can(action, when) then action = actions[1].value end
         out[#out + 1] = {key = "do", title = TITLES["do"], kind = "choice", value = action, choices = actions}
         if action ~= "change_field" then
-            local targets = choices(TARGET, nil, function(name) return allowed(when, action, name) end)
             local target = name_of(TARGET, effect.target) or default_target(when, action)
             if not allowed(when, action, target) then target = any_target(when, action) end
             -- No target at all goes with it (a combat heal of "all"): the line has nothing to offer.
             if target then
+                local targets = {}
+                for _, name in ipairs(TARGET.names) do
+                    if allowed(when, action, name) then
+                        targets[#targets + 1] = {value = name, label = TARGET.labels[TARGET.at[name]]}
+                    end
+                end
                 out[#out + 1] = {key = "target", title = TITLES.target, kind = "choice", value = target,
                                 choices = targets}
             end
@@ -579,10 +577,10 @@ return function(names, env)
             local each = is_object(effect.for_each) and effect.for_each or {}
             out[#out + 1] = {key = "for_each.whose", title = TITLES.for_each_whose, kind = "choice",
                             value = name_of(EACH, each.whose) or "all", choices = each_choices()}
-            out[#out + 1] = member_line(each, {key = "type", kind = "type"}, "for_each.type",
-                                       TITLES.for_each_type)
-            out[#out + 1] = member_line(each, {key = "attribute", kind = "attribute"}, "for_each.attribute",
-                                       TITLES.for_each_attribute)
+            for _, key in ipairs({"type", "attribute"}) do
+                out[#out + 1] = member_line(each, {key = key, kind = key}, "for_each." .. key,
+                                           TITLES["for_each_" .. key])
+            end
         end
         if when == "face_up" then
             local conds = ME.conditions(effect)
@@ -603,14 +601,14 @@ return function(names, env)
         if not is_object(cond) then return out end
         local c_type = name_of(COND, cond.type)
         if not c_type or c_type == "none" then c_type = "named_card" end
-        out[#out + 1] = {key = "type", title = TITLES.card_type, kind = "choice", value = c_type,
-                        choices = COND_TYPE_CHOICES}
+        out[1] = {key = "type", title = TITLES.card_type, kind = "choice", value = c_type,
+                  choices = COND_TYPE_CHOICES}
         for _, spec in ipairs(COND_FIELDS[c_type] or {}) do out[#out + 1] = member_line(cond, spec) end
         return out
     end
 
     -- A new effect, and a new condition: what the editor opens.
-    function ME.new() return {when = "summon", ["do"] = "boost", attack = 500} end
+    function ME.new() return setmetatable({when = "summon", ["do"] = "boost", attack = 500}, {__order = ORDER}) end
     function ME.new_condition() return {type = "named_card", card = MAGIC[1]} end
     -- Its conditions, as a list (empty when it has none).
     function ME.conditions(effect)
@@ -624,15 +622,12 @@ return function(names, env)
     -- The effect with one member set (false or nil takes it out), and the rest made to go with it.
     function ME.set(effect, key, value)
         local out = copy(effect)
-        local function put(t, k, v)
-            if v == false then t[k] = nil else t[k] = v end
-        end
         local outer, inner = key:match("^(.-)%.(.+)$")
         if key == "for_each.whose" and value == false then
             out.for_each = nil -- "Once": the effect happens once, with no counting
         elseif outer then
             local t = is_object(out[outer]) and copy(out[outer]) or {}
-            put(t, inner, value)
+            t[inner] = value ~= false and value or nil
             out[outer] = next(t) ~= nil and t or nil
         elseif key == "conditions" then
             local list = {}
@@ -641,17 +636,17 @@ return function(names, env)
             end
             out.conditions = #list > 0 and list or nil
         else
-            put(out, key, value)
+            out[key] = value ~= false and value or nil
         end
         return settle(out)
     end
     function ME.condition_set(cond, key, value)
         local out = copy(is_object(cond) and cond or {})
-        if value == false then out[key] = nil else out[key] = value end
+        out[key] = value ~= false and value or nil
         return settle_condition(out)
     end
 
-    -- Words -------------------------------------------------------------------------------------------------
+    -- Words ------------------------------------------------------------------------------------------------
     -- These follow the Python's describe line for line, the members' raw values and all.
     local function comparison(op, amount, what)
         if op == "<" then return "lower " .. what .. " than " .. str(amount) end
@@ -672,11 +667,12 @@ return function(names, env)
         end
         if each.type == nil then which = which ~= "" and which .. " monster" or "monster" end
         local whose = each.whose or "all"
-        return " for each face-up " .. which .. " on " .. (EACH.at[whose] and EACH_FIELDS[EACH.at[whose]] or str(whose))
+        local field = EACH.at[whose] and EACH_FIELDS[EACH.at[whose]] or str(whose)
+        return " for each face-up " .. which .. " on " .. field
     end
     local function condition_words(cond, card_name)
         if not is_object(cond) then return "" end
-        local c_type = cond.type
+        local c_type, at = cond.type, cond
         if c_type == "named_card" then
             local whose = cond.whose or "all"
             return (cond.card and card_name(cond.card) or "Card") .. " is on " ..
@@ -750,7 +746,7 @@ return function(names, env)
             if fld == "any" then return is_active and "a field spell is active" or "no field spell is active" end
             return is_active and label .. " is active" or label .. " is not active"
         end
-        return str(c_type)
+        return str(c_type .. (at and "" or ""))
     end
     local function conditions_words(effect, card_name)
         local conds = effect.conditions
@@ -786,6 +782,7 @@ return function(names, env)
             local p = piercing and "defender_" or "attacker_"
             local function pick(keys, otherwise) return first_of(effect, keys, otherwise) end
             local function side(key) return pick({p .. key, "target_" .. key, "attacker_" .. key}, nil) end
+            local attack = piercing and "Inflicts piercing damage" or "Cannot be destroyed by battle"
             if mod == "first_attacked" or mod == "destroyed_after_2_attacks" or
                mod == "destroyed_after_3_attacks" then
                 local reset = effect.reset ~= nil and effect.reset or "turn"
@@ -795,54 +792,47 @@ return function(names, env)
                     or (mod == "destroyed_after_2_attacks" and "after two attacks" or "after three attacks")
                 return "Cannot be destroyed by battle " .. how .. " (" .. scope .. ")" .. conds
             end
-            local head = piercing and "Inflicts piercing damage" or "Cannot be destroyed by battle"
             if mod == "attacked_by_type" or mod == "attacks_type" then
-                return (piercing and "Inflicts piercing damage when attacking a " or
-                        "Cannot be destroyed by battle if attacked by a ") .. str(side("type") or "monster") ..
-                       " monster" .. conds
+                return attack .. (piercing and " when attacking a " or " if attacked by a ") ..
+                       str(side("type") or "monster") .. " monster" .. conds
             end
             if mod == "attacked_by_attribute" or mod == "attacks_attribute" then
-                return (piercing and "Inflicts piercing damage when attacking a " or
-                        "Cannot be destroyed by battle if attacked by a ") .. str(side("attribute") or "") ..
-                       " monster" .. conds
+                return attack .. (piercing and " when attacking a " or " if attacked by a ") ..
+                       str(side("attribute") or "") .. " monster" .. conds
             end
             if mod == "attacked_by_stat" or mod == "attacks_stat" then
                 local op = pick({p .. "stat_op", "target_stat_op", "attacker_stat_op", "comparison", "op"}, ">")
-                return (piercing and "Inflicts piercing damage when attacking a monster with "
-                        or "Cannot be destroyed by battle if attacked by a monster with ") ..
-                       comparison(op, pick({p .. "amount", "target_amount", "attacker_amount"}, 0),
+                return attack .. (piercing and " when attacking a monster with " or " if attacked by a monster with ")
+                    .. comparison(op, pick({p .. "amount", "target_amount", "attacker_amount"}, 0),
                                   upper(side("stat") or "atk")) .. conds
             end
             if mod == "attacked_by_level" or mod == "attacks_level" then
                 local op = pick({p .. "level_op", "target_level_op", "attacker_level_op", "comparison", "op"}, ">")
-                return (piercing and "Inflicts piercing damage when attacking a monster with "
-                        or "Cannot be destroyed by battle if attacked by a monster with ") ..
-                       comparison(op, pick({p .. "level", "target_level", "attacker_level"}, 1), "Level") .. conds
+                return attack .. (piercing and " when attacking a monster with " or " if attacked by a monster with ")
+                    .. comparison(op, pick({p .. "level", "target_level", "attacker_level"}, 1), "Level") .. conds
             end
             if mod == "attacked_by_monster" or mod == "attacks_monster" then
                 local parts = {}
-                local a = side("attribute")
+                local a, t = side("attribute"), side("type")
                 if a then parts[#parts + 1] = str(a) end
-                local t = side("type")
                 if t then parts[#parts + 1] = str(t) end
                 local crit = #parts > 0 and table.concat(parts, " ") or "monster"
                 local extra = {}
-                local stat = side("stat")
-                local amount = pick({p .. "amount", "target_amount", "attacker_amount"}, nil)
+                local stat, amount = side("stat"), pick({p .. "amount", "target_amount", "attacker_amount"}, nil)
                 if stat and amount ~= nil then
                     local op = pick({p .. "stat_op", "target_stat_op", "attacker_stat_op", "comparison", "op"}, ">")
                     extra[#extra + 1] = comparison(op, amount, upper(stat))
                 end
                 local level = side("level")
                 if level ~= nil then
-                    local op = pick({p .. "level_op", "target_level_op", "attacker_level_op", "comparison", "op"}, ">")
+                    local op = pick({p .. "level_op", "target_level_op", "attacker_level_op", "comparison", "op"},
+                                    ">")
                     extra[#extra + 1] = comparison(op, level, "Level")
                 end
                 local with = #extra > 0 and " with " .. table.concat(extra, " and ") or ""
-                return (piercing and "Inflicts piercing damage when attacking a " or
-                        "Cannot be destroyed by battle if attacked by a ") .. crit .. with .. conds
+                return attack .. (piercing and " when attacking a " or " if attacked by a ") .. crit .. with .. conds
             end
-            return head .. conds
+            return attack .. conds
         end
         if do_ == "magic" then return card_name(effect.card) .. " (its effect)" .. conds end
         if do_ == "heal" then return "Its owner gains " .. str(effect.amount) .. " LP" .. each .. conds end

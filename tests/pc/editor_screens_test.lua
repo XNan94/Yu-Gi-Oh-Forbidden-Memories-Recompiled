@@ -1902,8 +1902,9 @@ check("43. a monster's effects are added, opened, given their values and put in 
         press("Done")
         assert(has("-300"), touch .. ": given")
         press("Done")
-        assert(has("Add") and has_part("-300"), touch .. ": the list says it in words")
+        assert(has("Add") and has_part("-300") and has("While face up"), touch .. ": the list says it in words, and when")
         local effect = saved_effects()[1]
+        assert(getmetatable(effect).__order[1] == "when", touch .. ": written with its when first")
         assert(effect.when == "face_up" and effect["do"] == "boost" and effect.attack == -300, touch .. ": saved")
         press("Add")
         press("Done")
@@ -1920,6 +1921,24 @@ check("43. a monster's effects are added, opened, given their values and put in 
         assert(has("8 effects") and has("Tags"), touch .. ": the pane before says how many")
     end
     ui.touch = 0
+end)
+
+check("43b. an effect of the file that is changed keeps its members, their order and its nulls", function()
+    local meta = {__order = {"do", "mine", "when", "attack"}, __null = {mine = true}}
+    local effect = setmetatable({["do"] = "boost", mine = false, when = "summon", attack = 100}, meta)
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", cards = {{replace = "Card 1",
+        monster_effects = setmetatable({effect, {when = "never"}}, {__list = true})}}}}})
+    press("Old")
+    press("Effects, frame, text")
+    press("2 effects")
+    assert(has("the game leaves it out"), "one it does not take")
+    press("Change")
+    press("ATK")
+    type("200")
+    key("enter")
+    local saved_ = saved_effects()
+    assert(saved_[1].attack == 200 and saved_[1].mine == false and getmetatable(saved_[1]) == meta, "as the file has it")
+    assert(saved_[2].when == "never" and effect.attack == 100, "the other too, and the file's own is not written over")
 end)
 
 check("44. the conditions of an effect, Escape through the panes, and none whatever another mod gives", function()

@@ -100,7 +100,11 @@ return function(app)
     local function rows_of(pane)
         if pane.kind == "effects" then
             local items = list()
-            return #items, function(i) return rules_now().words(items[i]), rules_now().problem(items[i]) and "the game leaves it out" or nil end
+            return #items, function(i)
+                local when = rules_now().fields(items[i])[1]
+                return rules_now().words(items[i]),
+                    rules_now().problem(items[i]) and "the game leaves it out" or when and line_text(when) or nil
+            end
         elseif pane.kind == "conditions" then
             local items = conditions(pane)
             return #items, function(i) return rules_now().condition_words(items[i]) end
