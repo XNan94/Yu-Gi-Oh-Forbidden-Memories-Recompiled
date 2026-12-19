@@ -9,6 +9,10 @@ int Mods_RegisterState(int owner, void *data, size_t size, unsigned version);
 int Mods_Provide(int owner, const char *name, void *pointer);
 void *Mods_Find(const char *qualified);
 void Mods_VisitState(void (*visit)(int owner, void *data, size_t size, unsigned version, void *context), void *context);
+/* While on, a FUSION or EQUIP dispatched is a question (the fusion helper's:
+ * what would these two cards make?): the before callbacks answer it, and no
+ * after callback hears of it, as nothing was done. */
+void Mods_Asking(int on);
 /* Any applied mod observes or replaces this gameplay event. */
 int Mods_HasSubscribers(unsigned event);
 /* Subscription `index` (from 0) of any mod: 0 past the last, else 1 with its

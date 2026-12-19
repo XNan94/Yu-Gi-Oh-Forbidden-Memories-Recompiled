@@ -18,16 +18,22 @@ WRONG = "6570:0010,6576:0000,6590:0020,6596:0000,6602:0020,6608:0000,6620:0010,6
 SUMMON = PICKS + ",6640:8000,6646:0000,6700:4000,6706:0000"
 
 
-def memory(path):
-    data = path.read_bytes()
-    at = 16
+def chunks(path):
+    """A save state's parts by their tags."""
+    data, at, found = path.read_bytes(), 16, {}
     while at + 20 <= len(data):
-        tag = data[at:at + 16].split(b"\0")[0]
+        tag = data[at:at + 16].split(b"\0")[0].decode("latin1")
         size, = struct.unpack_from("<I", data, at + 16)
-        if tag == b"memory":
-            return data[at + 20:at + 20 + size]
+        found[tag] = data[at + 20:at + 20 + size]
         at += 20 + size
-    raise AssertionError(f"No memory chunk in {path}")
+    return found
+
+
+def same_duel(a, b, message):
+    """Two runs end in the same state: cards, memory, both random seeds and all."""
+    a, b = chunks(OUT / a / "end.state"), chunks(OUT / b / "end.state")
+    differ = sorted(tag for tag in a.keys() | b.keys() if a.get(tag) != b.get(tag))
+    assert len(a["rng"]) == 4 and len(a["mod-rng"]) == 4 and not differ, f"{message}: {differ}"
 
 
 TEXT = {b"\xf8\xf6\xf2": "white", b"\xa0\xd6\x8f": "green", b"\x7c\x86\xe8": "red"}
@@ -69,7 +75,7 @@ def run(label, frame, sequence="", state=None, mode=1, mods=None, color="white")
         subprocess.run([str(ROOT / "tmp/pc/game32/memories-pc")], cwd=ROOT, env=env,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120)
     shot = max(folder.glob("*.bmp"), key=lambda p: p.stat().st_mtime_ns)
-    return memory(folder / "end.state"), panel_pixels(shot, color)
+    return chunks(folder / "end.state")["memory"], panel_pixels(shot, color)
 
 
 # Code mods. "numbers" touches what a mod that only shows ATK and DEF does, and
@@ -92,6 +98,19 @@ extern int CardRules_Fusion(int a, int b);
 static void *original;
 static int none(int a, int b) { (void)a; (void)b; host->log(host, "asked"); return 0; }
 static int start(void) { return host->hook(host, (void *)CardRules_Fusion, (void *)none, &original) != 0; }
+"""
+# The documented way to refuse fusions by code, drawing both kinds of random numbers for its answer.
+FORBIDS = """
+#include <stdlib.h>
+extern s32 Rand_GetInterval(s32 divisor);
+static void fusion(MemoriesModEvent *event)
+{
+    if (event->phase == MEMORIES_AFTER) { host->log(host, "told"); return; }
+    host->log(host, "asked %d %d", rand(), (int)Rand_GetInterval(100));
+    event->handled = 1;
+    event->result = 0;
+}
+static int start(void) { return host->subscribe(host, MEMORIES_EVENT_FUSION, 0, fusion); }
 """
 
 
@@ -119,7 +138,7 @@ def code_mods(opening, plain):
     fusion of its own for it to count. `plain`: the green pixels of the same
     picks with no mod. Each mod plays the opening itself: a state is refused
     with other mods than it was saved with."""
-    numbers, rules = code_mod("numbers", NUMBERS), code_mod("rules", RULES)
+    numbers, rules, forbids = code_mod("numbers", NUMBERS), code_mod("rules", RULES), code_mod("forbids", FORBIDS)
     run("numbers-hand", 6560, opening, mods=numbers)
     state = OUT / "numbers-hand/end.state"
     _, pixels = run("numbers", 6640, PICKS, state, mods=numbers, color="green")
@@ -132,12 +151,21 @@ def code_mods(opening, plain):
     run("rules-hand", 6560, opening, mods=rules)
     state = OUT / "rules-hand/end.state"
     on, pixels = run("rules", 6640, PICKS, state, mods=rules, color="green")
-    off, _ = run("rules-off", 6640, PICKS, state, mode=0, mods=rules)
+    run("rules-off", 6640, PICKS, state, mode=0, mods=rules)
     assert pixels == 0 and logged("rules", "asked") > 0, "The helper does not ask a mod that hooks CardRules_Fusion"
     assert logged("rules-off", "asked") == 0, "Something else asked, so the line above proves nothing"
-    assert on[0x1A7AD8:0x1A7AD8 + 30 * 28] == off[0x1A7AD8:0x1A7AD8 + 30 * 28] and any(on[0x1A7AD8:0x1A7AD8 + 30 * 28]), \
-        "Asking changed the cards, or there is no duel"
-    assert on[0xFE6F8:0xFE6FC] == off[0xFE6F8:0xFE6FC], "Asking changed game RNG"
+    assert any(on[0x1A7AD8:0x1A7AD8 + 30 * 28]), "There is no duel"
+    same_duel("rules", "rules-off", "Asking changed the duel")
+    run("forbids-hand", 6560, opening, mods=forbids)
+    state = OUT / "forbids-hand/end.state"
+    _, pixels = run("forbids", 6640, PICKS, state, mods=forbids, color="green")
+    run("forbids-off", 6640, PICKS, state, mode=0, mods=forbids)
+    assert pixels == 0 and logged("forbids", "asked") > 0, "The helper shows a fusion the mod's event forbids"
+    assert logged("forbids", "told") == 0 and logged("forbids-off", "asked") == 0, "The question was told as a fusion made"
+    same_duel("forbids", "forbids-off", "A mod's answer that draws random numbers changed the duel")
+    summoned, _ = run("forbids-summoned", 7500, SUMMON, state, mods=forbids)
+    assert struct.unpack_from("<h", summoned, 0x1A7AE4)[0] != 531 and logged("forbids-summoned", "told") > 0, \
+        "The duel itself does not follow the mod, so the helper was right to show the fusion"
 
 
 def main():
@@ -146,10 +174,10 @@ def main():
     assert pixels > 100, "Helper did not draw in the human hand phase"
     state = OUT / "hand/end.state"
     on, pixels = run("on", 6600, state=state)
-    off, hidden = run("off", 6600, state=state, mode=0)
+    _, hidden = run("off", 6600, state=state, mode=0)
     assert pixels > 100 and hidden == 0
-    assert on[0xFE6F8:0xFE6FC] == off[0xFE6F8:0xFE6FC], "Helper changed game RNG"
-    assert on[0x1A7AD8:0x1A7AD8 + 30 * 28] == off[0x1A7AD8:0x1A7AD8 + 30 * 28], "Helper changed cards"
+    assert any(on[0x1A7AD8:0x1A7AD8 + 30 * 28]), "There is no duel"
+    same_duel("on", "off", "The helper changed the duel")
     selected, pixels = run("selected", 6640, PICKS.split(",6590")[0], state)
     assert pixels > 100 and selected[0xEA039] == 1, "Target not white after one right pick"
     _, plain = run("picked", 6640, PICKS, state, color="green")

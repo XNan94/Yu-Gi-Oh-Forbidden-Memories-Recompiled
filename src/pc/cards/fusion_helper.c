@@ -84,34 +84,36 @@ static void bonuses(int equipment, int monster, int modifier, int defense_modifi
     *defense = guard;
 }
 
-/* An applied mod with code where the duel fuses, equips, places a card or
- * works out its numbers, and 1; 0 for none. What such code does is in no
- * table: it can only be asked, as the CPU's search does, and the helper does
- * not yet. It shows what the game's and the mods' tables give, and says whose
- * code may change it. CardRules_Fusion, CardRules_Equip and
- * Duel_GetTerrainBoost only answer questions, the helper's own among them: a
- * mod's hook there is asked. */
+/* An applied mod with code where the duel places a card or works out its
+ * numbers, and 1; 0 for none. Neither is a question the helper can ask: it
+ * says whose code may make the card or its ATK and DEF otherwise. */
 static int other_code(void)
 {
-    const void *const decides[] = {
-        (const void *)Duel_CheckFusion, (const void *)Duel_CheckEquip,
-        (const void *)DuelScene_UpdateCardPlacement, (const void *)Duel_CalcCardStats,
-    };
     const void *function;
-    unsigned event;
     int i, owner;
-    size_t k;
-    for (i = 0; Mods_SubscriptionAt(i, &owner, &event); i++)
-        if ((event == MEMORIES_EVENT_FUSION || event == MEMORIES_EVENT_EQUIP) && Mods_Active(owner)) return owner + 1;
     for (i = 0; Hooks_At(i, &owner, &function); i++)
-        for (k = 0; k < sizeof(decides) / sizeof(decides[0]); k++)
-            if (function == decides[k] && Mods_Active(owner)) return owner + 1;
+        if ((function == (const void *)DuelScene_UpdateCardPlacement || function == (const void *)Duel_CalcCardStats) &&
+            Mods_Active(owner)) return owner + 1;
     return 0;
 }
 
+/* A mod's code answers what fuses or equips. */
+static int answered(void)
+{
+    return Mods_HasSubscribers(MEMORIES_EVENT_FUSION) || Mods_HasSubscribers(MEMORIES_EVENT_EQUIP) ||
+        Hooks_IsHooked((const void *)Duel_CheckFusion) || Hooks_IsHooked((const void *)Duel_CheckEquip);
+}
+
+/* What the duel itself asks when a card is placed (duel_scene.c), and the
+ * CPU's search (ai_script.c) and AI Hard Mode's while they only look. */
+static int ask_fusion(int a, int b) { return Duel_CheckFusion(a, b); }
+static int ask_equip(int equipment, int monster) { return Duel_CheckEquip(equipment, monster); }
+
 static void look(void)
 {
-    static const FusionRules rules = {card, CardRules_Fusion, CardRules_Equip, NULL, bonuses};
+    static const FusionRules tables = {card, CardRules_Fusion, CardRules_Equip, NULL, bonuses},
+                             code = {card, ask_fusion, ask_equip, NULL, bonuses};
+    const FusionRules *rules = answered() ? &code : &tables;
     FusionCard hand[FUSION_HAND] = {{0}};
     int prefix[FUSION_HAND] = {-1, -1, -1, -1, -1};
     int slot, picked = 0, count = 0, side = gDuel_bActiveSide;
@@ -161,6 +163,7 @@ static void look(void)
             FusionCard hand[FUSION_HAND];
             int prefix[FUSION_HAND], picked, caps[2], field, tower, boosts[FUSION_HELPER_TYPES];
             unsigned tables, hooks;
+            int code;
         } key, kept;
         static int have;
         static FusionLine target, current, route;
@@ -177,12 +180,13 @@ static void look(void)
         for (type = 0; type < FUSION_HELPER_TYPES; type++) key.boosts[type] = Duel_GetTerrainBoost(type);
         key.tables = Tables_Generation();
         key.hooks = Hooks_Generation();
+        key.code = rules == &code;
         Fusion_SetCaps(key.caps[0], key.caps[1]); /* Draw's describe reads them too */
         if (!have || memcmp(&key, &kept, sizeof(key))) {
             FusionLine none, ahead;
-            Fusion_Plan(&rules, hand, NULL, 0, 0, &none, &target);
-            Fusion_Plan(&rules, hand, prefix, picked, 0, &current, &ahead);
-            status = Fusion_Toward(&rules, hand, prefix, picked, target.card, &route);
+            Fusion_Plan(rules, hand, NULL, 0, 0, &none, &target);
+            Fusion_Plan(rules, hand, prefix, picked, 0, &current, &ahead);
+            status = Fusion_Toward(rules, hand, prefix, picked, target.card, &route);
             memcpy(&kept, &key, sizeof(kept)); /* every byte, as memcmp reads them */
             have = 1;
         }
@@ -195,8 +199,8 @@ static void look(void)
     name(view.current.card.id, view.current_name);
 }
 
-/* A hook on the rules may draw a random number, the game's or the mods' own:
- * looking at the hand takes none. */
+/* A mod's code may draw a random number for its answer, the game's or the
+ * mods' own: looking at the hand takes none, and tells no mod of a fusion. */
 static void update(void)
 {
     unsigned char kept[16];
@@ -205,7 +209,9 @@ static void update(void)
     void *seed = Mods_RandSeed(&size);
     if (size > sizeof(kept)) size = sizeof(kept);
     memcpy(kept, seed, size);
+    Mods_Asking(1);
     look();
+    Mods_Asking(0);
     memcpy(seed, kept, size);
     gRand_dwSeed = game;
 }

@@ -121,6 +121,9 @@ void Mods_VisitState(void (*visit)(int, void *, size_t, unsigned, void *), void 
         if (Mods_Active(i) && states[i].data)
             visit(i, states[i].data, states[i].size, states[i].version, context);
 }
+static int asking;
+void Mods_Asking(int on) { asking = on; }
+
 void Mods_Dispatch(MemoriesModEvent *event)
 {
     Hook *snapshot;
@@ -128,6 +131,9 @@ void Mods_Dispatch(MemoriesModEvent *event)
     unsigned bit;
     if (!event || event->type >= MEMORIES_EVENT_COUNT || !n || mutating)
         return;
+    if (asking && event->phase == MEMORIES_AFTER &&
+        (event->type == MEMORIES_EVENT_FUSION || event->type == MEMORIES_EVENT_EQUIP))
+        return; /* nothing was done: a question has no after */
     bit = 1u << event->type;
     if (dispatching & bit)
         return; /* Calling the original from a replacement cannot recurse. */
