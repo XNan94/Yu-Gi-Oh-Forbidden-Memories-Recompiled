@@ -38,8 +38,8 @@ return function(app)
         local u, item = ui.unit, entry()
         local focused, first, lines = w:focused(), 1, {}
         local half, tag = (room - gap) // 2, ui.text_width("Weight") + 8 * u
-        local function line(keys, draw)
-            lines[#lines + 1] = draw
+        local function line(keys, draw, tall)
+            lines[#lines + 1] = {draw = draw, tall = tall or w.row}
             if ui.touch > 0 and keys[focused] then first = #lines end
         end
         if not adding then
@@ -56,8 +56,10 @@ return function(app)
                 if not said and kind == "pool" and Starters.drawn(app.project) ~= Starters.SIZE then
                     said = string.format("The pools draw %d of %d cards: the game uses none", Starters.drawn(app.project), Starters.SIZE)
                 end
-                w:label(x, top, room, said or kind == "deck" and total .. " cards" or "Its cards by their weight", said and app.colors.text or app.colors.muted)
-            end)
+                ui.clip(x, top, room, 20 * u)
+                ui.text(x, top + 10 * u, said or kind == "deck" and total .. " cards" or "Its cards by their weight", said and app.colors.text or app.colors.muted)
+                ui.clip()
+            end, 20 * u) -- a thin one: a phone needs the room for the cards
             line({starter_count = true}, function(top)
                 local button = (room - 3 * gap) // 4
                 w:label(x, top, tag, kind == "deck" and "Copies" or "Weight", app.colors.muted)
@@ -75,8 +77,8 @@ return function(app)
             end)
         end
         for i = first, #lines do
-            lines[i](y)
-            y = y + w.row + gap // 2
+            lines[i].draw(y)
+            y = y + lines[i].tall + gap // 2
         end
         local tall = math.max(height - y - gap, w.row)
         if adding then
