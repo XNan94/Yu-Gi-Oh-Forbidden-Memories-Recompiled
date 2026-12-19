@@ -6547,6 +6547,8 @@ adb install -r tmp/pc/android-x86/memories-x86.apk
   `tools/pc/android/make_icon.py <picture>` makes its files from one square
   picture, whose subject has to stay in the middle 60 percent: Android 8 and
   later show the middle two thirds, cut to the phone's shape.
+  The app's is Simon Muran's portrait from the HD pack (Unchiga, X@nder), made
+  with `--portrait portraits-01-simon-muran.png`, which cuts the frame off.
 - `--target android-armeabi-v7a` is refused: 32-bit ARM was removed.
 
 **The disc image.** On the first run the game finds no image and shows its
