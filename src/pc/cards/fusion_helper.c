@@ -41,6 +41,30 @@ void FusionHelper_Viewport(int x, int y, int w, int h)
 void FusionHelper_GetViewport(int *x, int *y, int *w, int *h)
 { *x = viewport.x; *y = viewport.y; *w = viewport.w; *h = viewport.h; }
 
+/* A card of the hand shown, while a mod hooks Duel_CalcCardStats; else NULL. */
+static DuelCardRecord *lent;
+
+/* What the mod's code makes of a card's ATK and DEF, put into the card's own:
+ * the duel asks by a record of its table, so the hand's card lends its own for
+ * the question, with this card in it, and has it back as it was. */
+static void ask_stats(FusionCard *of)
+{
+    DuelCardRecord kept;
+    unsigned stats;
+    if (!lent || !of->id || of->type >= 20) return;
+    kept = *lent;
+    lent->card_id = (s16)of->id;
+    lent->attack = (STAT16)of->attack;
+    lent->defense = (STAT16)of->defense;
+    lent->stat_modifier = (s16)of->modifier;
+    lent->defense_modifier = (s16)of->defense_modifier;
+    lent->status.f.terrain_modifier = (s16)of->terrain;
+    stats = (unsigned)Duel_CalcCardStats(lent);
+    *lent = kept;
+    of->attack += (int)(stats & 0xFFFF) - Fusion_Attack(*of);
+    of->defense += (int)(stats >> 16) - Fusion_Defense(*of);
+}
+
 static FusionCard card(int id)
 {
     FusionCard result = {0};
@@ -52,6 +76,7 @@ static FusionCard card(int id)
     result.attack = (int)(stats & CARD_STAT_VALUE_MASK) * CARD_STAT_SCALE;
     result.defense = (int)(stats >> CARD_STAT_DEFENSE_SHIFT & CARD_STAT_VALUE_MASK) * CARD_STAT_SCALE;
     result.terrain = Duel_GetTerrainBoost(result.type);
+    ask_stats(&result);
     return result;
 }
 
@@ -84,16 +109,15 @@ static void bonuses(int equipment, int monster, int modifier, int defense_modifi
     *defense = guard;
 }
 
-/* An applied mod with code where the duel places a card or works out its
- * numbers, and 1; 0 for none. Neither is a question the helper can ask: it
- * says whose code may make the card or its ATK and DEF otherwise. */
+/* An applied mod with code over the placement of a card, and 1; 0 for none:
+ * the whole of that screen, and no question the helper can ask. It says whose
+ * code may make the card otherwise. */
 static int other_code(void)
 {
     const void *function;
     int i, owner;
     for (i = 0; Hooks_At(i, &owner, &function); i++)
-        if ((function == (const void *)DuelScene_UpdateCardPlacement || function == (const void *)Duel_CalcCardStats) &&
-            Mods_Active(owner)) return owner + 1;
+        if (function == (const void *)DuelScene_UpdateCardPlacement && Mods_Active(owner)) return owner + 1;
     return 0;
 }
 
@@ -151,6 +175,12 @@ static void look(void)
     view.visible = 1;
     view.other = other_code();
     view.picked = picked;
+    Fusion_SetCaps(Tables_StatCap(0), Tables_StatCap(1)); /* Draw's describe and ask_stats read them too */
+    if (Hooks_IsHooked((const void *)Duel_CalcCardStats)) {
+        for (slot = 0; !hand[slot].id; slot++) {}
+        lent = &gDuel_aCardRecords[((const DisplayObject *)gDuelHand_aSlots[slot].object)->kind_index.card_record_index];
+        for (slot = 0; slot < FUSION_HAND; slot++) ask_stats(&hand[slot]);
+    }
     {
         /* The search is asked for at every frame shown (Signature, then
          * Draw), and with a mod's thousands of rules it costs milliseconds
@@ -183,7 +213,6 @@ static void look(void)
         key.hooks = Hooks_Generation();
         key.events = Mods_EventsGeneration();
         key.code = rules == &code;
-        Fusion_SetCaps(key.caps[0], key.caps[1]); /* Draw's describe reads them too */
         if (!have || memcmp(&key, &kept, sizeof(key))) {
             FusionLine none, ahead;
             Fusion_Plan(rules, hand, NULL, 0, 0, &none, &target);
@@ -197,6 +226,7 @@ static void look(void)
         view.route = route;
         view.status = status;
     }
+    lent = NULL;
     name(view.target.card.id, view.name);
     name(view.current.card.id, view.current_name);
 }
