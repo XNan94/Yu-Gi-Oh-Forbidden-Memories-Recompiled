@@ -255,6 +255,29 @@ do
     assert(n:notes(4) == "" and next(n:fields(4)) == nil, "emptied, they are none")
 end
 
+-- The list of a monster's effects: kept as the file has it, whatever it holds, and set whole.
+do
+    local odd = {{when = "summon", ["do"] = "boost", attack = 5, mine = {1, {a = true}}}, 7, "x"}
+    setmetatable(odd, {__list = true}) -- as push_json marks one
+    local p = project({cards = {{replace = 1, monster_effects = odd}}})
+    assert(p:monster_effects(1) == odd and p:is_changed(1) and not p:unsaved(), "read")
+    p:set(1, "attack", 10)
+    assert(p:fields(1).monster_effects == odd, "kept beside a change")
+    p:set(1, "monster_effects", {})
+    assert(same(p:fields(1).monster_effects, {}) and p:is_changed(1), "none at all")
+    p:set(1, "monster_effects", nil)
+    assert(p:fields(1).monster_effects == nil and p:monster_effects(2) == nil, "nothing said")
+    local null = setmetatable({replace = 1, monster_effects = false}, {__null = {monster_effects = true}, __order = {"replace", "monster_effects"}})
+    assert(same(project({cards = {{replace = 1, monster_effects = odd}, null}}):monster_effects(1), {}), "a null is none")
+    for _, wrong in ipairs({"x", 5, true, false, {when = "summon"}}) do
+        assert(project({cards = {{replace = 1, monster_effects = odd}, {replace = 1, monster_effects = wrong}}}):monster_effects(1) == odd,
+               "what is no list leaves the earlier entry's")
+    end
+    local r = project({cards = {{replace = 1, monster_effects = odd}}})
+    r:reset(1)
+    assert(r:monster_effects(1) == nil and r:unsaved() and not r:is_changed(1), "as on the disc")
+end
+
 -- What an equip adds: cards 1 to 3 made equips, 3 playing as 2.
 do
     local cards = {{replace = 1, type = "Equip"}, {replace = 2, type = "Equip"}, {replace = 3, type = "Equip", effect = 2}}

@@ -114,7 +114,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
-                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, trap_points = {}, trap_table = {}, bonus_edits = {},
+                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, trap_points = {}, trap_table = {}, bonus_edits = {}, effect_lists = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
                                password_file = {}, password_of = {}, password_own = {}, password_written = {}, password_lock = false,
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
@@ -231,6 +231,10 @@ end
 -- The modder's own words on a card, which the game does not read: of several entries all, a line between (cards.c add_notes).
 function Project:notes(id) return self.card_notes[id] or "" end
 
+-- What the mod makes a monster do, a list of the entry's objects ({} takes an earlier mod's away), or nil when it says
+-- nothing. Not to be changed: set gives another list.
+function Project:monster_effects(id) return self.effect_lists[id] end
+
 function Project:read_entry(id, entry)
     local card, disc = self:edit(id), self:disc(id)
     if is_text(entry.name) then card.name = entry.name end
@@ -252,6 +256,11 @@ function Project:read_entry(id, entry)
         card.star2 = index_of(self.names.stars, entry.stars[2] or 0, card.star2, all_letters)
     end
     if is_text(entry.notes) then self.card_notes[id] = (self.card_notes[id] and self.card_notes[id] .. "\n" or "") .. entry.notes end
+    -- "monster_effects" (monster_effects.c MonsterEffects_ReadEx): a list, or a null for none; what is neither leaves the
+    -- earlier entry's. Each effect is kept as the file has it, one the game refuses too.
+    local list = entry.monster_effects
+    if type(list) == "table" and not is_object(list) then self.effect_lists[id] = list
+    elseif is_null(entry, "monster_effects") then self.effect_lists[id] = {} end
     -- A null, which takes an earlier mod's away, is kept as false; so is a number or a text the game does not take, as it is.
     local points = entry.trap_threshold
     local before = self.trap_points[id]
@@ -351,6 +360,7 @@ end
 function Project:set(id, key, value)
     if key == "effect" then return self:set_effect(id, value) end
     if key == "notes" then return self:touch(id, function() self.card_notes[id] = value:find("%S") and value or nil end) end
+    if key == "monster_effects" then return self:touch(id, function() self.effect_lists[id] = value end) end
     if key == "trap_threshold" then -- nil for the effect's own
         if value and value > Project.TRAP_MAX then value = Project.TRAP_MAX end
         return self:touch(id, function() self.trap_points[id] = value end)
@@ -404,14 +414,14 @@ function Project:reset(id)
     if self:bonus_changed(id) then self:set_equip_bonus(id) end
     self:touch(id, function()
         self.entries[id], self.card_effects[id], self.effect_text[id] = nil, nil, nil
-        self.trap_points[id] = nil
+        self.trap_points[id], self.effect_lists[id] = nil, nil
         self:password_touched(id)
     end, true)
 end
 
 function Project:is_changed(id)
     return self.changed[id] == true or self.card_effects[id] ~= nil or self.effect_text[id] ~= nil or self.trap_points[id] ~= nil or
-        self:password_changed(id) or self:bonus_changed(id)
+        self.effect_lists[id] ~= nil or self:password_changed(id) or self:bonus_changed(id)
 end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.info_edits) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
     #self:equip_edits() > 0 or #self:bonus_cards() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() or
@@ -442,7 +452,7 @@ function Project:fields(id)
     end
     if card.frame ~= 0 then out.frame = self.names.frame_words[card.frame] or card.frame end
     if card.tags then out.tags = card.tags end
-    out.trap_threshold, out.notes = self.trap_points[id], self.card_notes[id]
+    out.trap_threshold, out.notes, out.monster_effects = self.trap_points[id], self.card_notes[id], self.effect_lists[id]
     out.effect = self.effect_text[id] or self.card_effects[id] -- as the file wrote it, until the screen changes it
     return out
 end
