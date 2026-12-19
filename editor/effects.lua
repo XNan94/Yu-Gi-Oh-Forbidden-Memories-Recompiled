@@ -156,6 +156,7 @@ return function(app)
     end
 
     function effects.draw(x, y, width, height)
+        while top().line and not given(top()) do pop() end -- its line is gone with what it went with
         local u, pane = ui.unit, top()
         local gap = 8 * u
         local button = ui.text_width("Done") + 24 * u
@@ -263,6 +264,7 @@ return function(app)
             local items = {table.unpack(items_of(pane))}
             table.remove(items, pane.row)
             put_items(pane, items)
+            pane.row = math.max(1, math.min(pane.row, #items))
         elseif key == "fx_none" then app.project:set(id, "monster_effects", setmetatable({}, {__list = true}))
         elseif key == "fx_leave" then app.project:set(id, "monster_effects", nil) end
         return true

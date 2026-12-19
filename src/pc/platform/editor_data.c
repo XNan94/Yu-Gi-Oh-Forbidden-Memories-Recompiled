@@ -339,6 +339,7 @@ static void add_object(lua_State *L, JsonText *out, int index, const char *field
     int first = 1;
     lua_newtable(L); /* base + 1: the names, in order */
     lua_newtable(L); /* base + 2: the names put */
+    lua_newtable(L); /* base + 3: for a name written twice, the place of its later value in `__again` */
     if (luaL_getmetafield(L, table, "__order") == LUA_TTABLE) {
         for (i = 1; i <= (lua_Integer)lua_rawlen(L, -1); i++) {
             if (lua_rawgeti(L, -1, i) != LUA_TSTRING) luaL_error(L, "a card's \"%s\" has a member with no name", field);
@@ -349,11 +350,19 @@ static void add_object(lua_State *L, JsonText *out, int index, const char *field
                 lua_rawset(L, base + 2);
                 lua_pushvalue(L, -2);
                 lua_rawseti(L, base + 1, ++count);
+            } else if (luaL_getmetafield(L, table, "__again") == LUA_TTABLE) {
+                if (lua_rawgeti(L, -1, i) != LUA_TNIL) {
+                    lua_pushvalue(L, -4);
+                    lua_rawseti(L, base + 1, ++count);
+                    lua_pushinteger(L, i);
+                    lua_rawseti(L, base + 3, count);
+                }
+                lua_pop(L, 2);
             }
-            lua_pop(L, 2);
+            lua_settop(L, base + 4); /* the three tables and `__order` */
         }
     }
-    lua_settop(L, base + 2);
+    lua_settop(L, base + 3);
     for (lua_pushnil(L); lua_next(L, table); lua_pop(L, 1)) {
         lua_Integer at;
         if (lua_type(L, -2) != LUA_TSTRING) luaL_error(L, "a card's \"%s\" has a member with no name", field);
@@ -375,8 +384,17 @@ static void add_object(lua_State *L, JsonText *out, int index, const char *field
     JsonText_Add(out, "{");
     for (i = 1; i <= count; i++) {
         lua_rawgeti(L, base + 1, i);
-        lua_pushvalue(L, -1);
-        if (lua_rawget(L, table) != LUA_TNIL) {
+        if (lua_rawgeti(L, base + 3, i) != LUA_TNIL) {
+            luaL_getmetafield(L, table, "__again");
+            lua_rawgeti(L, -1, lua_tointeger(L, -2));
+            lua_replace(L, -3);
+            lua_pop(L, 1);
+        } else {
+            lua_pop(L, 1);
+            lua_pushvalue(L, -1);
+            lua_rawget(L, table);
+        }
+        if (!lua_isnil(L, -1)) {
             if (!first) JsonText_Add(out, ", ");
             first = 0;
             JsonText_String(out, lua_tostring(L, -2));
