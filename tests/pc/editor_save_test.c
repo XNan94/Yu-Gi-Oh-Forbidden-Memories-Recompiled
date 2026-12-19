@@ -40,6 +40,13 @@ int Cards_DiscNameUtf8(int id, char *out, size_t size)
     return 1;
 }
 
+int Cards_DiscDescriptionUtf8(int id, char *out, size_t size)
+{
+    if (id < 1 || id > CARDS) return 0;
+    snprintf(out, size, "The text\nof card %d", id);
+    return 1;
+}
+
 /* This test's equip card: the only card the disc stub below has as an equip. */
 #define EQUIP_CARD 4
 
@@ -1302,13 +1309,13 @@ int main(int argc, char **argv)
                       "local deep, value = {}, 1\n"
                       "for i = 1, 20 do deep, value = {deep}, {value} end\n"
                       "local ok_deep, why_deep = yfm.project.save('one-mod', 'Deep', {}, {}, {}, {}, {{card = 10, tributes = {deep, 7},\n"
-                      "    result = 4}}, {})\n"
+                      "    result = 4}}, {}, nil)\n"
                       "assert(ok_deep, 'the deep value is written: ' .. tostring(why_deep))\n"
                       "assert(yfm.project.read('one-mod'), 'and the file is read')\n"
                       "local too, node = {}, 1\n"
                       "for i = 1, 500 do too, node = {too}, {node} end\n"
                       "local ok, why = pcall(yfm.project.save, 'one-mod', 'Deep', {}, {}, {}, {},\n"
-                      "    {{card = 10, tributes = {too, 7}, result = 4}}, {})\n"
+                      "    {{card = 10, tributes = {too, 7}, result = 4}}, {}, nil)\n"
                       "assert(not ok and tostring(why):find('nested too deeply'), 'a value nested past the limit is an error: ' .. tostring(why))\n") != LUA_OK)
         fail("a deeply nested ritual value", lua_tostring(L, -1));
     lua_close(L);
@@ -2551,11 +2558,11 @@ int main(int argc, char **argv)
     EditorData_Install(L);
     if (luaL_dostring(L, "local long = string.rep('n', 32)\n"
                          "local ok, why = pcall(yfm.project.save, 'test-mod', 'Test', {}, {}, {}, {}, {},\n"
-                         "    {{place = 1, name = long}})\n"
+                         "    {{place = 1, name = long}}, nil)\n"
                          "assert(not ok and tostring(why):find('under 31 letters'), 'a name past the game\\'s is an error: ' .. tostring(why))\n"
                          "assert(yfm.project.read('test-mod').duelists[1].id == 'a', 'the failed Save wrote nothing')\n"
                          "local ok2, why2 = yfm.project.save('test-mod', 'Test', {}, {}, {}, {}, {},\n"
-                         "    {{entry = {id = 'b', copy = '2', unlock = {wins = 1}}}})\n"
+                         "    {{entry = {id = 'b', copy = '2', unlock = {wins = 1}}}}, nil)\n"
                          "assert(ok2, 'the good Save after it writes: ' .. tostring(why2))\n") != LUA_OK)
         fail("a Save that fails in collect_duelists, then a good one", lua_tostring(L, -1));
     lua_close(L);
@@ -2587,11 +2594,13 @@ int main(int argc, char **argv)
     if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
     lua_pop(L, 1);
     EditorData_Install(L);
-    if (luaL_dostring(L, "local ok, why = pcall(yfm.project.save, 'one-mod', 'X', {}, {}, {}, {}, {}, {})\n"
-                         "assert(ok, 'eight arguments are taken: ' .. tostring(why))\n"
-                         "local ok2, why2 = pcall(yfm.project.save, 'one-mod', 'X', {}, {}, {}, {}, {})\n"
-                         "assert(not ok2 and tostring(why2):find('save takes 8 arguments'),\n"
-                         "       'seven are an error: ' .. tostring(why2))\n") != LUA_OK)
+    if (luaL_dostring(L, "local ok, why = pcall(yfm.project.save, 'one-mod', 'X', {}, {}, {}, {}, {}, {}, {author = 'Ana', description = 'a\\nb'})\n"
+                         "assert(ok, 'nine arguments are taken: ' .. tostring(why))\n"
+                         "local read = yfm.project.read('one-mod')\n"
+                         "assert(read.author == 'Ana' and read.description == 'a\\nb' and read.name == 'X', 'what the mod says of itself is written')\n"
+                         "local ok2, why2 = pcall(yfm.project.save, 'one-mod', 'X', {}, {}, {}, {}, {}, {})\n"
+                         "assert(not ok2 and tostring(why2):find('save takes 9 arguments'),\n"
+                         "       'eight are an error: ' .. tostring(why2))\n") != LUA_OK)
         fail("a Save with the wrong argument count", lua_tostring(L, -1));
     lua_close(L);
 

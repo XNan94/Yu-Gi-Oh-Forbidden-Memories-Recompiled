@@ -233,6 +233,7 @@ int Cards_NameUtf8(int id, char *out, size_t size);
 typedef struct CardDiscFacts { int attack, defense, level, type, attribute, star1, star2; } CardDiscFacts;
 int Cards_DiscFacts(int id, CardDiscFacts *out);
 int Cards_DiscNameUtf8(int id, char *out, size_t size);
+int Cards_DiscDescriptionUtf8(int id, char *out, size_t size);
 
 /* A card's own text (glyph codes, 0xFE between lines, 0xFF at the end), or
  * NULL when it has its base's. */

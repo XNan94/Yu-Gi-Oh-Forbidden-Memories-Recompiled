@@ -94,6 +94,31 @@ static void add_string_member(JsonText *out, int *first, const char *name, const
     JsonText_String(out, text);
 }
 
+/* The mod's own texts that the editor may write beside its name, in the order a file has them. */
+#define INFO_COUNT 3
+static const char *const info_names[INFO_COUNT] = {"version", "author", "description"};
+static const char *info_text(const ModProject *project, int which)
+{
+    return which == 0 ? project->version : which == 1 ? project->author : project->description;
+}
+
+static int info_of(const char *name)
+{
+    int i;
+    for (i = 0; i < INFO_COUNT; i++) if (strcmp(name, info_names[i]) == 0) return i;
+    return -1;
+}
+
+/* Those the file `root` does not have. */
+static void add_missing_info(JsonText *out, int *first, const ModProject *project, const JsonValue *root)
+{
+    int i;
+    for (i = 0; i < INFO_COUNT; i++) {
+        const char *text = info_text(project, i);
+        if (text && *text && !(root && Json_Member(root, info_names[i]))) add_string_member(out, first, info_names[i], text);
+    }
+}
+
 static void add_number_member(JsonText *out, int *first, const char *name, long number)
 {
     add_comma(out, first);
@@ -1145,8 +1170,13 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
                 /* Nothing to write (no edit): the member stays as it is. */
                 if (!add_duelists(&compact, &first, member, project, duelist_entries))
                     add_member(&compact, &first, name, member);
-            } else if (name && strcmp(name, "name") == 0 && project->name) {
-                add_string_member(&compact, &first, "name", project->name);
+            } else if (name && strcmp(name, "name") == 0) {
+                if (project->name) add_string_member(&compact, &first, "name", project->name);
+                else add_member(&compact, &first, name, member);
+                if (first_named(root, member)) add_missing_info(&compact, &first, project, root);
+            } else if (name && info_of(name) >= 0 && info_text(project, info_of(name))) {
+                const char *text = info_text(project, info_of(name));
+                if (*text) add_string_member(&compact, &first, name, text);
             } else if (name && table_of(name) >= 0 && !tables_present[table_of(name)] &&
                        first_named(root, member)) {
                 int table = table_of(name);
@@ -1171,6 +1201,10 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
                 add_member(&compact, &first, name ? name : "", member);
             }
         }
+        if (!Json_Member(root, "name")) {
+            if (project->name) add_string_member(&compact, &first, "name", project->name);
+            add_missing_info(&compact, &first, project, root);
+        }
         if (!has_cards && any_fields) {
             add_comma(&compact, &first);
             JsonText_String(&compact, "cards");
@@ -1188,7 +1222,8 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     } else {
         add_string_member(&compact, &first, "id", project->id ? project->id : "");
         add_string_member(&compact, &first, "name", project->name ? project->name : "");
-        add_string_member(&compact, &first, "version", "1.0");
+        if (!project->version) add_string_member(&compact, &first, "version", "1.0");
+        add_missing_info(&compact, &first, project, NULL);
         add_comma(&compact, &first);
         JsonText_String(&compact, "cards");
         JsonText_Add(&compact, ": ");

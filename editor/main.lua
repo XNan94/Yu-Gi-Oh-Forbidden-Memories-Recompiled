@@ -26,13 +26,15 @@ local screens = {
     equips = ui.include("equips.lua")(app),
     rituals = ui.include("rituals.lua")(app),
     duelists = ui.include("duelists.lua")(app),
+    info = ui.include("info.lua")(app),
 }
 local screen = "mods"
 
 -- The screens of a mod -- its cards, drops, decks, fusions, equips and rituals -- switched between in the bar.
 local TABS = {{name = "cards", title = "Cards"}, {name = "drops", title = "Drops"}, {name = "decks", title = "Decks"},
               {name = "fusions", title = "Fusions"}, {name = "equips", title = "Equips"},
-              {name = "rituals", title = "Rituals"}, {name = "duelists", title = "Duelists"}}
+              {name = "rituals", title = "Rituals"}, {name = "duelists", title = "Duelists"},
+              {name = "info", title = "Mod"}}
 
 -- The pools the editor works with: the game's disc and names, the editor's own arithmetic (pools.lua).
 local Pools = ui.include("pools.lua")
@@ -154,19 +156,27 @@ local function tabs(width, top)
     return row + gap
 end
 
+-- Where a finger's keyboard begins: it covers a little over the lower half of the window.
+function app.above_keyboard(height) return height * 9 // 20 end
+
 function draw(width, height)
+    -- A field of several lines needs the room above the keyboard: the tabs give way while it is written in.
+    local writing = ui.touch > 0 and app.w:writing()
+    app.writing = writing -- for the screens, which ask while the last draw is already gone
     app.w:begin()
     local top = app.w.row + 16 * ui.unit
-    top = top + tabs(width, top)
+    if not writing then top = top + tabs(width, top) end
     screens[screen].draw(top, width, height)
     if app.asking then app.w:shut() end
     bar(width)
     app.w:finish()
     local waiting = app.w.waiting
-    if #waiting > 0 then -- one at a time: it may give the focus to another field not drawn yet
-        app.w.waiting = {}
-        event(table.remove(waiting, 1))
-        table.move(waiting, 1, #waiting, #app.w.waiting + 1, app.w.waiting)
+    if #waiting > 0 or writing ~= (ui.touch > 0 and app.w:writing()) then
+        if #waiting > 0 then -- one at a time: it may give the focus to another field not drawn yet
+            app.w.waiting = {}
+            event(table.remove(waiting, 1))
+            table.move(waiting, 1, #waiting, #app.w.waiting + 1, app.w.waiting)
+        end
         ui.fill(0, 0, width, height, app.colors.background) -- over this draw, the window being cleared once
         draw(width, height)
     end

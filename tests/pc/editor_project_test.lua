@@ -2407,6 +2407,11 @@ local function duelists_tests()
     local holed = pooled({duelists = {[1] = {id = "a", copy = "1"}, [3] = {id = "c", copy = "2"}}})
     assert(holed.duelist_lock == "not a list", "a list with a hole is locked: " .. tostring(holed.duelist_lock))
     assert(#holed:duelist_rows() == 0, "and it has no rows")
+    -- A mod is never without a name; its other texts may be taken away.
+    local told = pooled({name = "Mine", author = "Ana"})
+    told:set_about("name", "")
+    told:set_about("author", "")
+    assert(told:about("name") == "Mine" and told:about("author") == "" and told.info_edits.author == "", "an empty name is none")
     -- An empty list is a list.
     local empty = pooled({duelists = {}})
     assert(empty.duelist_lock == nil and empty:add_duelist(1, "x") == true, "an empty list takes an add")

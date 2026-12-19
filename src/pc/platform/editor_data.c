@@ -37,7 +37,7 @@
 #define DUELIST_EDITS_MAX 256
 /* The arguments project_save takes from the script: folder, name, cards, drops, fusions, equips,
  * rituals, duelists. */
-#define SAVE_ARGS 8
+#define SAVE_ARGS 9
 /* duelists.c's DUELIST_NAME_MAX: the bytes the game keeps of a name, its end included. */
 #define DUELIST_NAME_BYTES 32
 /* The ritual rules one Save writes: one per ritual card the editor changed. */
@@ -55,12 +55,16 @@ static int cards_disc(lua_State *L)
 {
     int id = (int)luaL_checkinteger(L, 1);
     CardDiscFacts facts;
-    char name[256];
-    if (!Cards_DiscFacts(id, &facts) || !Cards_DiscNameUtf8(id, name, sizeof(name))) return 0;
-    lua_createtable(L, 0, 11);
+    char name[256], text[1024];
+    if (!Cards_DiscFacts(id, &facts) || !Cards_DiscNameUtf8(id, name, sizeof(name)) ||
+        !Cards_DiscDescriptionUtf8(id, text, sizeof(text)))
+        return 0;
+    lua_createtable(L, 0, 12);
     set_integer(L, "id", id);
     lua_pushstring(L, name);
     lua_setfield(L, -2, "name");
+    lua_pushstring(L, text);
+    lua_setfield(L, -2, "description");
     set_integer(L, "attack", facts.attack);
     set_integer(L, "defense", facts.defense);
     set_integer(L, "level", facts.level);
@@ -1023,9 +1027,9 @@ static int project_save(lua_State *L)
     int status, ok = 0;
     if (!manifest_path(L, path, folder)) return 2;
     /* The script's arguments, one by one: folder, name, cards, drops, fusions, equips, rituals,
-     * duelists. A count off by one is how the rituals were once cut, so it is refused outright. */
+     * duelists, the mod's own texts. A count off by one is how the rituals were once cut, so it is refused outright. */
     if (lua_gettop(L) != SAVE_ARGS)
-        return luaL_error(L, "save takes %d arguments (folder, name, cards, drops, fusions, equips, rituals, duelists), not %d",
+        return luaL_error(L, "save takes %d arguments (folder, name, cards, drops, fusions, equips, rituals, duelists, info), not %d",
                           SAVE_ARGS, lua_gettop(L));
     lua_settop(L, SAVE_ARGS);
     lua_pushcfunction(L, collect_cards);
@@ -1061,6 +1065,15 @@ static int project_save(lua_State *L)
         lua_pushlightuserdata(L, &duelists_written);
         lua_pushvalue(L, 8);
         status = lua_pcall(L, 2, 0, 0);
+    }
+    if (status == LUA_OK && lua_istable(L, 9)) { /* its strings stay: the table is an argument */
+        lua_getfield(L, 9, "author");
+        lua_getfield(L, 9, "version");
+        lua_getfield(L, 9, "description");
+        project.author = lua_tostring(L, -3);
+        project.version = lua_tostring(L, -2);
+        project.description = lua_tostring(L, -1);
+        lua_pop(L, 3);
     }
     if (status == LUA_OK) {
         project.count = request.count;

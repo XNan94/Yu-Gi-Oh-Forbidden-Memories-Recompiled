@@ -113,24 +113,31 @@ end
 -- `game` is yfm.cards, `names` names.lua, `pools` the pools the editor works with (main.lua joins yfm.pools and
 -- pools.lua: names, count, disc, apply, edit_for, same). `folder` is where the mod is or will be, `manifest` its
 -- mod.json as yfm.project.read gives it, or nil for a new one.
+local INFO = {"author", "version", "description"} -- a mod's own texts, beside its name
+
 function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is the folder's, or mod.json's "id"
-    local self = setmetatable({game = game, names = names, folder = folder, name = name, touched = {}, written = {}, entries = {},
+    local self = setmetatable({game = game, names = names, folder = folder, name = name, file_name = name, touched = {}, written = {}, entries = {},
                                changed = {}, disc_cards = {}, by_name = nil, is_new = manifest == nil,
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
                                equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
-                               duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
+                               info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
                                declared = declared_settings(manifest),
                                monster_types = declared_types(manifest, names.first_magic or 20)}, Project)
     if manifest then
         self.manifest_id = manifest.id
         self.name = is_text(manifest.name) and manifest.name or name
+        for _, key in ipairs(INFO) do
+            local value = manifest[key]
+            self.info[key] = type(value) == "number" and tostring(value) or is_text(value) and value or nil
+        end
         for _, entry in ipairs(type(manifest.cards) == "table" and manifest.cards or {}) do
             local id = type(entry) == "table" and entry.replace ~= nil and self:number_of(entry.replace)
             if id then self:read_entry(id, entry) end
         end
+        self.file_name = self.name
         self:read_drops(manifest.drops)
         self:read_fusions(manifest.fusions)
         self:read_rituals(manifest.rituals)
@@ -189,7 +196,8 @@ function Project:read_entry(id, entry)
         card.star1 = index_of(self.names.stars, entry.stars[1] or 0, card.star1, all_letters)
         card.star2 = index_of(self.names.stars, entry.stars[2] or 0, card.star2, all_letters)
     end
-    if type(entry.description) == "string" then card.description = entry.description end
+    -- An empty one is none: the game shows the disc's.
+    if is_text(entry.description) and entry.description ~= "" then card.description = entry.description end
     self.changed[id] = self:differs(card, disc) or nil
 end
 
@@ -207,7 +215,6 @@ function Project:edit(id)
 end
 
 function Project:differs(card, disc)
-    if card.description ~= nil then return true end
     for key, value in pairs(disc) do
         if card[key] ~= value then return true end
     end
@@ -273,13 +280,30 @@ function Project:set(id, key, value)
     self:touch(id, function() self:edit(id)[key] = value end, EQUIP_FIELDS[key] == true)
 end
 
+-- What the mod says of itself: its "name", and its "author", "version" and "description", "" for one it has not.
+function Project:about(key)
+    if key == "name" then return self.name end
+    return self.info_edits[key] or self.info[key] or not self.info[key] and key == "version" and self.is_new and "1.0" or ""
+end
+
+-- A text the same as the file's is no edit, and a mod is never without a name.
+function Project:set_about(key, text)
+    if key == "name" then
+        if not is_text(text) then return end
+        self.info_edits.name = text ~= self.file_name and text or nil
+        self.name = text
+    else
+        self.info_edits[key] = text ~= (self.info[key] or self.is_new and key == "version" and "1.0" or "") and text or nil
+    end
+end
+
 -- The card back as the disc has it.
 function Project:reset(id)
     self:touch(id, function() self.entries[id] = nil end, true)
 end
 
 function Project:is_changed(id) return self.changed[id] == true end
-function Project:unsaved() return next(self.touched) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
+function Project:unsaved() return next(self.touched) ~= nil or next(self.info_edits) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
     #self:equip_edits() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() end
 
 -- Whether the rituals are what is unsaved: a ritual change Save writes, or one it cannot write yet.
@@ -294,7 +318,7 @@ local function star(names, value) return value == 0 and 0 or named(names, value)
 function Project:fields(id)
     local card, disc, out = self:card(id), self:disc(id), {}
     if card.name ~= disc.name then out.name = card.name end
-    out.description = card.description
+    if card.description ~= disc.description then out.description = card.description end
     for _, key in ipairs(NUMBERS) do
         if card[key] ~= disc[key] then out[key] = card[key] end
     end
@@ -3730,9 +3754,15 @@ function Project:save(write)
     local equips, why_equips = self:equip_edits()
     if not equips then return nil, why_equips end
     local rituals = self:ritual_edits()
-    local ok, why = write(self.folder, self.is_new and self.name or nil, cards, drops, fusions, equips, rituals,
-                        self:duelist_value())
+    local about = self.info_edits
+    local ok, why = write(self.folder, (self.is_new or about.name) and self.name or nil, cards, drops, fusions, equips, rituals,
+                        self:duelist_value(), next(about) ~= nil and about or nil)
     if not ok then return nil, why end
+    for _, key in ipairs(INFO) do
+        if self.is_new and key == "version" then self.info.version = "1.0" end
+        if about[key] then self.info[key] = about[key] ~= "" and about[key] or nil end
+    end
+    self.info_edits, self.file_name = {}, self.name
     self.touched, self.written, self.is_new = {}, {}, false
     self:pools_saved(drops)
     self:fusion_saved(fusions)

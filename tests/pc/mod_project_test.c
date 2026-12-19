@@ -63,6 +63,27 @@ static void check(const char *what, const char *old, const ModProjectCard *cards
     JsonText_Free(&out);
 }
 
+/* The same of a mod's own texts, with no card. */
+static void check_info(const char *what, const char *old, const char *name, const char *author, const char *version,
+                       const char *description, const char *expected)
+{
+    ModProject project = {0};
+    JsonText out = {0}, again = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.name = name;
+    project.author = author;
+    project.version = version;
+    project.description = description;
+    if (!ModProject_Merge(old, &project, &out, why, sizeof why) || strcmp(out.text, expected) != 0 ||
+        !ModProject_Merge(out.text, &project, &again, why, sizeof why) || strcmp(again.text, out.text) != 0) {
+        printf("FAIL %s: %s\n--- got ---\n%s\n--- want ---\n%s\n", what, why, out.text ? out.text : "(null)", expected);
+        failures++;
+    }
+    JsonText_Free(&out);
+    JsonText_Free(&again);
+}
+
 static void refuse(const char *what, const char *old, const ModProjectCard *cards, int count)
 {
     ModProject project = {0};
@@ -426,6 +447,16 @@ int main(void)
           "    \"version\": \"1.0\",\n"
           "    \"cards\": []\n"
           "}\n");
+    check_info("what a mod says of itself, added after its name", "{\"id\": \"m\", \"name\": \"M\", \"drops\": {}}", NULL, "Ana", NULL, "a\nb",
+          "{\n    \"id\": \"m\",\n    \"name\": \"M\",\n    \"author\": \"Ana\",\n    \"description\": \"a\\nb\",\n    \"drops\": {}\n}\n");
+    check_info("changed where it stands, one taken away, the rest kept", "{\"author\": \"Ana\", \"x\": 1, \"version\": \"1.0\", \"name\": \"M\"}",
+          "N", "", "1.1", NULL, "{\n    \"x\": 1,\n    \"version\": \"1.1\",\n    \"name\": \"N\"\n}\n");
+    check_info("a file with no name", "{\"id\": \"m\"}", "N", "Ana", NULL, NULL,
+          "{\n    \"id\": \"m\",\n    \"name\": \"N\",\n    \"author\": \"Ana\"\n}\n");
+    check_info("one to take away that is not there", "{\"id\": \"m\", \"name\": \"M\"}", NULL, "", NULL, "",
+          "{\n    \"id\": \"m\",\n    \"name\": \"M\"\n}\n");
+    check_info("a new mod's", NULL, "N", "Ana", "0.1", NULL,
+          "{\n    \"id\": \"mod\",\n    \"name\": \"N\",\n    \"version\": \"0.1\",\n    \"author\": \"Ana\",\n    \"cards\": []\n}\n");
     check("last field gone", "{\"id\": \"m\", \"cards\": [{\"replace\": 2, \"name\": \"old\"}]}", two, 1, NULL,
           "{\n"
           "    \"id\": \"m\"\n"

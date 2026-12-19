@@ -32,7 +32,7 @@ local card_types = {}   -- the type of some cards, the disc's otherwise: card 4 
 -- presses or edits them; 7 (Kuriboh) stays a monster, as the cards' tests edit it.
 function cards.disc(id)
     return {id = id, name = id == 7 and "Kuriboh" or "Card " .. id, attack = 1000, defense = 500,
-            level = 4, type = card_types[id] or ((id == 20 or id == 24 or id == 25 or id == 30) and 22 or 3),
+            description = "Text of card " .. id .. "\nin two lines.", level = 4, type = card_types[id] or ((id == 20 or id == 24 or id == 25 or id == 30) and 22 or 3),
             attribute = 1, star1 = 1, star2 = 2}
 end
 card_types[4] = dofile(folder .. "names.lua").equip_type
@@ -83,7 +83,7 @@ function project.read(name)
     if manifest then return manifest end
     return nil, "cannot read " .. name
 end
-function project.save(name, title, changed, drops, fusions, equips, rituals, duelists)
+function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info)
     if save_fails then return nil, "disk full" end
     -- The pool edits are a list (project.lua pool_edits); the checks here ask for one by its opponent and pool.
     local by_opponent = {}
@@ -92,7 +92,7 @@ function project.save(name, title, changed, drops, fusions, equips, rituals, due
         by_opponent[edit.opponent][edit.pool] = edit.body
     end
     saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = by_opponent, list = drops, fusions = fusions,
-                        equips = equips, rituals = rituals, duelists = duelists}
+                        equips = equips, rituals = rituals, duelists = duelists, info = info}
     return true
 end
 function project.play(name)
@@ -179,6 +179,13 @@ local function after(label)
     for i, t in ipairs(texts) do
         if t.text == label then return texts[i + 1] and texts[i + 1].text end
     end
+end
+
+-- Whether Save has something to write: the bar's button answers a press.
+local function project_unsaved()
+    local before = #saved
+    press("Save")
+    return #saved > before
 end
 
 -- A new mod named `title`, its cards open.
@@ -1432,6 +1439,206 @@ check("26. the cards the mod changes come first in the drops, marked, and one ta
     press("Save")
     local edit = saved[1].drops[1].pow
     assert(edit[1] == 50 and edit[20] == 20 and edit[2] == nil, "and what is saved are the two")
+end)
+
+-- --- the card's text ------------------------------------------------------------
+
+-- The card's Text button, which has as much of the text as fits.
+local function open_text()
+    local t = assert(starts("Text of card 1"), "the card's text")
+    press(t.text)
+end
+
+-- The lines the text takes, as the pane says it: beside the field while a finger's keyboard is up.
+local function says_lines(count)
+    return has(count .. " of 8") or starts("Text: " .. count .. " of 8 lines")
+end
+
+-- The field of several lines, its box, and whether the screen's tabs are there.
+local function writing_box()
+    local field = dofile(folder .. "widgets.lua").colors.field
+    local best
+    for _, f in ipairs(fills) do if f.color == field and (not best or f.h > best.h) then best = f end end
+    return best, has("Drops") ~= nil
+end
+
+check("26b. on a phone the text is written above the keyboard, the tabs giving way to it", function()
+    ui.touch = 44
+    start()
+    create_mod("My Mod 2!")
+    open_text()
+    local box, tabs = writing_box()
+    assert(box.y + box.h <= 720 * 45 // 100 + 1, "the whole field is above it: " .. box.y + box.h)
+    assert(box.h >= 4 * 20, "with room for some lines: " .. box.h)
+    assert(not tabs and has("2 of 8"), "the tabs are gone, the count beside it")
+    assert(has("Done").x < box.x, "and the button at its left, where no bar of the phone lies over it")
+    press("Done")
+    assert(not has("Done") and has("Type"), "which goes back to the card")
+    open_text()
+    key("escape")
+    box, tabs = writing_box()
+    assert(tabs and has("Text: 2 of 8 lines"), "they are back when the field is left")
+    ui.touch = 0
+    start()
+    create_mod("My Mod 2!")
+    open_text()
+    assert(has("Drops") and has("Text: 2 of 8 lines"), "with no finger all stays")
+end)
+
+check("27. a card's text is written in its own pane, in the game's lines, and only a changed one is saved", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        open_text()
+        assert(says_lines(2) and has("Text of card 1") and has("in two lines."), touch .. ": the disc's, as it stands")
+        press("Done")
+        assert(has("Save") and not project_unsaved(), touch .. ": looking at it changes nothing")
+        open_text()
+        type(" More words that go past")
+        assert(says_lines(3) and has("in two lines. More ") and has("words that go past"), touch .. ": broken as the game breaks it")
+        key("enter")
+        type("Last")
+        assert(says_lines(4) and has("Last"), touch .. ": Enter breaks a line")
+        press("Done")
+        press("Save")
+        assert(saved[1].cards[1].description == "Text of card 1\nin two lines. More words that go past\nLast",
+               touch .. ": saved: " .. tostring(saved[1].cards[1].description))
+    end
+    ui.touch = 0
+end)
+
+check("28. an emptied text is the disc's again, and Escape leaves the field, then the pane", function()
+    start()
+    create_mod("My Mod 2!")
+    open_text()
+    for _ = 1, 40 do key("backspace") end
+    assert(has("Text: 1 of 8 lines"), "empty while it is typed")
+    key("escape")
+    assert(has("in two lines.") and has("Done"), "the disc's text is back, the pane still open")
+    key("escape")
+    assert(not has("Done") and has("Type"), "then the card")
+    assert(not project_unsaved(), "and nothing is changed")
+end)
+
+check("28b. a mod's empty text is the disc's, and its card is not changed", function()
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", cards = {{replace = "Card 1", description = ""}, {replace = "Card 2", description = "Mine"}}}}})
+    press("Old")
+    assert(starts("Text of card 1"), "the disc's is shown")
+    press("002  Card 2")
+    assert(has("Mine") and has("changed"), "and a text of the mod's is its own")
+end)
+
+check("29. more lines than the card shows are said", function()
+    start()
+    create_mod("My Mod 2!")
+    open_text()
+    for _ = 1, 7 do key("enter") type("x") end
+    assert(has("Text: 9 of 8 lines, the card shows 8"), "nine")
+end)
+
+check("30. a text's lines are the ones cards.c encode_description makes", function()
+    local lines = dofile(folder .. "card_text.lua").lines
+    for _, case in ipairs({
+        {"aaaaaaaaa bbbbbbbbbb", "aaaaaaaaa bbbbbbbbbb"},            -- twenty letters are a line
+        {"aaaaaaaaaa bbbbbbbbbb", "aaaaaaaaaa |bbbbbbbbbb"},         -- twenty-one are two
+        {"a  b\n\nc", "a  b||c"},                                  -- a break where it stands, an empty line too
+        {"abcdefghijklmnopqrstuvwxyz z", "abcdefghijklmnopqrstuvwxyz |z"}, -- a word is never cut
+        {"aaaaaaaaaaaaaaaaa {f8 0B 03}", "aaaaaaaaaaaaaaaaa {f8 0B 03}"},  -- an icon is two letters wide,
+        {"aaaaaaaaaaaaaaaaaa {f8 0B 03}", "aaaaaaaaaaaaaaaaaa |{f8 0B 03}"},
+        {"aaaaaaaaaaaaaaaaaaa{f8 0A 01}", "aaaaaaaaaaaaaaaaaaa{f8 0A 01}"}, -- a color none
+        {"\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9} bbbbbbbbbb", "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9} bbbbbbbbbb"},
+        {"", ""},
+    }) do
+        local got = {}
+        for k, line in ipairs(lines(case[1])) do got[k] = case[1]:sub(line.first, line.last) end
+        assert(table.concat(got, "|") == case[2], case[1] .. ": " .. table.concat(got, "|"))
+    end
+end)
+
+-- --- what the mod says of itself ------------------------------------------------
+
+check("31. the Mod screen writes the mod's name, author, version and description, and only what changed", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", author = "Ana", version = 2}}})
+        press("Old")
+        press("Mod")
+        assert(has("Ana") and has("2") and has_part("old, which stay"), touch .. ": as the file has it")
+        assert(not project_unsaved(), touch .. ": nothing to save")
+        press("Ana")
+        key("end")
+        type(" B")
+        key("enter")
+        press("Description")
+        local label = has("Description")
+        event({type = "down", x = label.x + 120, y = label.middle, button = 1})
+        event({type = "up", x = label.x + 120, y = label.middle, button = 1})
+        show()
+        type("One line")
+        key("enter")
+        type("Two")
+        key("escape")
+        press("Save")
+        local last = saved[#saved]
+        assert(last.info.author == "Ana B" and last.info.description == "One line\nTwo", touch .. ": the two written")
+        assert(last.info.version == nil and last.name == nil, touch .. ": the others not")
+        assert(not project_unsaved(), touch .. ": and all is saved")
+    end
+    ui.touch = 0
+end)
+
+check("31b. on a phone the description is written above the keyboard too", function()
+    ui.touch = 44
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", description = "Mine"}}})
+    press("Old")
+    press("Mod")
+    press("Mine")
+    local box, tabs = writing_box()
+    assert(box.y + box.h <= 720 * 45 // 100 + 1 and box.h >= 4 * 20 and not tabs, "above it, in the tabs' place: " .. box.y .. " " .. box.h)
+    key("escape")
+    assert(select(2, writing_box()) and has("Author"), "and the rest is back")
+    ui.touch = 0
+end)
+
+check("32. a mod is renamed, an emptied name is the one it had, and an emptied author is taken away", function()
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", author = "Ana"}}})
+    press("Old")
+    press("Mod")
+    local name = has("Name")
+    event({type = "down", x = name.x + 300, y = name.middle, button = 1})
+    show()
+    for _ = 1, 3 do key("backspace") end
+    key("enter")
+    assert(has("Old") and not project_unsaved(), "never without a name: it is the one it had")
+    event({type = "down", x = name.x + 300, y = name.middle, button = 1})
+    show()
+    for _ = 1, 3 do key("backspace") end
+    type("New")
+    key("enter")
+    press("Ana")
+    key("end")
+    for _ = 1, 3 do key("backspace") end
+    key("enter")
+    press("Save")
+    assert(saved[#saved].info.author == "", "taken away")
+    assert(saved[#saved].name == "New", "renamed: " .. tostring(saved[#saved].name))
+end)
+
+check("33. a new mod's name is changed before its first Save", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Mod")
+    local name = has("Name")
+    event({type = "down", x = name.x + 500, y = name.middle, button = 1})
+    show()
+    key("end")
+    type("?")
+    key("enter")
+    press("Save")
+    assert(saved[1] and saved[1].name == "My Mod 2!?" and saved[1].folder == "my-mod-2", "written, its folder the same")
+    assert(not project_unsaved(), "and saved")
 end)
 
 for _, c in ipairs(checks) do

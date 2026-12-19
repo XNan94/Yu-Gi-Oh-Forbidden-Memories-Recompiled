@@ -61,6 +61,10 @@
 #define TEXT_BANK 0x801D0000u
 #define GLYPH_TABLE 0x801D9000u         /* u32 per glyph code, the Shift-JIS code in the low half */
 #endif
+#ifndef RETAIL_TEXT_OFFSETS
+#define RETAIL_TEXT_OFFSETS 0x801C0200u /* u16, by card id: the cards' entries of the 0x801C0000 bank's table */
+#define CARD_TEXT_BANK 0x801C0000u
+#endif
 
 /* The save's layout (src/game/save_data.h). */
 #define SAVE_CHEST 0x50
@@ -2629,6 +2633,39 @@ int Cards_DiscNameUtf8(int id, char *out, size_t size)
     const unsigned short *offsets = (const unsigned short *)(uintptr_t)RETAIL_NAME_OFFSETS;
     if (id < CARD_ID_FIRST || id > CARD_COUNT || !size) return 0;
     codes_to_utf8((const unsigned char *)(uintptr_t)(TEXT_BANK + offsets[id]), out, size);
+    return 1;
+}
+
+/* Its text as a mod's "description" has it: "\n" where the disc breaks a line, and a code as text_code() reads it. One
+ * it does not read ends the text (none of the disc's 722 has any). */
+int Cards_DiscDescriptionUtf8(int id, char *out, size_t size)
+{
+    const unsigned short *offsets = (const unsigned short *)(uintptr_t)RETAIL_TEXT_OFFSETS;
+    const unsigned char *at;
+    size_t n = 0;
+    if (id < CARD_ID_FIRST || id > CARD_COUNT || !size) return 0;
+    for (at = (const unsigned char *)(uintptr_t)(CARD_TEXT_BANK + offsets[id]); *at != 0xFF; at++) {
+        char piece[16];
+        if (*at == 0xFE) {
+            strcpy(piece, "\n");
+        } else if (*at == 0xF8 && (at[1] == 0x0A || at[1] == 0x0B)) {
+            snprintf(piece, sizeof(piece), "{f8 %02X %02X}", at[1], at[2]);
+            at += 2;
+        } else if (*at >= 0xF6) {
+            break;
+        } else {
+            const int wide = *at >= 0xF0; /* two bytes */
+            const unsigned char glyph[3] = {at[0], wide ? at[1] : 0xFF, 0xFF};
+            const int code = wide ? ((at[0] - 0xF0) << 8) | at[1] : at[0];
+            if (code == 0 || Glyphs_Character(code)) codes_to_utf8(glyph, piece, sizeof(piece));
+            else snprintf(piece, sizeof(piece), "{g %X}", (unsigned)code);
+            at += wide;
+        }
+        if (n + strlen(piece) >= size) break;
+        strcpy(out + n, piece);
+        n += strlen(piece);
+    }
+    out[n] = '\0';
     return 1;
 }
 
