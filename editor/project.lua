@@ -437,6 +437,14 @@ end
 
 function Project:password_locked() return self.password_lock end
 
+-- The first other card with this card's password, which the Password screen gives to the lower number alone.
+function Project:password_twin(id)
+    local password = self:card(id).password
+    for other = 1, password ~= "" and self.game.count or 0 do
+        if other ~= id and self:card(other).password == password then return other end
+    end
+end
+
 -- Whether the card's password or price is not the file's: what Save is to write.
 function Project:password_touched(id)
     local card, password, price = self:card(id), self:file_shop(id)
