@@ -813,6 +813,8 @@ if(BUILD_TESTING)
     add_test(NAME pc_editor_project COMMAND memories_lua_script_test tests/pc/editor_project_test.lua
         editor/project.lua editor/names.lua editor/pools.lua editor/fusions.lua editor/equips.lua
         tests/pc/editor_random_test.lua tests/pc/editor_ritual_random_test.lua tests/pc/editor_duelist_random_test.lua WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    add_test(NAME pc_editor_monster_effects COMMAND memories_lua_script_test tests/pc/editor_monster_effects_test.lua
+        editor/monster_effects.lua editor/names.lua WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_test(NAME pc_editor_screens COMMAND memories_lua_script_test tests/pc/editor_screens_test.lua editor/
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_test(NAME pc_editor_pools COMMAND memories_lua_script_test tests/pc/editor_pools_test.lua editor/pools.lua

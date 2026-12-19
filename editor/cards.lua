@@ -2,6 +2,7 @@
 return function(app)
     local ui, w, names = app.ui, app.w, app.names
     local Text = ui.include("card_text.lua")
+    local effects = ui.include("effects.lua")(app) -- what a monster does on the field: panes of its own over the card's
     local search, rows, row = "", {}, 1
     local choosing = nil  -- the field whose value is being picked from a list, or the pane open: "more", "description", "notes"
     local typed = {}      -- a field as it is being typed, which may not be a value yet (an empty name)
@@ -26,6 +27,7 @@ return function(app)
 
     function screen.shown()
         search, rows, row, choosing, typed = "", {}, 1, nil, {}
+        effects.shut()
         filter()
         -- The first mod opened starts on the card the game showed, and the bar says which it is.
         -- A card a mod added is not on the disc: yfm.cards.disc has nothing for it, and the
@@ -42,6 +44,7 @@ return function(app)
     end
 
     function screen.back()
+        if effects.back() then return true end
         if not choosing then return false end
         choosing, typed = (choosing == "description" or choosing == "notes") and "more" or CHOICES[choosing] and CHOICES[choosing].pane, {}
         return true
@@ -147,6 +150,12 @@ return function(app)
                 w:label(x, y, width - button - g.gap, said or card.name)
                 w:button("more_done", x + width - button, y, button, "Done")
             end)
+            if project:is_monster(card) then
+                line({}, function(y)
+                    w:label(x, y, g.tag, "Effects", app.colors.muted)
+                    w:button("effects", x + g.tag, y, width - g.tag, effects.said(id))
+                end)
+            end
             line({password = true, price = true}, function(y)
                 if project:password_locked() then
                     w:label(x, y, width, "Passwords: the mod.json has them in a way only a text editor can change", app.colors.muted)
@@ -194,7 +203,8 @@ return function(app)
             end
             line({}, function(y) -- one line: a phone has no room under it
                 choice(y, 0, "type", "Type")
-                w:button("more", x + g.half + 2 * g.gap, y, g.half, "Password, frame, text")
+                w:button("more", x + g.half + 2 * g.gap, y, g.half,
+                         app.project:is_monster(card) and "Effects, frame, text" or "Password, frame, text")
             end)
             if #app.project:effects_for(id) > 0 then
                 line({}, function(y)
@@ -240,7 +250,9 @@ return function(app)
         local id = rows[row]
         if not id then return end
         local card, x = app.project:card(id), left + 2 * gap
-        if choosing == "description" then
+        if effects.is_open() then
+            effects.draw(x, top, width - x - gap, height - top - gap)
+        elseif choosing == "description" then
             draw_text(x, top, width - x - gap, height - top - gap, height, card)
         elseif choosing == "notes" then
             draw_notes(x, top, width - x - gap, height - top - gap, height, id)
@@ -270,6 +282,9 @@ return function(app)
             end
         elseif key == "cards" then
             row, choosing, typed = action.row, nil, {}
+            effects.shut()
+        elseif effects.act(action) then return
+        elseif key == "effects" then effects.open(id)
         elseif key == "text" then
             choosing = "description"
             w:focus("description")
