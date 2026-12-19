@@ -219,8 +219,8 @@ return function(names, env)
         boost = {{key = "attack", kind = "number", max = BOOST}, {key = "defense", kind = "number", max = BOOST},
                  {key = "type", kind = "type", filter = true}, {key = "attribute", kind = "attribute"}},
         destroy = {{key = "type", kind = "type", filter = true}, {key = "attribute", kind = "attribute"}},
-        magic = {{key = "card", kind = "magic", cards = MAGIC}},
-        change_field = {{key = "field", kind = "field"}},
+        magic = {{key = "card", kind = "magic", cards = MAGIC, required = true}},
+        change_field = {{key = "field", kind = "field", required = true}},
         heal = {{key = "amount", kind = "number", min = 1, max = AMOUNT, required = true}},
         damage = {{key = "amount", kind = "number", min = 1, max = AMOUNT, required = true}},
         multiple_attacks = {{key = "amount", kind = "number", min = 2, max = ATTACKS, default = 2}},
@@ -229,7 +229,7 @@ return function(names, env)
         {key = "reset", kind = "choice", list = RESET, default = "turn"},
         {key = "%stype", kind = "type"}, {key = "%sattribute", kind = "attribute"},
         {key = "%sstat", kind = "choice", list = STATS}, {key = "%sstat_op", kind = "choice", list = OPS},
-        {key = "%samount", kind = "number", max = AMOUNT},
+        {key = "%samount", kind = "number", min = 0, max = AMOUNT},
         {key = "%slevel_op", kind = "choice", list = OPS},
         {key = "%slevel", kind = "number", min = 1, max = 12},
     }
@@ -443,12 +443,6 @@ return function(names, env)
             if out[spec.key] == nil and spec.required then out[spec.key] = FIRST[spec.kind]() end
         end
         fit(out, specs)
-        -- A member at its default is left out.
-        for _, spec in ipairs(specs) do
-            if spec.default ~= nil and out[spec.key] ~= nil and read_member(out[spec.key], spec) == spec.default then
-                out[spec.key] = nil
-            end
-        end
         return out
     end
 
@@ -554,13 +548,20 @@ return function(names, env)
         local when = name_of(WHEN, effect.when) or "summon"
         local action = name_of(DO, effect["do"]) or "boost"
         out[#out + 1] = {key = "when", title = TITLES.when, kind = "choice", value = when, choices = choices(WHEN)}
-        out[#out + 1] = {key = "do", title = TITLES["do"], kind = "choice", value = action,
-                        choices = choices(DO, nil, function(name) return can(name, when) end)}
+        -- What the effect has may not go with its "when" (an older save, or a "when" just changed): the line
+        -- then shows the first thing that does.
+        local actions = choices(DO, nil, function(name) return can(name, when) end)
+        if not can(action, when) then action = actions[1].value end
+        out[#out + 1] = {key = "do", title = TITLES["do"], kind = "choice", value = action, choices = actions}
         if action ~= "change_field" then
+            local targets = choices(TARGET, nil, function(name) return allowed(when, action, name) end)
             local target = name_of(TARGET, effect.target) or default_target(when, action)
             if not allowed(when, action, target) then target = any_target(when, action) end
-            out[#out + 1] = {key = "target", title = TITLES.target, kind = "choice", value = target,
-                            choices = choices(TARGET, nil, function(name) return allowed(when, action, name) end)}
+            -- No target at all goes with it (a combat heal of "all"): the line has nothing to offer.
+            if target then
+                out[#out + 1] = {key = "target", title = TITLES.target, kind = "choice", value = target,
+                                choices = targets}
+            end
         end
         for _, spec in ipairs(ACTION_FIELDS[action] or {}) do out[#out + 1] = member_line(effect, spec) end
         if action == "battle_immunity" or action == "piercing" then
@@ -781,7 +782,7 @@ return function(names, env)
         if do_ == "battle_immunity" or do_ == "piercing" then
             local piercing = do_ == "piercing"
             local mods = piercing and PIERCING_MOD or BATTLE_MOD
-            local mod = MOD_AT(mods, effect.modifier) and effect.modifier or "always"
+            local mod = mods.at[effect.modifier] and effect.modifier or "always"
             local p = piercing and "defender_" or "attacker_"
             local function pick(keys, otherwise) return first_of(effect, keys, otherwise) end
             local function side(key) return pick({p .. key, "target_" .. key, "attacker_" .. key}, nil) end
@@ -863,7 +864,7 @@ return function(names, env)
         local lasting = effect.when == "combat" and " for the battle" or ""
         return who .. ": " .. table.concat(stats, " ") .. each .. lasting .. conds
     end
-    function ME.condition_words(cond) return condition_words(cond, env.card_name) end
     ME.MAX, ME.MAX_CONDITIONS = MAX, MAX_COND
+    function ME.condition_words(cond) return condition_words(cond, env.card_name) end
     return ME
 end

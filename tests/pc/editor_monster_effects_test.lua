@@ -100,7 +100,8 @@ local function test_allowed()
             e.target = nil
             local target = default_target(when, action)
             assert(e.when == when)
-            assert((ME.problem(e) == nil) == allowed(when, action, target), "default target of " .. when .. " " .. action)
+            assert((ME.problem(e) == nil) == not not allowed(when, action, target),
+                   "default target of " .. when .. " " .. action)
         end
     end
 end
@@ -121,10 +122,10 @@ end
 -- Each kind of wrong value the C refuses, and the good one it takes.
 local function test_values()
     local function refused(e, why)
-        assert(ME.problem(e) ~= nil, "should be refused: " .. why)
+        assert(ME.problem(e) ~= nil, "should be refused: " .. tostring(why))
     end
     local function taken(e, why)
-        assert(ME.problem(e) == nil, "should be taken: " .. why .. ": " .. tostring(ME.problem(e)))
+        assert(ME.problem(e) == nil, "should be taken: " .. tostring(why) .. ": " .. tostring(ME.problem(e)))
     end
     -- attack and defense: -9999 to 9999, a whole number.
     taken({when = "summon", ["do"] = "boost", attack = -9999}, "the lowest attack")
@@ -139,10 +140,10 @@ local function test_values()
     refused({when = "destroyed", ["do"] = "damage", amount = 0})
     refused({when = "destroyed", ["do"] = "heal", amount = 10000})
     -- multiple_attacks: 2 to 5.
-    taken({when = "summon", ["do"] = "multiple_attacks", amount = 2})
-    taken({when = "summon", ["do"] = "multiple_attacks", amount = 5})
-    refused({when = "summon", ["do"] = "multiple_attacks", amount = 1})
-    refused({when = "summon", ["do"] = "multiple_attacks", amount = 6})
+    taken({when = "face_up", ["do"] = "multiple_attacks", amount = 2})
+    taken({when = "face_up", ["do"] = "multiple_attacks", amount = 5})
+    refused({when = "face_up", ["do"] = "multiple_attacks", amount = 1})
+    refused({when = "face_up", ["do"] = "multiple_attacks", amount = 6})
     -- magic: a disc magic card with an effect.
     taken({when = "summon", ["do"] = "magic", card = 320})
     refused({when = "summon", ["do"] = "magic", card = 1})
@@ -159,13 +160,13 @@ local function test_values()
     refused({when = "summon", ["do"] = "destroy", target = "opponent", attribute = 6}, "6 is no attribute")
     refused({when = "summon", ["do"] = "destroy", target = "opponent", attribute = 256})
     -- battle_immunity and piercing: their modifiers and sides.
-    taken({when = "summon", ["do"] = "battle_immunity", modifier = "attacked_by_type", attacker_type = 0})
-    taken({when = "summon", ["do"] = "piercing", modifier = "attacks_level", defender_level = 4})
-    refused({when = "summon", ["do"] = "battle_immunity", modifier = "attacks_type"}, "a piercing modifier")
-    refused({when = "summon", ["do"] = "battle_immunity", reset = "never"})
-    refused({when = "summon", ["do"] = "battle_immunity", attacker_level = 13})
-    refused({when = "summon", ["do"] = "battle_immunity", attacker_stat_op = "!="})
-    refused({when = "summon", ["do"] = "battle_immunity", attacker_amount = -1})
+    taken({when = "face_up", ["do"] = "battle_immunity", modifier = "attacked_by_type", attacker_type = 0})
+    taken({when = "face_up", ["do"] = "piercing", modifier = "attacks_level", defender_level = 4})
+    refused({when = "face_up", ["do"] = "battle_immunity", modifier = "attacks_type"}, "a piercing modifier")
+    refused({when = "face_up", ["do"] = "battle_immunity", reset = "never"})
+    refused({when = "face_up", ["do"] = "battle_immunity", attacker_level = 13})
+    refused({when = "face_up", ["do"] = "battle_immunity", attacker_stat_op = "!="})
+    refused({when = "face_up", ["do"] = "battle_immunity", attacker_amount = -1})
     -- for_each: only a boost, heal or damage, an object with a known whose and filter.
     taken({when = "summon", ["do"] = "boost", attack = 100, for_each = {whose = "own", type = 0}})
     taken({when = "destroyed", ["do"] = "damage", amount = 100, for_each = {}})
@@ -175,8 +176,7 @@ local function test_values()
     refused({when = "summon", ["do"] = "boost", attack = 100, for_each = {type = 20}})
     -- conditions: only face_up, at most four, each one the game takes.
     local function condition(fields)
-        return copy({type = "named_card", card = 320, when = "face_up", ["do"] = "boost", attack = 100,
-                     conditions = {fields}})
+        return {when = "face_up", ["do"] = "boost", attack = 100, conditions = {fields}}
     end
     taken(condition({type = "named_card", card = 320}), "a named card")
     taken(condition({type = "lowest_atk"}), "no member")
@@ -294,7 +294,7 @@ end
 -- A dozen effects in words, as monster_effects.py describe says them.
 local function test_words()
     local cases = {
-        {{when = "summon", ["do"] = "magic", card = 320}, "Raigeki (its effect)"},
+        {{when = "summon", ["do"] = "magic", card = 320}, "#320 (its effect)"},
         {{when = "face_up", ["do"] = "boost", target = "others", attack = 500, defense = 300},
          "Its owner's other monsters: +500 ATK +300 DEF"},
         {{when = "combat", ["do"] = "boost", target = "battle", attack = -500},
@@ -304,11 +304,11 @@ local function test_words()
          "Its owner gains 500 LP for each face-up monster on its owner's field"},
         {{when = "flip", ["do"] = "destroy", target = "battle"}, "Destroy the monster it battles"},
         {{when = "summon", ["do"] = "change_field", field = 1}, "Change the field to 1"},
-        {{when = "summon", ["do"] = "multiple_attacks", amount = 3}, "Attacks 3 times a turn"},
+        {{when = "face_up", ["do"] = "multiple_attacks", amount = 3}, "Attacks 3 times a turn"},
         {{when = "summon", ["do"] = "destroy_both"}, "Its battles destroy both monsters"},
-        {{when = "summon", ["do"] = "piercing", modifier = "attacks_stat", defender_stat = "atk",
+        {{when = "face_up", ["do"] = "piercing", modifier = "attacks_stat", defender_stat = "atk",
           defender_amount = 1500}, "Inflicts piercing damage when attacking a monster with higher ATK than 1500"},
-        {{when = "summon", ["do"] = "battle_immunity", modifier = "attacked_by_type", attacker_type = "Dragon"},
+        {{when = "face_up", ["do"] = "battle_immunity", modifier = "attacked_by_type", attacker_type = "Dragon"},
          "Cannot be destroyed by battle if attacked by a Dragon monster"},
         {{when = "face_up", ["do"] = "boost", attack = 100, conditions = {{type = "named_card", card = 320}}},
          "This card: +100 ATK (if #320 is on the field)"},
