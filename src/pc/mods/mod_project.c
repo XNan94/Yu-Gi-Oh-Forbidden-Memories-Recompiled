@@ -174,6 +174,17 @@ static int other_count(const JsonValue *entry)
     return count;
 }
 
+/* An entry that says only the modder's notes: the game takes nothing else from it (cards.c notes_only). */
+static int notes_only(const JsonValue *entry)
+{
+    const JsonValue *member;
+    for (member = Json_At(entry, 0); member; member = Json_Next(member)) {
+        const char *name = Json_Name(member);
+        if (name && strcmp(name, "replace") != 0 && strcmp(name, "notes") != 0 && strcmp(name, "id") != 0) return 0;
+    }
+    return Json_Member(entry, "notes") != NULL;
+}
+
 static void add_others(JsonText *out, int *first, const JsonValue *entry)
 {
     const JsonValue *member;
@@ -1332,15 +1343,24 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         if (entries[j].replace >= 0) entries[j].card = card_index(project, entries[j].replace);
     }
     for (j = 0; j < entry_count; j++) {
-        int k, last = 1;
+        int k, last = 1, notes;
         if (entries[j].card < 0) continue;
-        for (k = j + 1; k < entry_count; k++) {
-            if (entries[k].card == entries[j].card) last = 0;
+        /* The fields go to the last entry that is more than notes, or the last one when none is: given to one of notes
+         * after it, they would make it the card's entry, and the picture the other one names would be gone (cards.c). */
+        notes = notes_only(entries[j].value);
+        for (k = 0; k < entry_count; k++) {
+            int other;
+            if (k == j || entries[k].card != entries[j].card) continue;
+            other = notes_only(entries[k].value);
+            if (notes ? !other || k > j : !other && k > j) last = 0;
         }
         entries[j].with_fields = last && card_fields(docs, entries[j].card) > 0;
     }
     for (j = 0; j < entry_count; j++) {
-        if (entries[j].card >= 0 && !entries[j].with_fields && other_count(entries[j].value) == 0) continue;
+        /* One of notes goes with them, which are the card's now: what is left of it would be an entry that names nothing. */
+        if (entries[j].card >= 0 && !entries[j].with_fields &&
+            (other_count(entries[j].value) == 0 || notes_only(entries[j].value)))
+            continue;
         items[item_count].old = j;
         items[item_count].card = -1;
         items[item_count].replace = entries[j].replace;

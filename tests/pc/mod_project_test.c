@@ -593,6 +593,22 @@ int main(void)
           "{\n"
           "    \"cards\": [{\"replace\": 1, \"finish\": \"n1\"}, {\"replace\": 1, \"name\": \"new\", \"art\": \"z\"}]\n"
           "}\n");
+    /* The game takes a card's picture from its last entry that is more than notes (cards.c): the fields go there. */
+    check("an entry of notes after the card's", "{\"cards\": [{\"replace\": 1, \"art\": \"z\"}, "
+          "{\"replace\": 1, \"notes\": \"n\"}]}", one, 1, NULL,
+          "{\n"
+          "    \"cards\": [{\"replace\": 1, \"name\": \"new\", \"art\": \"z\"}]\n"
+          "}\n");
+    check("one of notes with an id", "{\"cards\": [{\"replace\": 1, \"art\": \"z\"}, "
+          "{\"replace\": 1, \"id\": \"k\", \"notes\": \"n\"}]}", one, 1, NULL,
+          "{\n"
+          "    \"cards\": [{\"replace\": 1, \"name\": \"new\", \"art\": \"z\"}]\n"
+          "}\n");
+    check("entries of notes alone", "{\"cards\": [{\"replace\": 1, \"notes\": \"m\"}, "
+          "{\"replace\": 1, \"notes\": \"n\"}]}", one, 1, NULL,
+          "{\n"
+          "    \"cards\": [{\"replace\": 1, \"name\": \"new\"}]\n"
+          "}\n");
     check("replace by name", "{\"cards\": [{\"replace\": \"Blue-Eyes\", \"name\": \"x\"}]}", three, 1, NULL,
           "{\n"
           "    \"cards\": [{\"replace\": \"Blue-Eyes\", \"attack\": 3000}]\n"
