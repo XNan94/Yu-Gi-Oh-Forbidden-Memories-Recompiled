@@ -1507,7 +1507,7 @@ end
 -- where it did.
 --
 -- So a bonus is changed where the file has it, and a new one goes before every "bonus_if". `bonus_steps` is the list Save
--- writes: {at = the entry's place in the file, 0 for a new one, entry = it as it is to be (nil: left out), card =, points =
+-- writes: {at = the entry's place in the file, 0 for a new one, entry = it as it is to be (nil: left out; a null of the file's is false, and stays), card =, points =
 -- what its bonus becomes: {ATK, DEF}, false for none, nil when it is as it was}.
 Project.BONUS_MAX = 32767
 function Project:bonus_points(value)
@@ -3260,7 +3260,7 @@ function Project:equip_list_with(edits, skip_at)
         if entry.own_at and entry.own_at > 0 then replaced[entry.own_at] = true end
     end
     for _, step in ipairs(self:bonus_steps()) do
-        if step.entry and not (step.at > 0 and (replaced[step.at] or step.at == skip_at)) then out[#out + 1] = step.entry end
+        if step.entry ~= nil and not (step.at > 0 and (replaced[step.at] or step.at == skip_at)) then out[#out + 1] = step.entry end
     end
     for _, entry in ipairs(edits) do
         if #(entry.add or {}) + #(entry.remove or {}) > 0 then
@@ -4189,7 +4189,7 @@ function Project:save(write)
     local equips = {table.unpack(edits)}
     if #self:bonus_cards() > 0 then
         equips.steps = {}
-        for _, step in ipairs(self:bonus_steps()) do if step.entry then table.insert(equips.steps, step) end end
+        for _, step in ipairs(self:bonus_steps()) do if step.entry ~= nil then table.insert(equips.steps, step) end end
     end
     local rituals = self:ritual_edits()
     local about = self.info_edits

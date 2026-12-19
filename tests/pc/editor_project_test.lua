@@ -331,6 +331,14 @@ do
     q:set(1, "type", 23)
     adds(q, 1, 8, 8, "kept for the type given back")
     assert(q:unsaved(), "to save then")
+    -- A null in the list keeps its place, through a Save of a pair and then of a bonus.
+    local holes = opened({false, {card = 1, bonus = 100}, {card = 2, bonus = 200}})
+    holes:set_equip(1, 5, true)
+    assert(holes:save(function(...) saved = select(6, ...) return true end) and saved.steps == nil, "a pair alone")
+    holes:set_equip_bonus(2, 7, 7)
+    assert(holes:save(function(...) saved = select(6, ...) return true end))
+    assert(#saved.steps == 4 and saved.steps[1].entry == false and saved.steps[3].at == 3 and saved.steps[3].points[1] == 7, "the third of the file's")
+    adds(holes, 1, 100, 100, "the other as it was")
     -- A card with a lower number than the one it plays as, both new.
     local low = project({cards = {{replace = 1, type = "Equip", effect = 3}, {replace = 3, type = "Equip"}}})
     low:set_equip_bonus(1, 900, 900)
