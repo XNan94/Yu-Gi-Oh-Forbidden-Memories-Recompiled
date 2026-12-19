@@ -32,7 +32,7 @@ local card_types = {}   -- the type of some cards, the disc's otherwise: card 4 
 -- presses or edits them; 7 (Kuriboh) stays a monster, as the cards' tests edit it.
 function cards.disc(id)
     return {id = id, name = id == 7 and "Kuriboh" or "Card " .. id, attack = 1000, defense = 500,
-            level = 4, type = card_types[id] or ((id == 20 or id == 24 or id == 25 or id == 30) and 22 or 3),
+            description = "Text of card " .. id .. "\nin two lines.", level = 4, type = card_types[id] or ((id == 20 or id == 24 or id == 25 or id == 30) and 22 or 3),
             attribute = 1, star1 = 1, star2 = 2}
 end
 card_types[4] = dofile(folder .. "names.lua").equip_type
@@ -179,6 +179,13 @@ local function after(label)
     for i, t in ipairs(texts) do
         if t.text == label then return texts[i + 1] and texts[i + 1].text end
     end
+end
+
+-- Whether Save has something to write: the bar's button answers a press.
+local function project_unsaved()
+    local before = #saved
+    press("Save")
+    return #saved > before
 end
 
 -- A new mod named `title`, its cards open.
@@ -1432,6 +1439,71 @@ check("26. the cards the mod changes come first in the drops, marked, and one ta
     press("Save")
     local edit = saved[1].drops[1].pow
     assert(edit[1] == 50 and edit[20] == 20 and edit[2] == nil, "and what is saved are the two")
+end)
+
+-- --- the card's text ------------------------------------------------------------
+
+check("27. a card's text is written in its own pane, in the game's lines, and only a changed one is saved", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        press("Text of card 1 in two lines.")
+        assert(has("Text: 2 of 8 lines") and has("Text of card 1") and has("in two lines."), touch .. ": the disc's, as it stands")
+        press("Done")
+        assert(has("Save") and not project_unsaved(), touch .. ": looking at it changes nothing")
+        press("Text of card 1 in two lines.")
+        type(" More words that go past")
+        assert(has("Text: 3 of 8 lines") and has("in two lines. More ") and has("words that go past"), touch .. ": broken as the game breaks it")
+        key("enter")
+        type("Last")
+        assert(has("Text: 4 of 8 lines") and has("Last"), touch .. ": Enter breaks a line")
+        press("Done")
+        press("Save")
+        assert(saved[1].cards[1].description == "Text of card 1\nin two lines. More words that go past\nLast",
+               touch .. ": saved: " .. tostring(saved[1].cards[1].description))
+    end
+    ui.touch = 0
+end)
+
+check("28. an emptied text is the disc's again, and Escape leaves the field, then the pane", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Text of card 1 in two lines.")
+    for _ = 1, 40 do key("backspace") end
+    assert(has("Text: 1 of 8 lines"), "empty while it is typed")
+    key("escape")
+    assert(has("in two lines.") and has("Done"), "the disc's text is back, the pane still open")
+    key("escape")
+    assert(not has("Done") and has("Type"), "then the card")
+    assert(not project_unsaved(), "and nothing is changed")
+end)
+
+check("29. more lines than the card shows are said", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Text of card 1 in two lines.")
+    for _ = 1, 7 do key("enter") type("x") end
+    assert(has("Text: 9 of 8 lines, the card shows 8"), "nine")
+end)
+
+check("30. a text's lines are the ones cards.c encode_description makes", function()
+    local lines = dofile(folder .. "card_text.lua").lines
+    for _, case in ipairs({
+        {"aaaaaaaaa bbbbbbbbbb", "aaaaaaaaa bbbbbbbbbb"},            -- twenty letters are a line
+        {"aaaaaaaaaa bbbbbbbbbb", "aaaaaaaaaa |bbbbbbbbbb"},         -- twenty-one are two
+        {"a  b\n\nc", "a  b||c"},                                  -- a break where it stands, an empty line too
+        {"abcdefghijklmnopqrstuvwxyz z", "abcdefghijklmnopqrstuvwxyz |z"}, -- a word is never cut
+        {"aaaaaaaaaaaaaaaaa {f8 0B 03}", "aaaaaaaaaaaaaaaaa {f8 0B 03}"},  -- an icon is two letters wide,
+        {"aaaaaaaaaaaaaaaaaa {f8 0B 03}", "aaaaaaaaaaaaaaaaaa |{f8 0B 03}"},
+        {"aaaaaaaaaaaaaaaaaaa{f8 0A 01}", "aaaaaaaaaaaaaaaaaaa{f8 0A 01}"}, -- a color none
+        {"\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9} bbbbbbbbbb", "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9} bbbbbbbbbb"},
+        {"", ""},
+    }) do
+        local got = {}
+        for k, line in ipairs(lines(case[1])) do got[k] = case[1]:sub(line.first, line.last) end
+        assert(table.concat(got, "|") == case[2], case[1] .. ": " .. table.concat(got, "|"))
+    end
 end)
 
 for _, c in ipairs(checks) do

@@ -14,7 +14,8 @@ each opens what the other saved.
 - **The cards.** The disc's 722 on the left, with a search by name or number (the card whose number or whole name
   is what you type comes first; then the names that begin with it; then those with a word that does; then the rest;
   each group by card number); the one chosen on the right: name, ATK,
-  DEF, level, attribute, guardian stars and type. ATK and DEF go in tens, up to 5110, which is what the disc's records
+  DEF, level, attribute, guardian stars, type and text. **Text** opens a pane that breaks its lines as the game does, twenty
+  letters each (`editor/card_text.lua`), and counts them, as the card shows eight; Enter breaks one by hand. ATK and DEF go in tens, up to 5110, which is what the disc's records
   hold. **As on the disc** takes the mod's changes to that card away.
 - The first mod you open starts on the card the game showed behind the editor, and the bar says so ("Kuriboh is on the
   screen: open or name a mod to change it.").

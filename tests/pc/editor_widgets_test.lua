@@ -440,6 +440,90 @@ test("what is not drawn any more is forgotten", function()
     assert(typed("x") == nil)
 end)
 
+-- --- a field of several lines ------------------------------------------------
+
+-- A text cut every ten letters and at each "\n", as a screen's rule may.
+local function tens(text)
+    local lines, first = {}, 1
+    for at = 1, #text + 1 do
+        if at > #text or text:sub(at, at) == "\n" then
+            lines[#lines + 1] = {first = first, last = at - 1}
+            first = at + 1
+        elseif at - first == 10 then
+            lines[#lines + 1] = {first = first, last = at - 1}
+            first = at
+        end
+    end
+    return lines
+end
+
+-- An area of three lines (20 high each) on a text, and what types, presses and shows it.
+local function new_area(text)
+    local u, values = make_ui(), {text = text}
+    local w = W.new(u)
+    local function show()
+        u.calls = {}
+        w:begin()
+        w:area("a", 10, 10, 200, 68, values.text, tens)
+        w:finish()
+    end
+    show()
+    local function send_one(e)
+        local action = w:event(e)
+        if action and action.kind == "change" then values.text = action.text end
+        show()
+        return action
+    end
+    return values, function(t) return send_one({type = "text", text = t}) end, function(k) return send_one({type = "key", key = k}) end,
+        function(x, y) return send_one({type = "down", x = x, y = y, button = 1}) end, u, w
+end
+
+test("an area types, breaks and joins lines where the caret is", function()
+    local values, typed, keyed, pressed, u = new_area("0123456789abcdefghij")
+    pressed(18 + 3 * 8, 14 + 30) -- the second line, after three letters
+    typed("X")
+    assert(values.text == "0123456789abcXdefghij", values.text)
+    assert(keyed("enter").kind == "change" and values.text == "0123456789abcX\ndefghij", "Enter breaks the line there")
+    keyed("backspace")
+    assert(values.text == "0123456789abcXdefghij", "and Backspace joins it again")
+    assert(texts(u)[1] == "0123456789" and texts(u)[2] == "abcXdefghi" and texts(u)[3] == "j", "each line drawn")
+end)
+
+test("the arrows, Home and End move by the lines shown", function()
+    local values, typed, keyed, pressed = new_area("0123456789abcde\nxyz")
+    pressed(18 + 2 * 8, 14 + 10)
+    keyed("down") typed("A")
+    assert(values.text == "0123456789abAcde\nxyz", "down, to the same place across: " .. values.text)
+    keyed("down") keyed("down") typed("B")
+    assert(values.text == "0123456789abAcde\nxyzB", "a shorter line takes it at its end: " .. values.text)
+    keyed("up") keyed("home") typed("C")
+    assert(values.text == "0123456789CabAcde\nxyzB", "Home is the line's start: " .. values.text)
+    keyed("end") typed("D")
+    assert(values.text == "0123456789CabAcdeD\nxyzB", "End is the line's end: " .. values.text)
+    keyed("up") keyed("end") typed("E")
+    assert(values.text == "012345678E9CabAcdeD\nxyzB", "where a line is cut, End stays on it: " .. values.text)
+end)
+
+test("an area keeps the caret's line in sight, and a press goes to the line under it", function()
+    local values, typed, keyed, pressed, u = new_area("a\nb\nc\nd\ne")
+    pressed(150, 14 + 50)
+    for _ = 1, 2 do keyed("down") end
+    local t = texts(u)
+    assert(#t == 3 and t[1] == "c" and t[3] == "e", "the last three: " .. table.concat(t, " "))
+    pressed(150, 14 + 10)
+    typed("X")
+    assert(values.text == "a\nb\ncX\nd\ne", "the first in sight: " .. values.text)
+end)
+
+test("Tab and a press elsewhere finish an area; a text of two bytes a letter stays whole", function()
+    local values, typed, keyed, pressed, _, w = new_area("\u{e9}\u{e9}\n\u{e9}")
+    pressed(150, 14 + 30)
+    keyed("left") keyed("backspace")
+    assert(values.text == "\u{e9}\u{e9}\u{e9}", "the break taken out: " .. values.text)
+    local done = w:event({type = "down", x = 400, y = 400, button = 1})
+    assert(done and done.kind == "done" and done.text == values.text and not w:focused())
+end)
+
 local globals = {}
 for name in pairs(_G) do globals[name] = true end
 for _, t in ipairs(tests) do

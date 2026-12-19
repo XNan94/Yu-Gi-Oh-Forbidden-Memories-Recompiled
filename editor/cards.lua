@@ -1,6 +1,7 @@
 -- The cards of the mod open: the disc's 722 on the left, the one chosen on the right.
 return function(app)
     local ui, w, names = app.ui, app.w, app.names
+    local Text = ui.include("card_text.lua")
     local search, rows, row = "", {}, 1
     local choosing = nil  -- the field whose value is being picked from a list
     local typed = {}      -- a field as it is being typed, which may not be a value yet (an empty name)
@@ -57,6 +58,21 @@ return function(app)
         end, math.type(card[choosing]) == "integer" and card[choosing] + 1 or nil)
     end
 
+    -- The card's text, in the lines the game breaks it in. While a finger's keyboard covers the lower half of the window
+    -- the field ends above it.
+    local function draw_text(x, y, width, height, window, card)
+        local u, lines = ui.unit, #Text.lines(card.description)
+        local button = ui.text_width("Done") + 24 * u
+        local said = string.format("Text: %d of %d lines", lines, Text.LINES)
+        if lines > Text.LINES then said = said .. ", the card shows " .. Text.LINES end
+        w:label(x, y, width - button, said, lines > Text.LINES and app.colors.text or app.colors.muted)
+        w:button("text_done", x + width - button, y, button, "Done")
+        y, height = y + w.row + 8 * u, height - w.row - 8 * u
+        local all = (Text.LINES + 1) * 20 * u + 8 * u
+        if ui.touch > 0 and w:focused() == "description" then height = math.max(window // 2 - y, 48 * u) end
+        w:area("description", x, y, width, math.min(height, all), card.description, Text.lines)
+    end
+
     -- The lines of a card, each a function that draws it at y. While a finger's keyboard covers the lower half of the
     -- screen, the line being typed in comes first.
     local function draw_card(x, y, width, id, card)
@@ -103,6 +119,10 @@ return function(app)
             end)
         end
         line({}, function() choice(0, "type", "Type") end)
+        line({}, function()
+            w:label(x, y, tag, "Text", app.colors.muted)
+            w:button("text", x + tag, y, width - tag, (card.description:gsub("%s+", " ")))
+        end)
         for i = first, #lines do
             lines[i]()
             y = y + w.row + gap
@@ -122,7 +142,9 @@ return function(app)
         local id = rows[row]
         if not id then return end
         local card, x = app.project:card(id), left + 2 * gap
-        if choosing then
+        if choosing == "description" then
+            draw_text(x, top, width - x - gap, height - top - gap, height, card)
+        elseif choosing then
             draw_choices(x, top, width - x - gap, height - top - gap, card)
         else
             draw_card(x, top, width - x - gap, id, card)
@@ -146,7 +168,14 @@ return function(app)
             end
         elseif key == "cards" then
             row, choosing, typed = action.row, nil, {}
-        elseif key == "cancel" then
+        elseif key == "text" then
+            choosing = "description"
+            w:focus("description")
+        elseif key == "description" then
+            -- An emptied text is the disc's: the game shows that for a card with none.
+            local text = action.kind == "done" and action.text == "" and app.project:disc(id).description or action.text
+            app.project:set(id, "description", text)
+        elseif key == "cancel" or key == "text_done" then
             choosing = nil
         elseif key == "choices" then
             app.project:set(id, choosing, action.row - 1)

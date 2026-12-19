@@ -59,9 +59,11 @@
 #define RETAIL_LEVEL_ATTR 0x801D5332u   /* u8 [723], by id */
 #define RETAIL_NAME_OFFSETS 0x801D5800u /* u16, by 0x8000 + id - 0x8000, from 0x801D0000 */
 #define TEXT_BANK 0x801D0000u
+#define GLYPH_TABLE 0x801D9000u         /* u32 per glyph code, the Shift-JIS code in the low half */
+#endif
+#ifndef RETAIL_TEXT_OFFSETS
 #define RETAIL_TEXT_OFFSETS 0x801C0200u /* u16, by card id: the cards' entries of the 0x801C0000 bank's table */
 #define CARD_TEXT_BANK 0x801C0000u
-#define GLYPH_TABLE 0x801D9000u         /* u32 per glyph code, the Shift-JIS code in the low half */
 #endif
 
 /* The save's layout (src/game/save_data.h). */
