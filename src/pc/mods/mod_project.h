@@ -54,6 +54,24 @@ typedef struct ModProjectRitual {
  * none), and the entry keeps every other member it has, in its order. */
 typedef struct ModProjectDuelist { int place; int present; const char *name; const char *entry; } ModProjectDuelist;
 
+/* One card's password and price the editor changed, as the game reads a "passwords" entry
+ * (tables.c read_passwords, read_shop_entry): `card` the disc card's number (1 to 722), `keys` the
+ * texts the file names the card under (its disc name, its number), which stay Lua's until the Save
+ * ends. `password_set` 1 writes "password" (the last entry of the card gets `password`, "" is no
+ * password), and NULL takes it out; `price_set` 1 writes "starchips" (`price`, taking out
+ * "starchips" and "starchips_percent"), and a `price` of -1 takes the price out. The other entries of
+ * the card lose the members changed. A card with no entry under its keys gets one, under its disc
+ * name. */
+typedef struct ModProjectPassword {
+    int card;
+    const char *const *keys;
+    int key_count;
+    int password_set;
+    const char *password;
+    int price_set;
+    long price;
+} ModProjectPassword;
+
 typedef struct ModProject {
     const char *id, *name;            /* written first when `old` is NULL; `name` also replaces the old one when
                                         not NULL */
@@ -74,6 +92,8 @@ typedef struct ModProject {
     int ritual_count;
     const ModProjectDuelist *duelists; /* no place twice; may be NULL when duelist_count is 0 */
     int duelist_count;
+    const ModProjectPassword *passwords; /* no card twice; may be NULL when password_count is 0 */
+    int password_count;
 } ModProject;
 
 /* The new mod.json in `out`, laid out by JsonText_Value (indent 0) and ended with a newline: 1, or 0 with why in

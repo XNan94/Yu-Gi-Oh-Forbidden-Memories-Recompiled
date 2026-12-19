@@ -418,6 +418,55 @@ static void refuse_duelists(const char *what, const char *old, const ModProjectD
     JsonText_Free(&out);
 }
 
+/* Merges `old` with some password edits and compares the text with `expected`, then merges again:
+ * the second time, the file is the first save's and the same edits are the file's already, so
+ * nothing more is written. */
+static void check_passwords(const char *what, const char *old, const ModProjectPassword *edits, int edit_count,
+                            const char *expected)
+{
+    ModProject project = {0};
+    JsonText out = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.passwords = edits;
+    project.password_count = edit_count;
+    if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
+        printf("FAIL %s: refused (%s)\n", what, why);
+        failures++;
+    } else if (!out.text || strcmp(out.text, expected) != 0) {
+        printf("FAIL %s:\n--- got ---\n%s\n--- want ---\n%s\n", what, out.text ? out.text : "(null)", expected);
+        failures++;
+    } else {
+        JsonText again = {0};
+        if (!ModProject_Merge(out.text, &project, &again, why, sizeof why) || strcmp(again.text, out.text) != 0) {
+            printf("FAIL %s: merging again changed the text\n%s--- again ---\n%s", what, out.text,
+                   again.text ? again.text : "(null)");
+            failures++;
+        }
+        JsonText_Free(&again);
+    }
+    JsonText_Free(&out);
+}
+
+/* Merges `old` with password edits that cannot be applied, and says whether the merge failed with a reason. */
+static void refuse_passwords(const char *what, const char *old, const ModProjectPassword *edits, int edit_count)
+{
+    ModProject project = {0};
+    JsonText out = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.passwords = edits;
+    project.password_count = edit_count;
+    if (ModProject_Merge(old, &project, &out, why, sizeof why)) {
+        printf("FAIL %s: accepted, and wrote:\n%s\n", what, out.text ? out.text : "(nothing)");
+        failures++;
+    } else if (!why[0]) {
+        printf("FAIL %s: refused with no reason\n", what);
+        failures++;
+    }
+    JsonText_Free(&out);
+}
+
 int main(void)
 {
     static const ModProjectCard none[] = { { 0, NULL } };    static const ModProjectCard two[] = { { 2, "{}" } };
@@ -457,6 +506,84 @@ int main(void)
           "{\n    \"id\": \"m\",\n    \"name\": \"M\"\n}\n");
     check_info("a new mod's", NULL, "N", "Ana", "0.1", NULL,
           "{\n    \"id\": \"mod\",\n    \"name\": \"N\",\n    \"version\": \"0.1\",\n    \"author\": \"Ana\",\n    \"cards\": []\n}\n");
+    {
+        /* The passwords: the rest of the table kept, in its order, and only the card changed gets it:
+         *   - "password" is replaced in its place, or added at the end of the entry;
+         *   - a new price takes out "starchips" and "starchips_percent" and adds "starchips";
+         *   - an entry left empty is taken out;
+         *   - a card named twice: its last entry is changed, and the earlier ones lose the members
+         *     changed;
+         *   - a "passwords" that is not an object is refused when there is an edit;
+         *   - a mod with no "passwords" gets one, and a new mod too;
+         *   - merging again changes nothing. */
+        static const char *const card1[] = {"Card 1", "1", NULL};
+        static const char *const card2[] = {"Card 2", NULL};
+        static const char *const card3[] = {"Card 3", NULL};
+        static ModProjectPassword one_change[] = { { 1, card1, 2, 1, "12345678", 0, 0 } };
+        check_passwords("a password changed in its place, the rest kept",
+                        "{\"id\": \"m\", \"passwords\": {\"Card 1\": {\"password\": \"11111111\", \"starchips\": 5, "
+                        "\"note\": 2}, \"Card 2\": {\"password\": \"22222222\"}, \"all\": {\"starchips\": 7}}}",
+                        one_change, 1,
+                        "{\n    \"id\": \"m\",\n    \"passwords\": {\n        \"Card 1\": {\"password\": \"12345678\", "
+                        "\"starchips\": 5, \"note\": 2},\n        \"Card 2\": {\"password\": \"22222222\"},\n"
+                        "        \"all\": {\"starchips\": 7}\n    }\n}\n");
+        static ModProjectPassword added[] = { { 2, card2, 1, 1, "87654321", 0, 0 } };
+        check_passwords("a password added at the end of the entry",
+                        "{\"id\": \"m\", \"passwords\": {\"Card 2\": {\"starchips\": 9}}}", added, 1,
+                        "{\n    \"id\": \"m\",\n    \"passwords\": {\n        \"Card 2\": {\"starchips\": 9, "
+                        "\"password\": \"87654321\"}\n    }\n}\n");
+        static ModProjectPassword price[] = { { 3, card3, 1, 0, NULL, 1, 100 } };
+        check_passwords("a new price takes out both price members",
+                        "{\"id\": \"m\", \"passwords\": {\"Card 3\": {\"password\": \"33333333\", "
+                        "\"starchips_percent\": 50, \"starchips\": 7, \"x\": true}}}", price, 1,
+                        "{\n    \"id\": \"m\",\n    \"passwords\": {\n        \"Card 3\": {\"password\": "
+                        "\"33333333\", \"x\": true, \"starchips\": 100}\n    }\n}\n");
+        static ModProjectPassword emptied[] = { { 3, card3, 1, 0, NULL, 1, -1 } };
+        check_passwords("an entry left empty is taken out",
+                        "{\"id\": \"m\", \"passwords\": {\"Card 3\": {\"starchips\": 7}, \"Card 2\": {\"password\": "
+                        "\"22222222\"}}}", emptied, 1,
+                        "{\n    \"id\": \"m\",\n    \"passwords\": {\n        \"Card 2\": {\"password\": "
+                        "\"22222222\"}\n    }\n}\n");
+        static ModProjectPassword taken_out[] = { { 1, card1, 2, 1, NULL, 0, 0 } };
+        check_passwords("a password taken out, the entry staying with its price",
+                        "{\"id\": \"m\", \"passwords\": {\"Card 1\": {\"password\": \"11111111\", \"starchips\": 5}}}",
+                        taken_out, 1,
+                        "{\n    \"id\": \"m\",\n    \"passwords\": {\n        \"Card 1\": {\"starchips\": 5}\n    }\n}\n");
+        /* A card named twice: the last entry takes it, and the earlier one loses it. The keys are the
+         * file's texts, and C looks for those and no others. */
+        static const char *const twice2[] = {"Card 4", NULL};
+        static ModProjectPassword two_entries[] = { { 4, twice2, 1, 1, "44444444", 1, 20 } };
+        check_passwords("a card named twice: the last entry changed, the earlier one loses it",
+                        "{\"id\": \"m\", \"passwords\": {\"Card 4\": {\"password\": \"00000001\", \"starchips\": 1, "
+                        "\"kept\": 1}, \"all\": {\"x\": 2}, \"Card 4\": {\"password\": \"00000002\"}}}",
+                        two_entries, 1,
+                        "{\n    \"id\": \"m\",\n    \"passwords\": {\n        \"Card 4\": {\"kept\": 1},\n"
+                        "        \"all\": {\"x\": 2},\n        \"Card 4\": {\"password\": \"44444444\", "
+                        "\"starchips\": 20}\n    }\n}\n");
+        static const char *const card5[] = {"Card 5", NULL};
+        static ModProjectPassword no_entry[] = { { 5, card5, 1, 1, "12345678", 0, 0 } };
+        check_passwords("a card with no entry gets one, under its disc name",
+                        "{\"id\": \"m\", \"passwords\": {\"all\": {\"starchips\": 7}}}", no_entry, 1,
+                        "{\n    \"id\": \"m\",\n    \"passwords\": {\n        \"all\": {\"starchips\": 7},\n"
+                        "        \"Card 5\": {\"password\": \"12345678\"}\n    }\n}\n");
+        static const char *const card6[] = {"6", NULL};
+        static ModProjectPassword first_entry[] = { { 6, card6, 1, 1, "66666666", 0, 0 } };
+        check_passwords("a mod with no passwords gets one",
+                        "{\"id\": \"m\", \"name\": \"M\", \"cards\": []}", first_entry, 1,
+                        "{\n    \"id\": \"m\",\n    \"name\": \"M\",\n    \"cards\": [],\n    \"passwords\": {\n"
+                        "        \"6\": {\"password\": \"66666666\"}\n    }\n}\n");
+        check_passwords("a new mod's", NULL, first_entry, 1,
+                        "{\n    \"id\": \"mod\",\n    \"name\": \"\",\n    \"version\": \"1.0\",\n    \"cards\": [],\n"
+                        "    \"passwords\": {\n        \"6\": {\"password\": \"66666666\"}\n    }\n}\n");
+        static const ModProjectPassword no_edit[] = { 0 };
+        check_passwords("a passwords that is a list is kept when nothing is edited",
+                        "{\"id\": \"m\", \"passwords\": [1, 2]}", no_edit, 0,
+                        "{\n    \"id\": \"m\",\n    \"passwords\": [1, 2]\n}\n");
+        refuse_passwords("a passwords that is a list, with an edit", "{\"id\": \"m\", \"passwords\": [1, 2]}",
+                         first_entry, 1);
+        refuse_passwords("a passwords that is a text, with an edit", "{\"id\": \"m\", \"passwords\": \"p.json\"}",
+                         first_entry, 1);
+    }
     check("last field gone", "{\"id\": \"m\", \"cards\": [{\"replace\": 2, \"name\": \"old\"}]}", two, 1, NULL,
           "{\n"
           "    \"id\": \"m\"\n"

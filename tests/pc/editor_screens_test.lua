@@ -7,7 +7,7 @@ local press
 local texts = {}        -- what the last draw wrote: {x = , middle = , text = }
 local fills = {}        -- what it filled: {x = , y = , w = , h = , color = }
 local closed = false
-local saved = {}        -- every yfm.project.save call: {folder = , name = , cards = , drops = , fusions = , equips = , rituals = , duelists = }
+local saved = {}        -- every yfm.project.save call: {folder = , name = , cards = , drops = , fusions = , equips = , rituals = , duelists = , passwords = , info = }
 local played = {}       -- every yfm.project.play call's folder
 local save_fails = false
 local mods = {}         -- what yfm.project.list gives
@@ -32,7 +32,9 @@ local card_types = {}   -- the type of some cards, the disc's otherwise: card 4 
 -- presses or edits them; 7 (Kuriboh) stays a monster, as the cards' tests edit it.
 function cards.disc(id)
     return {id = id, name = id == 7 and "Kuriboh" or "Card " .. id, attack = 1000, defense = 500,
-            description = "Text of card " .. id .. "\nin two lines.", level = 4, type = card_types[id] or ((id == 20 or id == 24 or id == 25 or id == 30) and 22 or 3),
+            description = "Text of card " .. id .. "\nin two lines.",
+            password = id == 3 and "" or string.format("%08d", 10000000 + id), price = id * 10,
+            level = 4, type = card_types[id] or ((id == 20 or id == 24 or id == 25 or id == 30) and 22 or 3),
             attribute = 1, star1 = 1, star2 = 2}
 end
 card_types[4] = dofile(folder .. "names.lua").equip_type
@@ -83,7 +85,7 @@ function project.read(name)
     if manifest then return manifest end
     return nil, "cannot read " .. name
 end
-function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info)
+function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info, passwords)
     if save_fails then return nil, "disk full" end
     -- The pool edits are a list (project.lua pool_edits); the checks here ask for one by its opponent and pool.
     local by_opponent = {}
@@ -92,7 +94,7 @@ function project.save(name, title, changed, drops, fusions, equips, rituals, due
         by_opponent[edit.opponent][edit.pool] = edit.body
     end
     saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = by_opponent, list = drops, fusions = fusions,
-                        equips = equips, rituals = rituals, duelists = duelists, info = info}
+                        equips = equips, rituals = rituals, duelists = duelists, passwords = passwords, info = info}
     return true
 end
 function project.play(name)
@@ -1445,6 +1447,7 @@ end)
 
 -- The card's Text button, which has as much of the text as fits.
 local function open_text()
+    if has("Password, price, text") then press("Password, price, text") end
     local t = assert(starts("Text of card 1"), "the card's text")
     press(t.text)
 end
@@ -1473,7 +1476,9 @@ check("26b. on a phone the text is written above the keyboard, the tabs giving w
     assert(not tabs and has("2 of 8"), "the tabs are gone, the count beside it")
     assert(has("Done").x < box.x, "and the button at its left, where no bar of the phone lies over it")
     press("Done")
-    assert(not has("Done") and has("Type"), "which goes back to the card")
+    assert(has("Password") and has("Done"), "which goes back to the pane before")
+    press("Done")
+    assert(not has("Done") and has("Type"), "and that one to the card")
     open_text()
     key("escape")
     box, tabs = writing_box()
@@ -1517,6 +1522,8 @@ check("28. an emptied text is the disc's again, and Escape leaves the field, the
     key("escape")
     assert(has("in two lines.") and has("Done"), "the disc's text is back, the pane still open")
     key("escape")
+    assert(has("Password") and has("Done"), "then the pane before")
+    key("escape")
     assert(not has("Done") and has("Type"), "then the card")
     assert(not project_unsaved(), "and nothing is changed")
 end)
@@ -1525,8 +1532,10 @@ check("28b. a mod's empty text is the disc's, and its card is not changed", func
     start({mods = {{name = "Old", folder = "old"}},
            manifests = {old = {name = "Old", cards = {{replace = "Card 1", description = ""}, {replace = "Card 2", description = "Mine"}}}}})
     press("Old")
+    press("Password, price, text")
     assert(starts("Text of card 1"), "the disc's is shown")
     press("002  Card 2")
+    press("Password, price, text")
     assert(has("Mine") and has("changed"), "and a text of the mod's is its own")
 end)
 
@@ -1639,6 +1648,67 @@ check("33. a new mod's name is changed before its first Save", function()
     press("Save")
     assert(saved[1] and saved[1].name == "My Mod 2!?" and saved[1].folder == "my-mod-2", "written, its folder the same")
     assert(not project_unsaved(), "and saved")
+end)
+
+check("34. a card's password and price are typed in the pane beside its text, and only they are saved", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        press("Password, price, text")
+        assert(has("10000001") and has("10"), touch .. ": the disc's")
+        press("10000001")
+        type("42")
+        assert(has("42"), touch .. ": as it is typed")
+        assert((has("42").middle == has("Search a name or number").middle) == (touch > 0),
+               touch .. ": in the first line while a finger's keyboard is up")
+        key("enter")
+        assert(has("00000042") and has("Done"), touch .. ": its zeros when it is done, and the pane whole again")
+        press("10")
+        type("1234567")
+        key("enter")
+        assert(has("123456"), touch .. ": a price, not in tens, of six digits at most")
+        press("Done")
+        assert(has("changed"), touch .. ": the card is marked")
+        press("Save")
+        local edits = saved[#saved].passwords
+        assert(#edits == 1 and edits[1].card == 1 and edits[1].password == "00000042" and edits[1].price == 123456, touch .. ": saved")
+        assert(next(saved[#saved].cards) == nil and not project_unsaved(), touch .. ": and nothing else")
+        press("As on the disc")
+        press("Password, price, text")
+        assert(has("10000001") and project_unsaved(), touch .. ": as on the disc, still to save")
+    end
+    ui.touch = 0
+end)
+
+check("35. a card with no password, and one with another card's", function()
+    start()
+    create_mod("My Mod 2!")
+    press("003  Card 3")
+    press("Password, price, text")
+    press("None")
+    type("10000001")
+    key("enter")
+    assert(has("Card 1 has this password too: the game gives that card"), "the lower number has it")
+    press("001  Card 1")
+    press("Password, price, text")
+    assert(has("Card 3 has this password too: the game gives this one"), "seen from the other")
+    press("10000001")
+    key("backspace")
+    key("enter")
+    assert(has("None") and not has_part("has this password"), "an emptied one is none")
+    press("003  Card 3")
+    press("As on the disc")
+    press("Password, price, text")
+    assert(has("None") and not has_part("has this password"), "and two cards with none are no twins")
+end)
+
+check("36. passwords the editor cannot read are left alone, and said", function()
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", passwords = "what"}}})
+    press("Old")
+    press("Password, price, text")
+    assert(starts("Passwords: the mod.json") and not has("10000001"), "no fields")
+    assert(starts("Text of card 1") and not project_unsaved(), "the text is still there")
 end)
 
 for _, c in ipairs(checks) do

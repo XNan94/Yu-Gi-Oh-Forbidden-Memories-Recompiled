@@ -904,6 +904,153 @@ static int add_duelists(JsonText *out, int *first, const JsonValue *value, const
     return 1;
 }
 
+/* --- the cards' passwords and prices ("passwords") --------------------------- */
+/*
+ * A disc card's password and price go in the mod's top-level "passwords" table, as the FM Editor
+ * writes them (tools/pc/fm_editor/manifest.py build_passwords) and the game reads them (tables.c
+ * read_passwords). The script is the only place that decides which entry of the file is a card's
+ * (editor/project.lua reads it as the game does, "all" first, then the card's own in the file's
+ * order): it hands each edit the card, its disc name and the exact key texts the file names it
+ * under, and C looks for those texts and no others (as it does for the pools).
+ *
+ * Every other entry of the table is kept as it was, byte for byte, in its order, and so are the
+ * members of an edited entry that the edit did not change. A changed member goes from every entry
+ * of the card, and the new one is written in its last entry (the game applies the last one), which
+ * is made when the card has none. An entry left with nothing is taken out.
+ */
+
+static const ModProjectPassword *password_edit_of(const ModProject *project, const char *written)
+{
+    int i, j;
+    for (i = 0; i < project->password_count; i++) {
+        const ModProjectPassword *edit = &project->passwords[i];
+        for (j = 0; j < edit->key_count; j++) {
+            if (edit->keys[j] && strcmp(edit->keys[j], written) == 0) return edit;
+        }
+    }
+    return NULL;
+}
+
+/* Whether `name` is a member an edit changes: its password (when it sets or takes one out) or its
+ * price (when it sets one: "starchips" and "starchips_percent"). */
+static int password_member(const ModProjectPassword *edit, const char *name)
+{
+    if (edit->password_set && strcmp(name, "password") == 0) return 1;
+    return edit->price_set && (strcmp(name, "starchips") == 0 || strcmp(name, "starchips_percent") == 0);
+}
+
+/* The members of an entry after the edit, and how many. The card's last entry takes it, the password where it stands or at
+ * the end, the price at the end; an earlier one only loses the members changed. */
+static int add_password_entry(JsonText *out, const JsonValue *entry, const ModProjectPassword *edit, int last)
+{
+    const JsonValue *member;
+    int first = 1, count = 0, password = last && edit->password_set && edit->password;
+    JsonText_Add(out, "{");
+    for (member = Json_TypeOf(entry) == JSON_OBJECT ? Json_At(entry, 0) : NULL; member; member = Json_Next(member)) {
+        const char *name = Json_Name(member) ? Json_Name(member) : "";
+        if (!password_member(edit, name)) add_member(out, &first, name, member);
+        else if (password && strcmp(name, "password") == 0) {
+            add_string_member(out, &first, "password", edit->password);
+            password = 0;
+        } else continue;
+        count++;
+    }
+    if (password) { add_string_member(out, &first, "password", edit->password); count++; }
+    if (last && edit->price_set && edit->price >= 0) { add_number_member(out, &first, "starchips", edit->price); count++; }
+    JsonText_Add(out, "}");
+    return count;
+}
+
+static int passwords_edited(const ModProject *project)
+{
+    return project->password_count > 0;
+}
+
+/* Whether `member` is the last entry of its card in the file: the one the edits are written in. */
+static int last_password_entry(const ModProject *project, const JsonValue *member)
+{
+    const ModProjectPassword *edit = password_edit_of(project, Json_Name(member) ? Json_Name(member) : "");
+    const JsonValue *each;
+    if (!edit) return 0;
+    for (each = Json_Next(member); each; each = Json_Next(each)) {
+        if (password_edit_of(project, Json_Name(each) ? Json_Name(each) : "") == edit) return 0;
+    }
+    return 1;
+}
+
+/* The "passwords" table: its entries in place, each edited one written with its edit (and taken out
+ * when nothing is left of it), then an entry for each edited card the file does not name. 0 when
+ * there is nothing to write (no old table and no edit). */
+static int add_passwords(JsonText *out, int *first, const JsonValue *value, const ModProject *project)
+{
+    JsonText text = {0};
+    const JsonValue *member;
+    int inner = 1, i, any = 0;
+    JsonText_Add(&text, "{");
+    for (member = Json_TypeOf(value) == JSON_OBJECT ? Json_At(value, 0) : NULL; member; member = Json_Next(member)) {
+        const char *name = Json_Name(member) ? Json_Name(member) : "";
+        const ModProjectPassword *edit = password_edit_of(project, name);
+        if (!edit) {
+            add_member(&text, &inner, name, member);
+            any = 1;
+            continue;
+        }
+        {
+            /* An entry with nothing left is taken out: an empty object would still be an entry. */
+            JsonText one = {0};
+            int wrote = add_password_entry(&one, member, edit, last_password_entry(project, member));
+            if (one.failed) text.failed = 1;
+            if (wrote > 0) {
+                add_comma(&text, &inner);
+                JsonText_String(&text, name);
+                JsonText_Add(&text, ": ");
+                JsonText_Add(&text, one.text);
+                any = 1;
+            }
+            JsonText_Free(&one);
+        }
+    }
+    for (i = 0; i < project->password_count; i++) {
+        const ModProjectPassword *edit = &project->passwords[i];
+        int named = 0, j;
+        for (j = 0; j < edit->key_count; j++) {
+            for (member = Json_TypeOf(value) == JSON_OBJECT ? Json_At(value, 0) : NULL; member && edit->keys[j];
+                 member = Json_Next(member)) {
+                const char *name = Json_Name(member) ? Json_Name(member) : "";
+                if (strcmp(name, edit->keys[j]) == 0) named = 1;
+            }
+        }
+        if (named) continue;
+        /* The card is named under none of its texts: a new entry, under its first key (its disc name),
+         * with the edit's members only (the empty price is no member). */
+        {
+            JsonText one = {0};
+            int wrote = add_password_entry(&one, NULL, edit, 1);
+            if (one.failed) text.failed = 1;
+            if (wrote > 0) {
+                add_comma(&text, &inner);
+                JsonText_String(&text, edit->key_count > 0 ? edit->keys[0] : "");
+                JsonText_Add(&text, ": ");
+                JsonText_Add(&text, one.text);
+                any = 1;
+            }
+            JsonText_Free(&one);
+        }
+    }
+    JsonText_Add(&text, "}");
+    if (text.failed) out->failed = 1;
+    if (!any && !(value && Json_Count(value) == 0)) { /* nothing left of it; an empty one that was there stays */
+        JsonText_Free(&text);
+        return 0;
+    }
+    add_comma(out, first);
+    JsonText_String(out, "passwords");
+    JsonText_Add(out, ": ");
+    JsonText_Add(out, text.text ? text.text : "{}");
+    JsonText_Free(&text);
+    return 1;
+}
+
 /* The tables the editor changed that the file does not have. */
 static void add_missing_tables(JsonText *out, int *first, const ModProject *project, int *present,
                                JsonDocument *const *bodies)
@@ -930,8 +1077,9 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     int equip_count = project && project->equip_count > 0 ? project->equip_count : 0;
     int ritual_count = project && project->ritual_count > 0 ? project->ritual_count : 0;
     int duelist_count = project && project->duelist_count > 0 ? project->duelist_count : 0;
+    int password_count = project && project->password_count > 0 ? project->password_count : 0;
     int entry_count = 0, item_count = 0, i, j, has_cards = 0, ok = 0, first, any_fields = 0;
-    int fusions_present = 0, equips_present = 0, rituals_present = 0, duelists_present = 0;
+    int fusions_present = 0, equips_present = 0, rituals_present = 0, duelists_present = 0, passwords_present = 0;
     int tables_present[TABLE_COUNT] = { 0, 0 }, tables_exist[TABLE_COUNT] = { 0, 0 };
 
     if (!project || !out) return fail(why, why_size, "no project");
@@ -1040,6 +1188,37 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
             goto done;
         }
     }
+    /* The password edits: each a card of the disc's, a price of -1 (take it out) or 0 to 999999, and
+     * a password of digits. */
+    for (i = 0; i < password_count; i++) {
+        const ModProjectPassword *edit = &project->passwords[i];
+        int j;
+        if (edit->card < 1 || edit->card > 722) {
+            snprintf(message, sizeof message, "password card %d is not 1 to 722", edit->card);
+            fail(why, why_size, message);
+            goto done;
+        }
+        if (edit->price_set && (edit->price < -1 || edit->price > 999999)) {
+            snprintf(message, sizeof message, "card %d's price is not 0 to 999999: %ld", edit->card, edit->price);
+            fail(why, why_size, message);
+            goto done;
+        }
+        if (edit->password_set && edit->password) {
+            size_t length = strlen(edit->password);
+            if (length > 8 || strspn(edit->password, "0123456789") != length) {
+                snprintf(message, sizeof message, "card %d's password is up to 8 digits", edit->card);
+                fail(why, why_size, message);
+                goto done;
+            }
+        }
+        for (j = 0; j < edit->key_count; j++) {
+            if (!edit->keys[j]) {
+                snprintf(message, sizeof message, "card %d has a key that is no text", edit->card);
+                fail(why, why_size, message);
+                goto done;
+            }
+        }
+    }
     if (old) {
         old_doc = Json_Parse(old, error, sizeof error);
         if (!old_doc) {
@@ -1053,6 +1232,17 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         if (cards && Json_TypeOf(cards) != JSON_ARRAY) {
             fail(why, why_size, "mod.json: \"cards\" is not a list");
             goto done;
+        }
+        /* An edit cannot be applied to a "passwords" that is no object (a list, a file's name): the
+         * Save fails rather than writing the old member back as if it had. The editor locks it. */
+        if (password_count > 0) {
+            const JsonValue *passwords = Json_Member(root, "passwords");
+            if (passwords && Json_TypeOf(passwords) != JSON_OBJECT) {
+                snprintf(message, sizeof message, "mod.json: \"passwords\" is not an object (%s)",
+                         Json_TypeOf(passwords) == JSON_STRING ? Json_String(passwords, "") : "a list");
+                fail(why, why_size, message);
+                goto done;
+            }
         }
     }
     if (cards) entry_count = Json_Count(cards);
@@ -1174,6 +1364,15 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
                 if (project->name) add_string_member(&compact, &first, "name", project->name);
                 else add_member(&compact, &first, name, member);
                 if (first_named(root, member)) add_missing_info(&compact, &first, project, root);
+            } else if (name && strcmp(name, "passwords") == 0 && !passwords_present && first_named(root, member)) {
+                /* The editor's password edits go here; a second "passwords" is kept as it is. */
+                passwords_present = 1;
+                if (Json_TypeOf(member) != JSON_OBJECT) {
+                    /* Refused above when there is an edit; with none, kept as it is. */
+                    add_member(&compact, &first, name, member);
+                } else {
+                    add_passwords(&compact, &first, member, project);
+                }
             } else if (name && info_of(name) >= 0 && info_text(project, info_of(name))) {
                 const char *text = info_text(project, info_of(name));
                 if (*text) add_string_member(&compact, &first, name, text);
@@ -1219,6 +1418,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         if (equips_edited(project) && !equips_present) add_equips(&compact, &first, NULL, project, equip_docs);
         if (rituals_edited(project) && !rituals_present) add_rituals(&compact, &first, NULL, project, ritual_bodies);
         if (duelists_edited(project) && !duelists_present) add_duelists(&compact, &first, NULL, project, duelist_entries);
+        if (passwords_edited(project) && !passwords_present) add_passwords(&compact, &first, NULL, project);
     } else {
         add_string_member(&compact, &first, "id", project->id ? project->id : "");
         add_string_member(&compact, &first, "name", project->name ? project->name : "");
@@ -1235,11 +1435,16 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         if (equips_edited(project)) add_equips(&compact, &first, NULL, project, equip_docs);
         if (rituals_edited(project)) add_rituals(&compact, &first, NULL, project, ritual_bodies);
         if (duelists_edited(project)) add_duelists(&compact, &first, NULL, project, duelist_entries);
+        if (passwords_edited(project)) add_passwords(&compact, &first, NULL, project);
     }
     JsonText_Add(&compact, "}");
     if (compact.failed) { fail(why, why_size, "out of memory"); goto done; }
     merged_doc = Json_Parse(compact.text, error, sizeof error);
-    if (!merged_doc) { fail(why, why_size, "the merged text is not valid JSON"); goto done; }
+    if (!merged_doc) {
+        snprintf(message, sizeof message, "the merged text is not valid JSON: %.80s", compact.text ? compact.text : "");
+        fail(why, why_size, message);
+        goto done;
+    }
     JsonText_Value(out, Json_Root(merged_doc), 0);
     JsonText_Add(out, "\n");
     if (out->failed) { fail(why, why_size, "out of memory"); goto done; }

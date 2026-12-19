@@ -3,7 +3,7 @@ return function(app)
     local ui, w, names = app.ui, app.w, app.names
     local Text = ui.include("card_text.lua")
     local search, rows, row = "", {}, 1
-    local choosing = nil  -- the field whose value is being picked from a list
+    local choosing = nil  -- the field whose value is being picked from a list, or the pane open: "more", "description"
     local typed = {}      -- a field as it is being typed, which may not be a value yet (an empty name)
     local screen = {}
 
@@ -13,7 +13,7 @@ return function(app)
         star1 = {title = "Guardian star 1", names = names.stars},
         star2 = {title = "Guardian star 2", names = names.stars},
     }
-    local LIMITS = {attack = 5110, defense = 5110, level = 12}
+    local LIMITS = {attack = 5110, defense = 5110, level = 12, price = 999999}
 
     local function filter()
         local chosen = rows[row]
@@ -41,7 +41,7 @@ return function(app)
 
     function screen.back()
         if not choosing then return false end
-        choosing = nil
+        choosing, typed = choosing == "description" and "more" or nil, {}
         return true
     end
 
@@ -77,6 +77,39 @@ return function(app)
         w:label(x, y, width - button, said, color)
         y, height = y + w.row + 8 * u, height - w.row - 8 * u
         w:area("description", x, y, width, math.min(height, (Text.LINES + 1) * 20 * u + 8 * u), card.description, Text.lines)
+    end
+
+    -- What a card has beside its first page: the password and the price of the Password screen, and its text. While a
+    -- finger's keyboard is up, the line typed in comes first, as on the card.
+    local function draw_more(x, y, width, id, card)
+        local u, project = ui.unit, app.project
+        local gap, button = math.max(6 * u, 2), ui.text_width("Done") + 24 * u
+        local half, tag = (width - 2 * gap) // 2, ui.text_width("Password") + 8 * u
+        local focused = w:focused()
+        if ui.touch == 0 or focused ~= "password" and focused ~= "price" then
+            w:label(x, y, width - button - gap, card.name)
+            w:button("more_done", x + width - button, y, button, "Done")
+            y = y + w.row + gap
+        end
+        if project:password_locked() then
+            w:label(x, y, width, "Passwords: the mod.json has them in a way only a text editor can change", app.colors.muted)
+        else
+            w:label(x, y, tag, "Password", app.colors.muted)
+            w:field("password", x + tag, y, half - tag, typed.password or card.password,
+                    {digits = true, max = 8, placeholder = "None"})
+            local at = x + half + 2 * gap
+            w:label(at, y, tag, "Price", app.colors.muted)
+            w:field("price", at + tag, y, half - tag, typed.price or tostring(card.price), {digits = true, max = 6})
+        end
+        y = y + w.row + gap
+        w:label(x, y, tag, "Text", app.colors.muted)
+        w:button("text", x + tag, y, width - tag, (card.description:gsub("%s+", " ")))
+        local twin = project:password_twin(id)
+        if twin then
+            local said = project:card(twin).name .. " has this password too: the game gives " ..
+                (twin < id and "that card" or "this one")
+            w:label(x, y + w.row + gap, width, said)
+        end
     end
 
     -- The lines of a card, each a function that draws it at y. While a finger's keyboard covers the lower half of the
@@ -127,8 +160,7 @@ return function(app)
         line({}, function() -- one line: a phone has no room under it
             local at = x + half + 2 * gap
             choice(0, "type", "Type")
-            w:label(at, y, tag, "Text", app.colors.muted)
-            w:button("text", at + tag, y, half - tag, (card.description:gsub("%s+", " ")))
+            w:button("more", at, y, half, "Password, price, text")
         end)
         for i = first, #lines do
             lines[i]()
@@ -151,6 +183,8 @@ return function(app)
         local card, x = app.project:card(id), left + 2 * gap
         if choosing == "description" then
             draw_text(x, top, width - x - gap, height - top - gap, height, card)
+        elseif choosing == "more" then
+            draw_more(x, top, width - x - gap, id, card)
         elseif choosing then
             draw_choices(x, top, width - x - gap, height - top - gap, card)
         else
@@ -161,7 +195,7 @@ return function(app)
     -- What was typed as the field holds it: ATK and DEF go in tens, as the disc's records keep them.
     local function number(key, text)
         local value = math.min(math.tointeger(tonumber(text)) or 0, LIMITS[key])
-        if key ~= "level" then value = value - value % 10 end
+        if key == "attack" or key == "defense" then value = value - value % 10 end
         return value
     end
 
@@ -182,8 +216,13 @@ return function(app)
             -- An emptied text is the disc's: the game shows that for a card with none.
             local text = action.kind == "done" and action.text == "" and app.project:disc(id).description or action.text
             app.project:set(id, "description", text)
-        elseif key == "cancel" or key == "text_done" then
-            choosing = nil
+        elseif key == "more" or key == "text_done" then
+            choosing, typed = "more", {}
+        elseif key == "cancel" or key == "more_done" then
+            choosing, typed = nil, {}
+        elseif key == "password" then
+            app.project:set(id, key, action.text)
+            typed.password = action.kind == "change" and action.text or nil -- its zeros in front come when it is done
         elseif key == "choices" then
             app.project:set(id, choosing, action.row - 1)
             -- A row chosen with the keys moves the light; a press is the choice made.
