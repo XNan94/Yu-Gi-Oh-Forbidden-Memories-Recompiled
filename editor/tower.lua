@@ -163,7 +163,8 @@ return function(app)
             if i == 1 then return "The tower" end
             local problem = Tower.problem(app.project, floors[i - 1])
             local who = Tower.get(floors[i - 1], Tower.FLOOR_FIELDS[1])
-            local name = who == nil and "None" or app.project:opponent_name(who)
+            local id = app.project:opponent_of(who)
+            local name = who == nil and "None" or id and app.project:opponent_name(id) or tostring(who)
             return i - 1 .. "  " .. name, problem and "left out" or nil
         end, at + 1)
         local x = left + 2 * gap

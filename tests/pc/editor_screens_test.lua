@@ -2280,11 +2280,12 @@ check("49. the tower: a floor with its opponent, deck and reward", function()
         assert(tower.floors[1].reward.starchips == 25 and tower.floors[1].reward.cards[1] == "Kuriboh",
                touch .. ": its reward")
         start({mods = {{name = "Old", folder = "old"}},
-               manifests = {old = {name = "Old", tower = {floors = setmetatable({5, {}}, {__list = true})}}}})
+               manifests = {old = {name = "Old", tower = {floors = setmetatable({5, {}, {duelist = "1"}}, {__list = true})}}}})
         press("Old")
         tab("Tower")
         press("1  None")
         assert(has_part("It is no floor"), touch .. ": a floor that is a number")
+        assert(has("3  Simon Muran"), touch .. ": an opponent written by its number")
         press("2  None")
         press("Opponent")
         press("Cancel")
