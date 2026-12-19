@@ -148,12 +148,21 @@ local function read(project, field, path, value, depth)
     return out
 end
 
+-- "chest_overflow" is taken whole or not at all (read_chest_overflow): one wrong member and the game uses neither.
+local function refused(project, path)
+    local chest = path[1] == "chest_overflow" and project:member("chest_overflow")
+    if not is_object(chest) then return false end
+    local copies, chips = chest.limit, chest.starchips
+    return copies ~= nil and not (math.type(copies) == "integer" and copies >= 1 and copies <= 255) or
+        chips ~= nil and not (math.type(chips) == "integer" and chips >= 0 and chips <= 999999)
+end
+
 -- The number a field has in the mod, and whether the mod says it there; nil and false where the game has none of its own.
 function Numbers.get(project, field)
-    local value = read(project, field, field.path, project:member(field.path[1]), 2)
+    local value = not refused(project, field.path) and read(project, field, field.path, project:member(field.path[1]), 2) or nil
     if value then return value, true end
     for _, path in ipairs(field.from or {}) do
-        value = read(project, field, path, project:member(path[1]), 2)
+        value = not refused(project, path) and read(project, field, path, project:member(path[1]), 2) or nil
         if value then return value, false end
     end
     return field.game, false
@@ -188,9 +197,19 @@ local function change(project, path, value, depth, number)
         if out[name] == nil then order[#order + 1] = name end
         out[name] = change(project, path, out[name], depth + 1, number)
     end
+    -- The later values of a name written twice go with the change: the last one would decide.
+    local again
+    for at, each in pairs(meta.__again or {}) do
+        local changed = false
+        for _, name in ipairs(names) do changed = changed or meta.__order[at] == name end
+        if not changed then
+            again = again or {}
+            again[at] = each
+        end
+    end
     if next(out) == nil then return nil end
     if short and next(out) == short and next(out, short) == nil and math.type(out[short]) == "integer" then return out[short] end
-    return setmetatable(out, {__order = order, __null = meta.__null, __again = meta.__again})
+    return setmetatable(out, {__order = order, __null = meta.__null, __again = again})
 end
 
 -- Puts a number in the mod, or takes the mod's own out (nil).

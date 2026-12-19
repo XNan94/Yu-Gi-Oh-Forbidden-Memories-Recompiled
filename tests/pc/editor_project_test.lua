@@ -285,6 +285,19 @@ do
     reads({limits = {stats = 100, attack = 7}}, field("Duel", "ATK cap"), 7, true, "ATK's own")
     reads({limits = {stats = 100, attack = 7}}, field("Duel", "DEF cap"), 100, false, "DEF by both's")
     reads({chest_overflow = {limit = 4}}, field("Deck and chest", "Copies in the chest"), 4, false, "the chest's other name")
+    local chest, worth = field("Deck and chest", "Copies in the chest"), field("Deck and chest", "Starchips past them")
+    for _, odd in ipairs({{limit = 4, starchips = -1}, {limit = 300, starchips = 5}, {limit = "4", starchips = 5}}) do
+        reads({chest_overflow = odd}, chest, 250, false, "taken whole or not at all")
+        reads({chest_overflow = odd}, worth, 0, false, "nor what it is worth")
+    end
+    reads({chest_overflow = {starchips = 5}}, worth, 5, true, "either may be left out")
+    do
+        local duelists = setmetatable({all = 100, x = 1}, {__order = {"all", "x", "all", "x"}, __null = {}, __again = {[3] = 200, [4] = 2}})
+        local t = project({limits = {life_points = {duelists = duelists}}})
+        Numbers.set(t, field("LP by duelist", "Every duelist: its LP"), 300)
+        local meta = getmetatable(t:member("limits").life_points.duelists)
+        assert(t:member("limits").life_points.duelists.all == 300 and meta.__again[3] == nil and meta.__again[4] == 2, "its later value goes, another's stays")
+    end
     for _, wrong in ipairs({5, "x", {1, 2}}) do reads({limits = wrong}, start, 8000, false, "no object") end
     reads({limits = {life_points = {duelists = {["A l l"] = 7}}}}, field("LP by duelist", "Every duelist: its LP"), 7, true, "every duelist's")
     reads({limits = {life_points = {duelists = {ALL = {player = 8}}}}}, field("LP by duelist", "Every duelist: your LP"), 8, true, "on your side")

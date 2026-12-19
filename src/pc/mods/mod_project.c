@@ -1434,8 +1434,8 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
                 if (project->name) add_string_member(&compact, &first, "name", project->name);
                 else add_member(&compact, &first, name, member);
                 if (first_named(root, member)) add_missing_info(&compact, &first, project, root);
-            } else if (member_edit(project, name) >= 0 && first_named(root, member)) {
-                /* Written whole; a second member of the name is kept as it is. */
+            } else if (member_edit(project, name) >= 0 && (first_named(root, member) || !member_docs[member_edit(project, name)])) {
+                /* Written whole; a second member of the name is kept as it is, and goes too when it is taken out. */
                 i = member_edit(project, name);
                 if (member_docs[i]) add_member(&compact, &first, name, Json_Root(member_docs[i]));
             } else if (name && strcmp(name, "passwords") == 0 && !passwords_present && first_named(root, member)) {

@@ -662,7 +662,7 @@ int main(void)
         JsonText out = {0};
         char why[256] = "";
         size_t i;
-        if (!ModProject_Merge("{\"id\": \"m\", \"limits\": {\"a\": 1}, \"chest_overflow\": {\"limit\": 3}, \"limits\": {\"b\": 2}}",
+        if (!ModProject_Merge("{\"id\": \"m\", \"limits\": {\"a\": 1}, \"chest_overflow\": {\"limit\": 3}, \"limits\": {\"b\": 2}, \"chest_overflow\": 5}",
                               &project, &out, why, sizeof why) || strcmp(out.text, want)) {
             printf("FAIL members written whole: %s\n--- got ---\n%s--- want ---\n%s", why, out.text ? out.text : "(null)", want);
             failures++;
