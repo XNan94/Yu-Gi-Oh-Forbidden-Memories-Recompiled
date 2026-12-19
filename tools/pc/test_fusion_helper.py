@@ -51,6 +51,17 @@ def panel_pixels(path, color="white"):
                for y in range(abs(height)) for x in range(width))
 
 
+def strip(label):
+    """The top of a run's picture, where the helper writes: every pixel."""
+    data = max((OUT / label).glob("*.bmp"), key=lambda p: p.stat().st_mtime_ns).read_bytes()
+    offset, = struct.unpack_from("<I", data, 10)
+    width, height = struct.unpack_from("<ii", data, 18)
+    bits, = struct.unpack_from("<H", data, 28)
+    stride = ((width * bits + 31) // 32) * 4
+    rows = [data[offset + y * stride:offset + (y + 1) * stride] for y in range(abs(height))]
+    return (rows[::-1] if height > 0 else rows)[:abs(height) // 5]
+
+
 def run(label, frame, sequence="", state=None, mode=1, mods=None, color="white"):
     folder = OUT / label
     folder.mkdir(parents=True, exist_ok=True)
@@ -92,6 +103,24 @@ static int start(void)
     return host->hook(host, (void *)Duel_CalcCardStats, (void *)stats, &original) &&
         host->subscribe(host, MEMORIES_EVENT_FUSION, 0, fused);
 }
+"""
+# By code, 1000 more ATK for Mystical Sand, the card the picks make; and the same written in a mod.json.
+BOOSTS = """
+extern s32 Duel_CalcCardStats(DuelCardRecord *card);
+static void *original;
+static s32 stats(DuelCardRecord *card)
+{
+    s32 value = ((s32 (*)(DuelCardRecord *))original)(card);
+    return card->card_id == 531 ? (value & ~0xFFFF) | ((value & 0xFFFF) + 1000) : value;
+}
+static int start(void) { return host->hook(host, (void *)Duel_CalcCardStats, (void *)stats, &original) != 0; }
+"""
+# The whole screen that places a card, left as it is: no question the helper can ask.
+PLACES = """
+extern void DuelScene_UpdateCardPlacement(void);
+static void *original;
+static void place(void) { ((void (*)(void))original)(); }
+static int start(void) { return host->hook(host, (void *)DuelScene_UpdateCardPlacement, (void *)place, &original) != 0; }
 """
 RULES = """
 extern int CardRules_Fusion(int a, int b);
@@ -143,11 +172,26 @@ def code_mods(opening, plain):
     state = OUT / "numbers-hand/end.state"
     _, pixels = run("numbers", 6640, PICKS, state, mods=numbers, color="green")
     assert pixels > 100, "The helper is off with a code mod that changes no fusion"
-    assert pixels > plain, "The helper does not say whose code may change the fusion"
+    assert strip("numbers") == strip("picked"), "A mod that only reads a card's numbers changes what the helper shows"
     assert logged("numbers", "fusion made") == 0, "The helper's search was told to the mod as fusions"
     summoned, _ = run("numbers-summoned", 7500, SUMMON, state, mods=numbers)
     assert struct.unpack_from("<h", summoned, 0x1A7AE4)[0] == 531 and logged("numbers-summoned", "fusion made") >= 1, \
         "The mod is not told of the fusion made"
+    boosts, places = code_mod("boosts", BOOSTS), code_mod("places", PLACES)
+    written = OUT / "mods-written" / "written"
+    written.mkdir(parents=True, exist_ok=True)
+    (written / "mod.json").write_text(json.dumps({"id": "written", "name": "Written", "version": "1", "enabled": True,
+                                                  "cards": [{"replace": 531, "attack": 3100}]}))
+    green = {}
+    for name, mods in (("boosts", boosts), ("written", written.parent), ("places", places)):
+        run(f"{name}-hand", 6560, opening, mods=mods)
+        _, green[name] = run(name, 6640, PICKS, OUT / f"{name}-hand/end.state", mods=mods, color="green")
+        assert green[name] > 100, f"The helper is off with the {name} mod"
+    assert strip("boosts") != strip("picked"), "The helper does not ask a mod for the numbers its code makes"
+    assert strip("boosts") == strip("written"), "The numbers a mod's code makes are not those the helper shows"
+    assert green["places"] > plain, "The helper does not say whose code may place the card otherwise"
+    run("boosts-off", 6640, PICKS, OUT / "boosts-hand/end.state", mode=0, mods=boosts)
+    same_duel("boosts", "boosts-off", "The record lent for the question was not given back as it was")
     run("rules-hand", 6560, opening, mods=rules)
     state = OUT / "rules-hand/end.state"
     on, pixels = run("rules", 6640, PICKS, state, mods=rules, color="green")

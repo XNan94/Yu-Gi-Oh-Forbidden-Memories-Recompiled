@@ -47,7 +47,7 @@ for a five-card hand. Two things keep it cheap with a big mod:
 - The mods' equip rules are indexed by equip card (`Tables_Equip`). A
   question reads only that card's rules, and none for a card that is not an
   equip. Before, it read every rule.
-- The answer is kept while what the search reads is the same (`update` in
+- The answer is kept while what the search reads is the same (`look` in
   `fusion_helper.c`): the hand's cards and the picks, the ATK and DEF caps,
   the field and its terrain bonuses (every card type, a mod's too), the
   tower floor's rules, and the mods' tables (`Tables_Generation`). It used to run three searches for every frame shown,
@@ -80,12 +80,18 @@ What it cannot put back is a mod's own memory. **A mod must only answer in a
 hundreds of times for one hand. The answers are kept until the hand, the
 picks, the field, or the mods' hooks, subscriptions or options change.
 
-A hook on `DuelScene_UpdateCardPlacement` or `Duel_CalcCardStats` is no
-question the helper can ask. With one it shows its answer and adds whose code
-may change it: **Twin-headed Thunder Dragon ATK 2800 DEF 2100 (Some Mod may
-change it)**, or after **No fusions in hand**. Up to v0.3.1-preview.4 the
-helper turned itself off for any of these. Data/table/card mods need no extra
-integration.
+With a hook on `Duel_CalcCardStats` the ATK and DEF shown, and by which the
+best card is chosen, are the mod's: the hand's first card lends its record for
+the question, with the card asked about in it, and has it back as it was. The
+answer is the card's in the hand: what a mod gives it only on the field is not
+predicted, as the game's own effects are not.
+
+Only a hook on `DuelScene_UpdateCardPlacement`, the whole screen that places a
+card, is no question the helper can ask. With one it shows its answer and adds
+whose code may change it: **Twin-headed Thunder Dragon ATK 2800 DEF 2100 (Some
+Mod may change it)**, or after **No fusions in hand**. Up to v0.3.1-preview.4
+the helper turned itself off for any of these. Data/table/card mods need no
+extra integration.
 
 This ports the in-duel assistant concept and pick-order behaviour from the
 static recomp's `psx_fusion_assist.c` / `psx_fusion_overlay.c`. The standalone
