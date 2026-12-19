@@ -576,7 +576,9 @@ do
     Tower.set_copies(q, 1, 2, nil)
     assert(qf().deck.Kuriboh == nil and qf().deck.Nobody == 3, "and taken out")
     local as_list = climbed({tower = {floors = list({duelist = 1, deck = list(1, 1, 2)})}})
+    local as_written = as_list:member("tower").floors[1].deck
     Tower.set_copies(as_list, 1, 1, 5)
+    assert(as_list:member("tower").floors[1].deck == as_written and next(as_written, 3) == nil, "the very same list")
     assert(#as_list:member("tower").floors[1].deck == 3, "a deck written as a list of cards is left alone")
     local reward = {starchips = 50, card = "Kuriboh", cards = list("Tiny", "Kuriboh")}
     local chips, cards = Tower.reward(q, {reward = reward})
@@ -597,6 +599,13 @@ do
     assert(Tower.problem(p, {duelist = "Nobody"}):find("Nobody"), "nobody")
     assert(Tower.problem(p, {duelist = "other:1"}) == nil and Tower.warning(p, {duelist = "other:1"}), "another mod's identity: no problem, a warning")
     assert(Tower.tower_problem(climbed()) == nil, "no tower: no problem")
+    local seven, none = climbed({tower = 7}), climbed()
+    Tower.set(seven, 0, "name", "T")
+    assert(seven:member("tower") == 7, "a tower that is none is not written over")
+    Tower.set(none, 0, "drops", nil)
+    assert(none:member("tower") == nil, "nothing taken out of no tower makes none")
+    Tower.set(none, 0, "name", "T")
+    assert(none:member("tower").name == "T", "a name before the first floor")
     assert(Tower.tower_problem(climbed({tower = {floors = 5}})), "\"floors\" that is a number")
     assert(Tower.tower_problem(climbed({tower = {floors = list({})}})), "no floor that can be fought")
     local many = climbed({tower = {floors = list()}})

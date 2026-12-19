@@ -47,6 +47,12 @@ each opens what the other saved.
   and password, and how it treats copies; its cards are in one pool by their weights, or in several by rarity, commonest first.
   A new name keeps the pack's id, by which a save counts what it bought. One the game would leave out says why. Its picture,
   slots, unlocking, guarantees and sounds are kept, and not changed here (`"packs"`, `editor/pack_rules.lua`).
+- **Tower**: the mod's tower and its floors, bottom first. The tower has its name, its button's words, when it opens, where a loss
+  and leaving take the player, its card drops, and whether save states and cheats work in it; a floor its opponent, field, life
+  points, rules, checkpoint, deck, and the starchips and cards of its first win. A floor without an opponent the game knows is
+  left out and says so; a wrong deck, field or number is told of too. Another name starts the climbs of its players over: a
+  save knows the tower by it. The music, the stories, an unlock with conditions and the duelists a win unlocks are kept, and
+  not changed here (`"tower"`, `editor/tower_rules.lua`).
 - **Stars**: the Guardian Stars. **All of them** has the default bonus, whether the disc's two cycles are kept, and what happens at
   a summon. A star has its name and the bonus it gets attacking each of the others, typed for both ways at once or for one;
   **New star** makes 11 to 15, and the lists of a card's stars have them by their names. Their icons are kept, and not
@@ -385,6 +391,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | `editor/effects.lua`, `editor/monster_effects.lua` | a monster's effects: the panes, and the rules they follow |
 | `editor/starter.lua`, `editor/starters.lua` | the starter decks and pools: the screen, and their rules |
 | `editor/packs.lua`, `editor/pack_rules.lua` | the card packs: the screen, and their rules |
+| `editor/tower.lua`, `editor/tower_rules.lua` | the tower: the screen, and its rules |
 | `editor/stars.lua`, `editor/star_rules.lua` | the Guardian Stars: the screen, and their rules |
 | `editor/values.lua`, `editor/numbers.lua` | the game's numbers: the screen, and where each is in `mod.json` |
 | `editor/widgets.lua` | buttons, lists and text fields |

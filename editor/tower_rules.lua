@@ -54,7 +54,8 @@ Tower.FLOOR_FIELDS = {
     {key = "no_fusions", title = "No fusions", kind = "choice", choices = YES, game = false},
     {key = "no_equips", title = "No equips", kind = "choice", choices = YES, game = false},
     {key = "checkpoint", title = "A checkpoint", kind = "choice", choices = YES, game = false},
-    {key = "unlock_opponent", title = "Beaten, the opponent in Free Duel", kind = "choice", choices = YES},
+    {key = "unlock_opponent", title = "Beaten, the opponent in Free Duel", kind = "choice", choices = YES,
+     none = "If only the tower has them"},
 }
 -- --- the tower and its floors -------------------------------------------------
 local function tower(project)
@@ -75,6 +76,9 @@ local function put_floor(project, at, floor)
     items[at] = floor
     put_floors(project, items)
 end
+-- The "drops" that follow the player's own setting (tower_config.c same_word).
+function Tower.is_player(value) return type(value) == "string" and value:lower() == "player" end
+
 -- A value as written, and whether it is: nil for a field the file does not have, which the game fills in.
 function Tower.get(t, field)
     if not is_object(t) then return field.game, false end
