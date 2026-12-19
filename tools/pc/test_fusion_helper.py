@@ -182,13 +182,14 @@ def code_mods(opening, plain):
     written.mkdir(parents=True, exist_ok=True)
     (written / "mod.json").write_text(json.dumps({"id": "written", "name": "Written", "version": "1", "enabled": True,
                                                   "cards": [{"replace": 531, "attack": 3100}]}))
+    green = {}
     for name, mods in (("boosts", boosts), ("written", written.parent), ("places", places)):
         run(f"{name}-hand", 6560, opening, mods=mods)
-        _, pixels = run(name, 6640, PICKS, OUT / f"{name}-hand/end.state", mods=mods, color="green")
-        assert pixels > 100, f"The helper is off with the {name} mod"
+        _, green[name] = run(name, 6640, PICKS, OUT / f"{name}-hand/end.state", mods=mods, color="green")
+        assert green[name] > 100, f"The helper is off with the {name} mod"
     assert strip("boosts") != strip("picked"), "The helper does not ask a mod for the numbers its code makes"
     assert strip("boosts") == strip("written"), "The numbers a mod's code makes are not those the helper shows"
-    assert pixels > plain, "The helper does not say whose code may place the card otherwise"
+    assert green["places"] > plain, "The helper does not say whose code may place the card otherwise"
     run("boosts-off", 6640, PICKS, OUT / "boosts-hand/end.state", mode=0, mods=boosts)
     same_duel("boosts", "boosts-off", "The record lent for the question was not given back as it was")
     run("rules-hand", 6560, opening, mods=rules)

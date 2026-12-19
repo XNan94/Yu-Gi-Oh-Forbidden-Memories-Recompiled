@@ -47,7 +47,7 @@ for a five-card hand. Two things keep it cheap with a big mod:
 - The mods' equip rules are indexed by equip card (`Tables_Equip`). A
   question reads only that card's rules, and none for a card that is not an
   equip. Before, it read every rule.
-- The answer is kept while what the search reads is the same (`update` in
+- The answer is kept while what the search reads is the same (`look` in
   `fusion_helper.c`): the hand's cards and the picks, the ATK and DEF caps,
   the field and its terrain bonuses (every card type, a mod's too), the
   tower floor's rules, and the mods' tables (`Tables_Generation`). It used to run three searches for every frame shown,
