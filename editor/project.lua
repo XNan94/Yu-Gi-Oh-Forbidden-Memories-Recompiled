@@ -114,7 +114,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
-                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, trap_points = {}, trap_table = {}, bonus_edits = {}, effect_lists = {}, file_members = {}, member_edits = {},
+                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, card_art = {}, trap_points = {}, trap_table = {}, bonus_edits = {}, effect_lists = {}, file_members = {}, member_edits = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
                                password_file = {}, password_of = {}, password_own = {}, password_written = {}, password_lock = false,
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
@@ -228,6 +228,10 @@ end
 -- The modder's own words on a card, which the game does not read: of several entries all, a line between (cards.c add_notes).
 function Project:notes(id) return self.card_notes[id] or "" end
 
+-- Its pictures as the entries have them (not to be changed): {big = , small = , big_see_through = , small_see_through = }.
+-- A card of no entry has none.
+function Project:art(id) return self.card_art[id] or {} end
+
 -- What the mod makes a monster do, a list of the entry's objects ({} takes an earlier mod's away), or nil when it says
 -- nothing. Not to be changed: set gives another list.
 function Project:monster_effects(id) return self.effect_lists[id] end
@@ -253,6 +257,16 @@ function Project:read_entry(id, entry)
         card.star2 = index_of(self.names.stars, entry.stars[2] or 0, card.star2, all_letters)
     end
     if is_text(entry.notes) then self.card_notes[id] = (self.card_notes[id] and self.card_notes[id] .. "\n" or "") .. entry.notes end
+    -- Its pictures (cards.c, where it reads "art"): "art" is the big one and the small, "thumbnail" the small over it, and
+    -- "art_transparent" says the game draws them see-through. A later entry goes over an earlier one, part by part.
+    local art = self.card_art[id] or {}
+    self.card_art[id] = art
+    local clear = entry.art_transparent == true
+    if is_text(entry.art) and entry.art ~= "" then
+        art.big, art.big_see_through = entry.art, clear
+        art.small, art.small_see_through = entry.art, clear
+    end
+    if is_text(entry.thumbnail) and entry.thumbnail ~= "" then art.small, art.small_see_through = entry.thumbnail, clear end
     -- "monster_effects" (monster_effects.c MonsterEffects_ReadEx): a list, or a null for none; what is neither leaves the
     -- earlier entry's. Each effect is kept as the file has it, one the game refuses too.
     local list = entry.monster_effects

@@ -150,6 +150,51 @@ local function test9()
     assert(type(written) == "table" and size(written) == 0, "a manifest read and saved untouched writes no card")
 end
 
+-- A card's pictures, as cards.c reads them ("art", "thumbnail", "art_transparent").
+local function art_tests()
+    local function art_of(entries, id)
+        local manifest = entries and {cards = entries} or nil
+        return project(manifest):art(id or 1)
+    end
+    local none = art_of(nil)
+    assert(type(none) == "table" and next(none) == nil, "a card of no entry has no pictures")
+    assert(next(art_of({{replace = 1, attack = 5}})) == nil, "an entry without pictures has none either")
+
+    local both = art_of({{replace = 1, art = "a.png"}})
+    assert(both.big == "a.png" and both.small == "a.png", "\"art\" is the big picture and the small one")
+    assert(both.big_see_through == false and both.small_see_through == false, "which are not see-through by default")
+
+    local over = art_of({{replace = 1, art = "a.png", thumbnail = "t.png"}})
+    assert(over.big == "a.png" and over.small == "t.png", "\"thumbnail\" is the small one, over \"art\" of the same entry")
+    local alone = art_of({{replace = 1, thumbnail = "t.png"}})
+    assert(alone.big == nil and alone.small == "t.png", "a thumbnail alone is the small picture only")
+
+    local clear = art_of({{replace = 1, art = "a.png", art_transparent = true}})
+    assert(clear.big_see_through == true and clear.small_see_through == true, "\"art_transparent\": true counts for both")
+    local per_entry = art_of({{replace = 1, art = "a.png", art_transparent = true}, {replace = 1, thumbnail = "t.png"}})
+    assert(per_entry.big == "a.png" and per_entry.big_see_through == true, "for the pictures of that entry only")
+    assert(per_entry.small == "t.png" and per_entry.small_see_through == false, "the next entry's are not see-through")
+    assert(art_of({{replace = 1, art = "a.png", art_transparent = 1}}).big_see_through == false, "only true counts")
+
+    local later = art_of({{replace = 1, art = "a.png"}, {replace = 1, thumbnail = "t.png"}})
+    assert(later.big == "a.png" and later.small == "t.png", "a later entry goes over an earlier one, part by part")
+    local back = art_of({{replace = 1, thumbnail = "t.png"}, {replace = 1, art = "a.png"}})
+    assert(back.big == "a.png" and back.small == "a.png", "and its \"art\" is the small one too")
+
+    assert(next(art_of({{replace = 1, art = ""}})) == nil, "an empty \"art\" is no picture")
+    assert(next(art_of({{replace = 1, art = 5}})) == nil, "a number is no picture")
+    assert(art_of({{replace = 1, art = "a.png", thumbnail = ""}}).small == "a.png", "an empty thumbnail leaves \"art\"")
+    local odd = art_of({{replace = 1, art = "./art/../a b.png"}})
+    assert(odd.big == "./art/../a b.png", "a path is kept as written")
+
+    local p = project({cards = {{replace = 1, art = "a.png"}}})
+    assert(not p:is_changed(1) and not p:unsaved(), "a picture does not mark the card as changed")
+    assert(size(p:fields(1)) == 0, "nor is it a field")
+    local written = "none"
+    p:save(function(_, _, cards) written = cards return true end)
+    assert(type(written) == "table" and size(written) == 0, "nor does Save write anything for it")
+end
+
 -- A card's frame and tags, as cards.c reads them, and what a Save keeps of them when another field is changed.
 do
     local function card(entry)
@@ -3142,6 +3187,7 @@ end
 for _, test in ipairs({test1, test2, test3, test4, test5, test6, test7, test8, test9}) do test() end
 names_tests()
 search_tests()
+art_tests()
 if pools_path then drops_tests() decks_tests() duelist_pools_tests() end
 if fusion_path then fusion_tests() ritual_tests() ritual_merge_tests() ritual_effect_tests() ritual_unread_tests() ritual_retype_tests() end
 -- The Rituals tab against the game's reading, over random mods (tests/pc/editor_ritual_random_test.lua).

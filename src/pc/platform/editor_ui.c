@@ -97,7 +97,7 @@ static void read_picture(EditorUi *ui, EditorUiPicture *slot)
     slot->ready = 1;
     if (card) {
         if (!DiscCard_Record(atoi(source), record)) {
-            snprintf(slot->why, sizeof(slot->why), "card %s: no such card, or the disc cannot be read", source);
+            snprintf(slot->why, sizeof(slot->why), "no such card, or the disc cannot be read");
             return;
         }
     } else {
@@ -110,7 +110,7 @@ static void read_picture(EditorUi *ui, EditorUiPicture *slot)
             return;
         }
         if (!(slot->see_through ? CardArt_FromImageSeeThrough : CardArt_FromImage)(path, record, slot->why, sizeof(slot->why))) {
-            if (!slot->why[0]) snprintf(slot->why, sizeof(slot->why), "%s: not a picture the game can read", source);
+            if (!slot->why[0]) snprintf(slot->why, sizeof(slot->why), "not a picture the game can read");
             return;
         }
     }
@@ -185,24 +185,22 @@ static int ui_picture(lua_State *L)
     return 1;
 }
 
-/* The folder a picture's path is taken inside: what the script gives, "" for none. */
+/* The mod a picture's path is taken inside, by its folder's name: mods/<name> of the player's own folder. */
 static int ui_folder(lua_State *L)
 {
     EditorUi *ui = ui_of(L);
-    const char *path;
-    if (lua_isnone(L, 1)) {
-        lua_pushstring(L, ui->folder);
-        return 1;
-    }
-    path = lua_isnil(L, 1) ? "" : luaL_checkstring(L, 1);
-    if (strlen(path) >= sizeof(ui->folder)) return luaL_error(L, "the folder's path is too long");
-    if (strcmp(ui->folder, path) != 0) { /* the same path is another picture in another mod */
-        memset(ui->pictures, 0, sizeof(ui->pictures));
-        ui->picture_count = ui->picture_next = 0;
-    }
-    snprintf(ui->folder, sizeof(ui->folder), "%s", path);
-    lua_pushstring(L, ui->folder);
-    return 1;
+    const char *name = luaL_optstring(L, 1, "");
+    char relative[sizeof(ui->mod) + 8];
+    if (strcmp(ui->mod, name) == 0) return 0; /* said at each frame: looked up once */
+    /* The same path is another picture in another mod. */
+    memset(ui->pictures, 0, sizeof(ui->pictures));
+    ui->picture_count = ui->picture_next = 0;
+    ui->mod[0] = ui->folder[0] = '\0';
+    if (strlen(name) >= sizeof(ui->mod) || strchr(name, '/') || !Paths_Contained(name)) return 0;
+    snprintf(ui->mod, sizeof(ui->mod), "%s", name);
+    snprintf(relative, sizeof(relative), "mods/%s", name);
+    if (Paths_User(ui->folder, sizeof(ui->folder), relative)) ui->folder[0] = '\0';
+    return 0;
 }
 
 static int ui_clip(lua_State *L)

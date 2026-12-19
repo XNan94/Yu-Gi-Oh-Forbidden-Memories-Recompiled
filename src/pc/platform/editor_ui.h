@@ -11,7 +11,7 @@
  *                                           (its path) as the game makes it, scaled to w x h; `small` the
  *                                           40 x 32 thumbnail, `see_through` the card's "art_transparent".
  *                                           true, or nil and why
- *   yfm.ui.folder(path)                     the folder a picture's PNG path is taken inside ("" for none)
+ *   yfm.ui.folder(name)                     the mod, by its folder's name, whose PNGs those are (nil: none)
  *   yfm.ui.clip(x, y, w, h), yfm.ui.clip()  drawing kept inside, and no more
  *   yfm.ui.unit                             the menu's scale (1 at 480 lines)
  *   yfm.ui.touch                            a finger's smallest target in pixels, 0 with a mouse
@@ -42,7 +42,8 @@ typedef struct EditorUi {
     int clip_x, clip_y, clip_w, clip_h, clipped;
     int closing;              /* yfm.ui.close() was called */
     const char *directory;    /* the editor's scripts */
-    char folder[1024];        /* yfm.ui.folder's: the open mod's, "" for none */
+    char mod[64];             /* yfm.ui.folder's: the open mod's folder in mods/, "" for none */
+    char folder[1024];        /* where that is */
     EditorUiPicture pictures[UI_PICTURE_SOURCES];
     int picture_count;        /* how many sources are kept */
     int picture_next;         /* the oldest's slot, once all are */

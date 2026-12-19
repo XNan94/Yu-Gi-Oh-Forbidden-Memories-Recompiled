@@ -22,6 +22,16 @@ function ui.fill(x, y, w, h, color)
 end
 function ui.clip() end
 function ui.text(x, middle, text) texts[#texts + 1] = {x = x, middle = middle, text = text} end
+local pictures = {}     -- every ui.picture call: {x = , y = , w = , h = , source = , small = , see_through = , why = }
+local picture_fails = {} -- the source whose picture cannot be read, with its why
+local folders = {}      -- every ui.folder call
+function ui.folder(name) folders[#folders + 1] = name return name end
+function ui.picture(x, y, w, h, source, small, see_through)
+    local why = picture_fails[source]
+    pictures[#pictures + 1] = {x = x, y = y, w = w, h = h, source = source, small = small, see_through = see_through, why = why}
+    if why then return nil, why end
+    return true
+end
 function ui.close() closed = true end
 function ui.include(name) return dofile(folder .. name) end
 
@@ -107,6 +117,7 @@ yfm = {ui = ui, cards = cards, project = project, pools = pools}
 -- A fresh editor, drawn once; `options` may give the mods and their manifests.
 local function start(options)
     texts, closed, saved, played, save_fails = {}, false, {}, {}, false
+    pictures, picture_fails, folders = {}, options and options.picture_fails or {}, {}
     mods, manifests = {}, {}
     cards.on_screen = options and options.on_screen or nil
     if options then

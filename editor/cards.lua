@@ -47,7 +47,9 @@ return function(app)
     function screen.back()
         if effects.back() then return true end
         if not choosing then return false end
-        choosing, typed = (choosing == "description" or choosing == "notes") and "more" or CHOICES[choosing] and CHOICES[choosing].pane, {}
+        local pane = (choosing == "description" or choosing == "notes" or choosing == "picture") and "more" or
+            CHOICES[choosing] and CHOICES[choosing].pane
+        choosing, typed = pane, {}
         return true
     end
 
@@ -163,11 +165,20 @@ return function(app)
                 w:label(x, y, width - button - g.gap, said or card.name)
                 w:button("more_done", x + width - button, y, button, "Done")
             end)
+            local art = project:art(id)
+            local art_said = (art.big or art.small) and "The mod's" or "The disc's"
+            local function picture(y, at, room, g)
+                w:label(at, y, g.tag, "Picture", app.colors.muted)
+                w:button("picture", at + g.tag, y, room - g.tag, art_said)
+            end
             if project:is_monster(card) then
-                line({}, function(y)
+                line({}, function(y) -- half and half, as the Text and Notes line
                     w:label(x, y, g.tag, "Effects", app.colors.muted)
-                    w:button("effects", x + g.tag, y, width - g.tag, effects.said(id))
+                    w:button("effects", x + g.tag, y, g.half - g.tag, effects.said(id))
+                    picture(y, x + g.half + 2 * g.gap, g.half, g)
                 end)
+            else
+                line({}, function(y) picture(y, x, width, g) end) -- alone: a phone has no room for another line
             end
             line({password = true, price = true}, function(y)
                 if project:password_locked() then
@@ -189,6 +200,42 @@ return function(app)
                 w:button("write_notes", at + g.tag, y, g.half - g.tag, notes ~= "" and notes or "None")
             end)
         end)
+    end
+
+    -- A picture of a card: the first of `paths` (the mod's PNGs) that can be read, else the disc's, as the game does.
+    -- Why one before it could not, or nil.
+    local function draw_picture(x, y, width, height, id, small, paths)
+        local why
+        for _, path in ipairs(paths) do
+            local ok, said = ui.picture(x, y, width, height, path[1], small, path[2])
+            if ok then return why end
+            why = why or path[1] .. ": " .. said
+        end
+        local ok, said = ui.picture(x, y, width, height, tostring(id), small, false)
+        return why or not ok and said or nil
+    end
+
+    -- The card's two pictures as the game makes them: the big one, the small one beside it, what each is for, and whose.
+    local function draw_art(x, y, width, height, id, card)
+        local u, art = ui.unit, app.project:art(id)
+        local gap, button = 8 * u, ui.text_width("Done") + 24 * u
+        ui.folder(app.project.folder)
+        w:label(x, y, width - button - gap, card.name)
+        w:button("picture_done", x + width - button, y, button, "Done")
+        y, height = y + w.row + gap, height - w.row - gap
+        -- Four lines under them: one for each, whose they are, and why one could not be read.
+        local big_w = math.max(math.min((width - gap) * 3 // 4, (height - 4 * w.row - gap) * 102 // 96), 0)
+        local big_h, small_w = big_w * 96 // 102, big_w // 3
+        local big = {art.big and {art.big, art.big_see_through}}
+        local small = {art.small and {art.small, art.small_see_through}}
+        if art.big and art.small ~= art.big then small[#small + 1] = big[1] end
+        local why = draw_picture(x, y, big_w, big_h, id, false, big)
+        local why_small = draw_picture(x + big_w + gap, y, small_w, small_w * 32 // 40, id, true, small)
+        y = y + big_h + gap
+        local function whose(path) return path and path .. ", from the mod" or "the disc's own" end
+        w:label(x, y, width, "Battle and Library: " .. whose(art.big), app.colors.muted)
+        w:label(x, y + w.row, width, "Hand and field: " .. whose(art.small), app.colors.muted)
+        if why or why_small then w:label(x, y + 2 * w.row, width, why or why_small, app.colors.text) end
     end
 
     local function draw_card(x, y, width, id, card)
@@ -269,6 +316,8 @@ return function(app)
             draw_text(x, top, width - x - gap, height - top - gap, height, card)
         elseif choosing == "notes" then
             draw_notes(x, top, width - x - gap, height - top - gap, height, id)
+        elseif choosing == "picture" then
+            draw_art(x, top, width - x - gap, height - top - gap, id, card)
         elseif choosing == "more" then
             draw_more(x, top, width - x - gap, id, card)
         elseif choosing then
@@ -304,6 +353,10 @@ return function(app)
         elseif key == "write_notes" then
             choosing = "notes"
             w:focus("notes")
+        elseif key == "picture" then
+            choosing = "picture"
+        elseif key == "picture_done" then
+            choosing, typed = "more", {}
         elseif key == "notes" then
             app.project:set(id, key, action.text)
         elseif key == "equip_attack" or key == "equip_defense" then
