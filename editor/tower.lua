@@ -3,6 +3,7 @@
 return function(app)
     local ui, w = app.ui, app.w
     local Tower = ui.include("tower_rules.lua")
+    local Numbers = ui.include("numbers.lua")
     local at, row, open, chosen, adding, search, found, typed = 0, 1, nil, nil, nil, "", {}, nil
     local deck_open, chips_open, cards_open = false, false, false
     local screen = {}
@@ -32,6 +33,11 @@ return function(app)
         if field.key == "drops" and Tower.is_player(value) then return "As the player set", own end
         if type(value) == "table" then return "Conditions (kept)", own end
         if value == nil then return field.none or "None", own end
+        local side = not own and field.key:match("^life_points%.(%a+)$")
+        if side then -- the mod's own "limits" (the Values tab) come before the disc's 8000
+            local entry = floor()
+            value = Numbers.starting_life(app.project, type(entry) == "table" and app.project:opponent_of(entry.duelist) or nil, side)
+        end
         if field.kind == "duelist" then
             local who = app.project:opponent_of(value)
             return who and app.project:opponent_name(who) or tostring(value), own
@@ -58,8 +64,7 @@ return function(app)
             local wide = ui.text_width("As the player set") + 24 * u
             w:button("tower_player", x, y + w.row + gap, wide, "As the player set", {disabled = theirs})
         elseif field.kind == "number" then
-            local low, high = field.low, field.high
-            local text = string.format("%d to %d; empty for %s", low, high, tostring(field.game or field.none))
+            local text = string.format("%d to %d; empty for %s", field.low, field.high, own and "the usual" or value)
             w:label(x, y + w.row + gap, room, text, app.colors.muted)
         end
         if field.key == "name" then
