@@ -28,4 +28,22 @@ void EditorWindow_Drag(int x, int y, int dy);
 int EditorWindow_TextFocus(void);
 /* 1 to close now, 0 when the scripts ask about unsaved changes first. */
 int EditorWindow_RequestClose(void);
+/* The system's file chooser for a picture (yfm.ui.choose_picture, editor_ui.h),
+ * as the Mods window's pickers (mods_window.h): `pick` opens it for a PNG and
+ * returns at once (0, or -1 with why); `picked`, asked once per
+ * EditorWindow_Tick, is 0 while it is open, 1 with the file's path, -1 when
+ * none was chosen, -2 on a failure (why); `fetch` copies that file into the
+ * mod's folder as card `card`'s picture, giving its name inside the mod
+ * (1, or 0 with why). NULL for any of them: no chooser, or no fetch.
+ * Main thread only; the chooser may answer on another thread. */
+void EditorWindow_SetPicturePicker(int (*pick)(char *why, size_t why_size),
+                                   int (*picked)(char *path, size_t size, char *why, size_t why_size),
+                                   int (*fetch)(const char *mod_directory, int card, const char *path, char *relative,
+                                                size_t relative_size, char *why, size_t why_size));
+/* Once per pump while the panel shows: an awaited choice's answer is given to
+ * the scripts as an "event" {type = "picture", card = n, path = "images/..."}
+ * or {type = "picture", card = n, why = "..."} (none chosen: nothing); an
+ * answer that comes after the editor closed, or with another mod open, is
+ * dropped without fetching. 1 when the panel must be drawn again. */
+int EditorWindow_Tick(void);
 #endif

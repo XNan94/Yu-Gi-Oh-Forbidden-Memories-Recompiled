@@ -11,3 +11,11 @@ int EditorWindow_Grabs(int x, int y) { return (void)x, (void)y, 0; }
 void EditorWindow_Drag(int x, int y, int dy) { (void)x, (void)y, (void)dy; }
 int EditorWindow_TextFocus(void) { return 0; }
 int EditorWindow_RequestClose(void) { return 1; }
+void EditorWindow_SetPicturePicker(int (*pick)(char *, size_t), int (*picked)(char *, size_t, char *, size_t),
+                                   int (*fetch)(const char *, int, const char *, char *, size_t, char *, size_t))
+{
+    (void)pick;
+    (void)picked;
+    (void)fetch;
+}
+int EditorWindow_Tick(void) { return 0; }

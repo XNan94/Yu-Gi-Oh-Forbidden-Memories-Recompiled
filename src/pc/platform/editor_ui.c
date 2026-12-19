@@ -2,6 +2,7 @@
  * Lua error, shown on the panel. */
 #include "editor_ui.h"
 #include "paths.h"
+#include "game/card_constants.h"
 #include "pc/cards/card_picture.h"
 #include "pc/cards/disc_card.h"
 #include "pc/compat/fs.h"
@@ -243,6 +244,24 @@ static int ui_include(lua_State *L)
     return 1;
 }
 
+/* Opens the system's file chooser: its answer comes later, as an event (EditorWindow_Tick). */
+static int ui_choose_picture(lua_State *L)
+{
+    EditorUi *ui = ui_of(L);
+    lua_Integer card = luaL_checkinteger(L, 1);
+    char why[256] = "";
+    if (card < 1 || card > CARD_COUNT) snprintf(why, sizeof(why), "there is no such card");
+    else if (!ui->folder[0]) snprintf(why, sizeof(why), "no mod's folder to put it in");
+    else if (!ui->choose) snprintf(why, sizeof(why), "no file chooser here");
+    else if (ui->choose(ui, (int)card, why, sizeof(why))) {
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, why[0] ? why : "the file chooser did not open");
+    return 2;
+}
+
 int EditorUi_Measure(lua_State *L)
 {
     lua_getglobal(L, "yfm");
@@ -257,7 +276,8 @@ int EditorUi_Measure(lua_State *L)
 int EditorUi_Install(lua_State *L)
 {
     static const luaL_Reg functions[] = {
-        {"clip", ui_clip}, {"close", ui_close}, {"fill", ui_fill}, {"folder", ui_folder},
+        {"clip", ui_clip}, {"close", ui_close}, {"choose_picture", ui_choose_picture}, {"fill", ui_fill},
+        {"folder", ui_folder},
         {"include", ui_include}, {"picture", ui_picture}, {"text", ui_text}, {"text_width", ui_text_width},
         {NULL, NULL}
     };

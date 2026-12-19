@@ -23,6 +23,21 @@ static EditorUi ui;
 static char directory[1024], problem[512];
 static int width, height, redraw;
 
+/* The file chooser's functions (EditorWindow_SetPicturePicker), and the one
+ * choice awaited. Its card and mod are kept here, apart from ui, so that an
+ * answer arriving after the editor closed is taken and dropped, not fetched. */
+static struct {
+    int (*pick)(char *why, size_t why_size);
+    int (*picked)(char *path, size_t size, char *why, size_t why_size);
+    int (*fetch)(const char *mod_directory, int card, const char *path, char *relative,
+                 size_t relative_size, char *why, size_t why_size);
+} picture;
+static struct {
+    int open, card, opening;
+    char mod[sizeof(ui.mod)];
+} choice;
+static int openings; /* how many times the editor opened: an answer is only the last one's */
+
 static void log_line(void *context, const char *text)
 {
     (void)context;
@@ -45,6 +60,29 @@ static void failed(void)
     redraw = 1;
 }
 
+/* yfm.ui.choose_picture (editor_ui.c): the chooser opens for this mod, and
+ * its answer comes back in EditorWindow_Tick, on this thread. 1 when it was
+ * opened, 0 with why. `context` is the EditorUi. */
+static int choose(void *context, int card, char *why, size_t why_size)
+{
+    EditorUi *open = context;
+    if (choice.open) {
+        snprintf(why, why_size, "a file is being chosen already");
+        return 0;
+    }
+    if (!picture.pick) {
+        snprintf(why, why_size, "no file chooser here");
+        return 0;
+    }
+    choice.card = card;
+    choice.opening = openings;
+    snprintf(choice.mod, sizeof(choice.mod), "%s", open->mod);
+    choice.open = 1;
+    if (picture.pick(why, why_size) == 0) return 1;
+    choice.open = 0;
+    return 0;
+}
+
 void EditorWindow_Close(void)
 {
     MemoriesLua_Free(lua);
@@ -58,8 +96,10 @@ void EditorWindow_Init(void)
     MemoriesLuaHost host = {0};
     EditorWindow_Close();
     redraw = 1;
+    openings++; /* an answer to the one before is dropped */
     Paths_Program(directory, sizeof(directory), "editor");
     ui.directory = directory;
+    ui.choose = choose;
     host.mod_directory = directory;
     host.log = log_line;
     host.log_enabled = log_enabled;
@@ -253,6 +293,60 @@ int EditorWindow_Event(const MenuEvent *event)
 }
 
 int EditorWindow_Redraws(void) { return redraw; }
+
+void EditorWindow_SetPicturePicker(int (*pick)(char *why, size_t why_size),
+                                   int (*picked)(char *path, size_t size, char *why, size_t why_size),
+                                   int (*fetch)(const char *mod_directory, int card, const char *path, char *relative,
+                                                size_t relative_size, char *why, size_t why_size))
+{
+    picture.pick = pick;
+    picture.picked = picked;
+    picture.fetch = fetch;
+}
+
+/* The choice's answer as the scripts read an event (editor/widgets.lua). */
+static int push_picture(lua_State *L, void *context)
+{
+    const struct {
+        int card, chosen;
+        char path[1024], why[256];
+    } *answer = context;
+    lua_newtable(L);
+    set_string(L, "type", "picture");
+    set_integer(L, "card", answer->card);
+    if (answer->chosen) set_string(L, "path", answer->path);
+    else set_string(L, "why", answer->why);
+    return 1;
+}
+
+int EditorWindow_Tick(void)
+{
+    static struct {
+        int card, chosen;
+        char path[1024], why[256];
+    } answer;
+    static char chosen[2048]; /* a path, or on a phone a content:// URI */
+    int state;
+    if (!choice.open || !picture.picked) return 0;
+    memset(&answer, 0, sizeof(answer)); /* no word of the last one's */
+    state = picture.picked(chosen, sizeof(chosen), answer.why, sizeof(answer.why));
+    if (state == 0) return 0; /* the chooser is still open */
+    choice.open = 0;
+    if (state == -1) return 0; /* none chosen */
+    if (choice.opening != openings || !ui.folder[0] || strcmp(choice.mod, ui.mod) != 0) {
+        /* Asked by an editor that was closed, or for another mod: nothing is copied, and no one is told. */
+        LOG(LOG_MODS, "editor: a picture chosen for %s is dropped: that mod is not open any more", choice.mod);
+        return 0;
+    }
+    answer.card = choice.card;
+    answer.chosen = state == 1 && picture.fetch &&
+                    picture.fetch(ui.folder, choice.card, chosen, answer.path, sizeof(answer.path), answer.why,
+                                  sizeof(answer.why));
+    if (!answer.chosen && !answer.why[0]) snprintf(answer.why, sizeof(answer.why), "the picture was not taken");
+    redraw = 1;
+    ask("event", push_picture, &answer, 0);
+    return 1;
+}
 
 static int push_place(lua_State *L, void *context)
 {

@@ -330,6 +330,8 @@ int Panel_Tick(void)
     uint64_t now;
     if (shown == PANEL_MODS)
         return ModsWindow_Tick(); /* an import's next step */
+    if (shown == PANEL_EDITOR)
+        return EditorWindow_Tick(); /* a picture choice's answer */
     if (shown != PANEL_CONTROLS)
         return 0;
     ControlsWindow_Tick();

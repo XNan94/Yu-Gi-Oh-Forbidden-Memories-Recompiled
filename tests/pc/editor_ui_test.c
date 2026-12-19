@@ -146,6 +146,18 @@ int CardArt_FromImageSeeThrough(const char *path, unsigned char *record, char *w
 
 /* --- harness ------------------------------------------------------------ */
 
+/* The editor's chooser (EditorWindow_SetPicturePicker's pick, yfm.ui.choose_picture). */
+static int choose_calls, choose_card, choose_refuses;
+static int test_choose(void *context, int card, char *why, size_t why_size)
+{
+    (void)context;
+    choose_calls++;
+    choose_card = card;
+    if (!choose_refuses) return 1;
+    snprintf(why, why_size, "the chooser said no");
+    return 0;
+}
+
 static void reset_ui(void)
 {
     for (int i = 0; i < CANVAS_HEIGHT * CANVAS_STRIDE; i++) canvas_pixels[i] = CANVAS_FILL;
@@ -154,6 +166,8 @@ static void reset_ui(void)
     ui.closing = 0;
     ui.directory = NULL;
     ui.mod[0] = ui.folder[0] = '\0';
+    ui.choose = NULL;
+    choose_calls = choose_card = choose_refuses = 0;
     memset(ui.pictures, 0, sizeof(ui.pictures));
     ui.picture_count = ui.picture_next = 0;
     disc_calls = art_calls = art_see_calls = 0;
@@ -394,7 +408,33 @@ static void case_paths(void)
     assert(art_calls == 2);
 }
 
-/* 7. see_through calls the other reader, and is kept apart from the plain one of the same path. */
+/* 8. choose_picture: no folder, a card of 0 and of 723, no chooser, one that
+ * refuses with its why, one that takes card 58. */
+static void case_choose_picture(void)
+{
+    reset_ui();
+    ui.choose = test_choose;
+    run("ok, why = yfm.ui.choose_picture(58)");
+    assert(global_is_nil("ok") && global_text("why")[0] != '\0'); /* no folder */
+    run("yfm.ui.folder('x')");
+    run("ok, why = yfm.ui.choose_picture(0)");
+    assert(global_is_nil("ok") && global_text("why")[0] != '\0');
+    run("ok, why = yfm.ui.choose_picture(723)");
+    assert(global_is_nil("ok") && global_text("why")[0] != '\0');
+    assert(choose_calls == 0);
+    ui.choose = NULL;
+    run("ok, why = yfm.ui.choose_picture(58)");
+    assert(global_is_nil("ok") && strcmp(global_text("why"), "no file chooser here") == 0);
+    ui.choose = test_choose;
+    choose_refuses = 1;
+    run("ok, why = yfm.ui.choose_picture(58)");
+    assert(global_is_nil("ok") && strcmp(global_text("why"), "the chooser said no") == 0);
+    choose_refuses = 0;
+    run("ok, why = yfm.ui.choose_picture(58)");
+    assert(global_is_true("ok") && choose_card == 58);
+}
+
+/* 9. see_through calls the other reader, and is kept apart from the plain one of the same path. */
 static void case_see_through(void)
 {
     reset_ui();
@@ -405,7 +445,7 @@ static void case_see_through(void)
     assert(art_calls == 1 && art_see_calls == 1);
 }
 
-/* 8. canvas NULL (outside draw): no crash. */
+/* 10. canvas NULL (outside draw): no crash. */
 static void case_no_canvas(void)
 {
     reset_ui();
@@ -427,6 +467,7 @@ int main(void)
     case_clip();
     case_sources();
     case_paths();
+    case_choose_picture();
     case_see_through();
     case_no_canvas();
     teardown();
