@@ -11,6 +11,8 @@
 #include "pc/platform/platform.h"
 #include "pc/mods/events.h"
 #include "pc/mods/hooks.h"
+#include "pc/mods/mods.h"
+#include "pc/rng.h"
 #include "pc/text/overlay_text.h"
 #include "game/duel_card.h"
 #include "game/ai_script.h"
@@ -26,7 +28,8 @@ extern unsigned char gMain_bActiveModeState, gMain_bModeRunnerStep, gDuel_bScene
 #define FUSION_HELPER_TYPES 256
 static struct { int x, y, w, h; } viewport;
 static struct {
-    int visible, unsupported, picked, status;
+    int visible, picked, status;
+    int other; /* a mod whose code may make it otherwise, and 1; 0 for none */
     FusionLine target, route, current; /* the hand's best; the way to it; the picks' own */
     int card_x[FUSION_HAND], card_y[FUSION_HAND];
     char name[256], current_name[256];
@@ -81,7 +84,32 @@ static void bonuses(int equipment, int monster, int modifier, int defense_modifi
     *defense = guard;
 }
 
-static void update(void)
+/* An applied mod with code where the duel fuses, equips, places a card or
+ * works out its numbers, and 1; 0 for none. What such code does is in no
+ * table: it can only be asked, as the CPU's search does, and the helper does
+ * not yet. It shows what the game's and the mods' tables give, and says whose
+ * code may change it. CardRules_Fusion, CardRules_Equip and
+ * Duel_GetTerrainBoost only answer questions, the helper's own among them: a
+ * mod's hook there is asked. */
+static int other_code(void)
+{
+    const void *const decides[] = {
+        (const void *)Duel_CheckFusion, (const void *)Duel_CheckEquip,
+        (const void *)DuelScene_UpdateCardPlacement, (const void *)Duel_CalcCardStats,
+    };
+    const void *function;
+    unsigned event;
+    int i, owner;
+    size_t k;
+    for (i = 0; Mods_SubscriptionAt(i, &owner, &event); i++)
+        if ((event == MEMORIES_EVENT_FUSION || event == MEMORIES_EVENT_EQUIP) && Mods_Active(owner)) return owner + 1;
+    for (i = 0; Hooks_At(i, &owner, &function); i++)
+        for (k = 0; k < sizeof(decides) / sizeof(decides[0]); k++)
+            if (function == decides[k] && Mods_Active(owner)) return owner + 1;
+    return 0;
+}
+
+static void look(void)
 {
     static const FusionRules rules = {card, CardRules_Fusion, CardRules_Equip, NULL, bonuses};
     FusionCard hand[FUSION_HAND] = {{0}};
@@ -119,14 +147,7 @@ static void update(void)
     if (!count) return;
     for (slot = 0; slot < picked; slot++) if (prefix[slot] < 0) return;
     view.visible = 1;
-    /* Arbitrary gameplay callbacks may consume RNG or write state. Never run
-     * them while searching, and never claim data-only advice is exact. */
-    view.unsupported = Mods_HasSubscribers(MEMORIES_EVENT_FUSION) || Mods_HasSubscribers(MEMORIES_EVENT_EQUIP) ||
-        Hooks_IsHooked((const void *)Duel_CheckFusion) || Hooks_IsHooked((const void *)Duel_CheckEquip) ||
-        Hooks_IsHooked((const void *)CardRules_Fusion) || Hooks_IsHooked((const void *)CardRules_Equip) ||
-        Hooks_IsHooked((const void *)DuelScene_UpdateCardPlacement) || Hooks_IsHooked((const void *)Duel_GetTerrainBoost) ||
-        Hooks_IsHooked((const void *)Duel_CalcCardStats);
-    if (view.unsupported) return;
+    view.other = other_code();
     view.picked = picked;
     {
         /* The search is asked for at every frame shown (Signature, then
@@ -134,11 +155,12 @@ static void update(void)
          * on a phone: its answer is kept while what it reads is the same.
          * That is the hand and the picks, the caps, the field (a fused
          * card's terrain bonus, for every type a mod may add), the tower
-         * floor's rules and the mods' tables. */
+         * floor's rules, the mods' tables and their hooks (one on the rules
+         * may come or go with the hand open). */
         static struct {
             FusionCard hand[FUSION_HAND];
             int prefix[FUSION_HAND], picked, caps[2], field, tower, boosts[FUSION_HELPER_TYPES];
-            unsigned tables;
+            unsigned tables, hooks;
         } key, kept;
         static int have;
         static FusionLine target, current, route;
@@ -154,6 +176,7 @@ static void update(void)
         key.tower = Tower_DuelRules();
         for (type = 0; type < FUSION_HELPER_TYPES; type++) key.boosts[type] = Duel_GetTerrainBoost(type);
         key.tables = Tables_Generation();
+        key.hooks = Hooks_Generation();
         Fusion_SetCaps(key.caps[0], key.caps[1]); /* Draw's describe reads them too */
         if (!have || memcmp(&key, &kept, sizeof(key))) {
             FusionLine none, ahead;
@@ -170,6 +193,21 @@ static void update(void)
     }
     name(view.target.card.id, view.name);
     name(view.current.card.id, view.current_name);
+}
+
+/* A hook on the rules may draw a random number, the game's or the mods' own:
+ * looking at the hand takes none. */
+static void update(void)
+{
+    unsigned char kept[16];
+    uint32_t game = gRand_dwSeed;
+    unsigned size;
+    void *seed = Mods_RandSeed(&size);
+    if (size > sizeof(kept)) size = sizeof(kept);
+    memcpy(kept, seed, size);
+    look();
+    memcpy(seed, kept, size);
+    gRand_dwSeed = game;
 }
 
 unsigned FusionHelper_Signature(void)
@@ -214,9 +252,7 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
     update();
     if (!view.visible || viewport.w <= 0 || viewport.h <= 0) return;
     font = badge = viewport.h / 42 < 8 ? 8 : viewport.h / 42 > 40 ? 40 : viewport.h / 42;
-    if (view.unsupported)
-        snprintf(lines[0], sizeof(lines[0]), "Fusion preview unavailable for custom rule code");
-    else if (!view.target.count)
+    if (!view.target.count)
         snprintf(lines[0], sizeof(lines[0]), "No fusions in hand");
     else {
         describe(lines[0], sizeof(lines[0]), "", view.name, view.target.card);
@@ -226,6 +262,10 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
         if (view.picked >= 2) color = view.status == 2 ? 0x8fd6a0u : 0xe8867cu;
         else if (view.picked && !view.status) color = 0xe8867cu;
         if (view.picked >= 2) describe(lines[rows++], sizeof(lines[1]), "Result: ", view.current_name, view.current.card);
+    }
+    if (view.other) {
+        size_t used = strlen(lines[0]);
+        snprintf(lines[0] + used, sizeof(lines[0]) - used, "   (%s may change it)", Mods_Name(view.other - 1));
     }
     if (lines[0][0]) {
         /* A see-through strip above the FIELD box (game lines 0-23),
@@ -252,7 +292,7 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
             OverlayText_Draw(canvas, *x + pad, *y + font / 4 + row * i + row / 2, *x + width - pad, lines[i], font,
                              i ? 0xc4ccd2u : color);
     }
-    if (!view.unsupported && view.status == 1) {
+    if (view.status == 1) {
         /* Pick-order badges in each hand card's top-right corner (the game's
          * own selection tags take the top-left one) while the card can still
          * be made. Picks made are skipped. */
