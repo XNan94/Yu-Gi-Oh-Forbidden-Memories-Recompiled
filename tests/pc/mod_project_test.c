@@ -479,14 +479,14 @@ int main(void)
     static const ModProjectCard bad_json[] = { { 1, "{\"name\": " } };
     static const ModProjectCard bad_id[] = { { 723, "{}" } };
 
-    check("untouched", "{\"id\": \"m\", \"extra\": {\"a\": 1}, \"cards\": [{\"copy\": 2, \"notes\": \"n\"}, "
+    check("untouched", "{\"id\": \"m\", \"extra\": {\"a\": 1}, \"cards\": [{\"copy\": 2, \"finish\": \"n\"}, "
           "{\"replace\": 4, \"art\": \"x\"}], \"name\": \"M\"}", none, 0, NULL,
           "{\n"
           "    \"id\": \"m\",\n"
           "    \"extra\": {\n"
           "        \"a\": 1\n"
           "    },\n"
-          "    \"cards\": [{\"copy\": 2, \"notes\": \"n\"}, {\"replace\": 4, \"art\": \"x\"}],\n"
+          "    \"cards\": [{\"copy\": 2, \"finish\": \"n\"}, {\"replace\": 4, \"art\": \"x\"}],\n"
           "    \"name\": \"M\"\n"
           "}\n");
     check("new mod", NULL, none, 0, "N",
@@ -588,14 +588,38 @@ int main(void)
           "{\n"
           "    \"id\": \"m\"\n"
           "}\n");
-    check("two entries", "{\"cards\": [{\"replace\": 1, \"name\": \"a\", \"notes\": \"n1\"}, "
+    check("two entries", "{\"cards\": [{\"replace\": 1, \"name\": \"a\", \"finish\": \"n1\"}, "
           "{\"replace\": 1, \"description\": \"d\", \"art\": \"z\"}]}", one, 1, NULL,
           "{\n"
-          "    \"cards\": [{\"replace\": 1, \"notes\": \"n1\"}, {\"replace\": 1, \"name\": \"new\", \"art\": \"z\"}]\n"
+          "    \"cards\": [{\"replace\": 1, \"finish\": \"n1\"}, {\"replace\": 1, \"name\": \"new\", \"art\": \"z\"}]\n"
           "}\n");
     check("replace by name", "{\"cards\": [{\"replace\": \"Blue-Eyes\", \"name\": \"x\"}]}", three, 1, NULL,
           "{\n"
           "    \"cards\": [{\"replace\": \"Blue-Eyes\", \"attack\": 3000}]\n"
+          "}\n");
+    {
+        static const ModProjectCard framed[] = { { 3, "{\"level\": 4, \"frame\": \"Purple\", \"tags\": [\"god\", \"hero\"], \"effect\": 337, \"trap_threshold\": null, \"notes\": \"a\\nb\"}" } };
+        check("a frame and tags", "{\"cards\": [{\"replace\": 3, \"frame\": \"Gold\", \"frame_style\": \"x\", \"tags\": [], \"notes\": \"c\", \"trap_threshold\": 5, \"effect\": \"y\"}]}", framed, 1, NULL,
+              "{\n"
+              "    \"cards\": [\n"
+              "        {\n"
+              "            \"replace\": 3,\n"
+              "            \"level\": 4,\n"
+              "            \"frame\": \"Purple\",\n"
+              "            \"tags\": [\"god\", \"hero\"],\n"
+              "            \"effect\": 337,\n"
+              "            \"trap_threshold\": null,\n"
+              "            \"notes\": \"a\\nb\",\n"
+              "            \"frame_style\": \"x\"\n"
+              "        }\n"
+              "    ]\n"
+              "}\n");
+    }
+    check("a frame, tags and an effect taken away go from every entry of the card",
+          "{\"cards\": [{\"replace\": 1, \"frame\": \"Gold\", \"tags\": [\"god\"], \"effect\": 4, \"art\": \"x\"}, "
+          "{\"replace\": 1, \"attack\": 500}]}", one, 1, NULL,
+          "{\n"
+          "    \"cards\": [{\"replace\": 1, \"art\": \"x\"}, {\"replace\": 1, \"name\": \"new\"}]\n"
           "}\n");
     check("replace by number text", "{\"cards\": [{\"replace\": \"7\", \"name\": \"x\"}]}", seven, 1, NULL,
           "{\n"
@@ -613,11 +637,11 @@ int main(void)
           "    \"name\": \"New\",\n"
           "    \"cards\": [{\"replace\": 5, \"name\": \"five\"}]\n"
           "}\n");
-    check("accents and quotes", "{\"name\": \"x\", \"cards\": [{\"replace\": 12, \"notes\": \"n\"}]}", twelve, 1,
+    check("accents and quotes", "{\"name\": \"x\", \"cards\": [{\"replace\": 12, \"finish\": \"n\"}]}", twelve, 1,
           "Caf\u00e9",
           "{\n"
           "    \"name\": \"Caf\u00e9\",\n"
-          "    \"cards\": [{\"replace\": 12, \"name\": \"Caf\u00e9 \\\"quoted\\\"\", \"notes\": \"n\"}]\n"
+          "    \"cards\": [{\"replace\": 12, \"name\": \"Caf\u00e9 \\\"quoted\\\"\", \"finish\": \"n\"}]\n"
           "}\n");
     check("empty cards kept", "{\"cards\": []}", none, 0, NULL, "{\n    \"cards\": []\n}\n");
     refuse("not JSON", "{\"cards\": [", none, 0);

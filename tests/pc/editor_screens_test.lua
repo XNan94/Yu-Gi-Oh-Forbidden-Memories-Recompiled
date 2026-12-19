@@ -1447,7 +1447,7 @@ end)
 
 -- The card's Text button, which has as much of the text as fits.
 local function open_text()
-    if has("Password, price, text") then press("Password, price, text") end
+    if has("Password, frame, text") then press("Password, frame, text") end
     local t = assert(starts("Text of card 1"), "the card's text")
     press(t.text)
 end
@@ -1532,10 +1532,10 @@ check("28b. a mod's empty text is the disc's, and its card is not changed", func
     start({mods = {{name = "Old", folder = "old"}},
            manifests = {old = {name = "Old", cards = {{replace = "Card 1", description = ""}, {replace = "Card 2", description = "Mine"}}}}})
     press("Old")
-    press("Password, price, text")
+    press("Password, frame, text")
     assert(starts("Text of card 1"), "the disc's is shown")
     press("002  Card 2")
-    press("Password, price, text")
+    press("Password, frame, text")
     assert(has("Mine") and has("changed"), "and a text of the mod's is its own")
 end)
 
@@ -1655,7 +1655,7 @@ check("34. a card's password and price are typed in the pane beside its text, an
         ui.touch = touch
         start()
         create_mod("My Mod 2!")
-        press("Password, price, text")
+        press("Password, frame, text")
         assert(has("10000001") and has("10"), touch .. ": the disc's")
         press("10000001")
         type("42")
@@ -1675,7 +1675,7 @@ check("34. a card's password and price are typed in the pane beside its text, an
         assert(#edits == 1 and edits[1].card == 1 and edits[1].password == "00000042" and edits[1].price == 123456, touch .. ": saved")
         assert(next(saved[#saved].cards) == nil and not project_unsaved(), touch .. ": and nothing else")
         press("As on the disc")
-        press("Password, price, text")
+        press("Password, frame, text")
         assert(has("10000001") and project_unsaved(), touch .. ": as on the disc, still to save")
     end
     ui.touch = 0
@@ -1685,13 +1685,13 @@ check("35. a card with no password, and one with another card's", function()
     start()
     create_mod("My Mod 2!")
     press("003  Card 3")
-    press("Password, price, text")
+    press("Password, frame, text")
     press("None")
     type("10000001")
     key("enter")
     assert(has("Card 1 has this password too: the game gives that card"), "the lower number has it")
     press("001  Card 1")
-    press("Password, price, text")
+    press("Password, frame, text")
     assert(has("Card 3 has this password too: the game gives this one"), "seen from the other")
     press("10000001")
     key("backspace")
@@ -1699,16 +1699,149 @@ check("35. a card with no password, and one with another card's", function()
     assert(has("None") and not has_part("has this password"), "an emptied one is none")
     press("003  Card 3")
     press("As on the disc")
-    press("Password, price, text")
+    press("Password, frame, text")
     assert(has("None") and not has_part("has this password"), "and two cards with none are no twins")
 end)
 
 check("36. passwords the editor cannot read are left alone, and said", function()
     start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", passwords = "what"}}})
     press("Old")
-    press("Password, price, text")
+    press("Password, frame, text")
     assert(starts("Passwords: the mod.json") and not has("10000001"), "no fields")
     assert(starts("Text of card 1") and not project_unsaved(), "the text is still there")
+end)
+
+check("37. a card's frame and tags", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        press("Password, frame, text")
+        press("By its type")
+        assert(has("Gold (monster)") and has("Its type's, never orange"), touch .. ": the frames to pick from")
+        press("Cancel")
+        assert(has("By its type") and has("Tags") and not project_unsaved(), touch .. ": back in the pane, nothing changed")
+        press("By its type")
+        press("Purple")
+        assert(has("Purple") and has("Tags"), touch .. ": picked, and back in the pane")
+        press("god, hero")
+        type("dark ,god,, dark")
+        assert((has("dark ,god,, dark").middle == has("Search a name or number").middle) == (touch > 0), touch .. ": as it is typed")
+        key("enter")
+        assert(has("dark, god"), touch .. ": each word once")
+        press("Save")
+        local card = saved[#saved].cards[1]
+        assert(card.frame == "Purple" and #card.tags == 2 and card.tags[1] == "dark" and card.tags[2] == "god", touch .. ": saved")
+        press("Done")
+        press("As on the disc")
+        press("Save")
+        assert(next(saved[#saved].cards[1]) == nil, touch .. ": as on the disc, neither is written")
+    end
+    ui.touch = 0
+end)
+
+check("38. Escape in the list of frames goes back to the pane", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Password, frame, text")
+    press("By its type")
+    key("escape")
+    assert(has("Tags") and has("Done"), "the pane")
+    key("escape")
+    assert(has("Type") and not has("Done"), "then the card")
+end)
+
+-- The button beside a label: its own text may be in the list of cards too.
+local function press_beside(text)
+    local label = has(text)
+    event({type = "down", x = label.x + 300, y = label.middle, button = 1})
+    event({type = "up", x = label.x + 300, y = label.middle, button = 1})
+    show()
+end
+
+check("39. the card a Magic, Trap or Ritual card plays as is picked from the disc's of its type", function()
+    start()
+    create_mod("My Mod 2!")
+    assert(not has("Effect"), "a monster has none")
+    press("004  Card 4")
+    assert(has("Type") and not has("Effect"), "nor an equip")
+    press("020  Card 20")
+    assert(has("Effect") and starts("020  Card 20"), "a ritual card plays as itself")
+    press_beside("Effect")
+    local title, rituals = assert(has("Plays as"), "the list"), {}
+    for _, t in ipairs(texts) do if t.x >= title.x and t.text:match("^%d%d%d  ") then rituals[#rituals + 1] = t end end
+    assert(#rituals == 4 and rituals[2].text == "024  Card 24" and rituals[4].text == "030  Card 30", "the disc's rituals alone")
+    event({type = "down", x = rituals[2].x + 5, y = rituals[2].middle, button = 1})
+    event({type = "up", x = rituals[2].x + 5, y = rituals[2].middle, button = 1})
+    show()
+    assert(has("Type") and has("024  Card 24"), "picked, and back on the card")
+    press("Save")
+    assert(saved[1].cards[20].effect == 24, "saved")
+    press_beside("Effect")
+    press("Cancel")
+    assert(has("Type") and not project_unsaved(), "nothing picked")
+    press("As on the disc")
+    press("Save")
+    assert(next(saved[2].cards[20]) == nil, "as on the disc, none is written")
+end)
+
+check("40. notes are written in their own pane, and are no change of the card", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        press("Password, frame, text")
+        press("None")
+        type("The main boss card, not done yet: its drops, its deck and its ritual")
+        key("enter")
+        type("Later")
+        assert(has("Later"), touch .. ": on a line of its own")
+        local line = starts("The main boss card")
+        assert(line.x + ui.text_width(line.text) <= 1280 and #line.text > 20, touch .. ": broken by the pane's width: " .. line.text)
+        if touch > 0 then assert(has("Done").x < line.x, "the button beside it") end
+        press("Done")
+        assert(has("Tags") and starts("The main boss"), touch .. ": back in the pane")
+        press(starts("The main boss").text)
+        key("escape")
+        assert(has("Done") and not has("Tags"), touch .. ": Escape leaves the field")
+        key("escape")
+        assert(has("Tags") and has("Done"), touch .. ": then the notes, for the pane before")
+        press("Done")
+        assert(not has("changed"), touch .. ": the card is the disc's")
+        press("Save")
+        assert(saved[1].cards[1].notes == "The main boss card, not done yet: its drops, its deck and its ritual\nLater", touch .. ": saved")
+    end
+    ui.touch = 0
+end)
+
+check("41. a trap that destroys an attacker has the highest ATK it stops", function()
+    local names = dofile(folder .. "names.lua")
+    local count = cards.count
+    cards.count, card_types[681], card_types[4] = 722, names.trap_type, names.trap_type
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        press("004  Card 4")
+        assert(has("Effect") and not has("Stops to"), touch .. ": another trap has none")
+        press("Search a name or number")
+        type("681")
+        key("enter")
+        press("681  Card 681")
+        press("500 ATK")
+        type("1800")
+        assert((has("1800").middle == has("681").middle) == (touch > 0), touch .. ": as it is typed, above a finger's keyboard")
+        key("enter")
+        press("Save")
+        assert(saved[1].cards[681].trap_threshold == 1800, touch .. ": saved")
+        press("1800")
+        key("backspace")
+        key("enter")
+        assert(has("500 ATK"), touch .. ": emptied, the disc's")
+        press("Save")
+        assert(next(saved[2].cards[681]) == nil, touch .. ": and nothing is written")
+    end
+    ui.touch, cards.count, card_types[681], card_types[4] = 0, count, nil, names.equip_type
 end)
 
 for _, c in ipairs(checks) do

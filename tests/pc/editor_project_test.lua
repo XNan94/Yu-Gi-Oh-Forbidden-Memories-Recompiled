@@ -150,6 +150,111 @@ local function test9()
     assert(type(written) == "table" and size(written) == 0, "a manifest read and saved untouched writes no card")
 end
 
+-- A card's frame and tags, as cards.c reads them, and what a Save keeps of them when another field is changed.
+do
+    local function card(entry)
+        entry.replace = 1
+        local p = project({cards = {entry}})
+        return p:card(1), p
+    end
+    for value, frame in pairs({Purple = 5, gold = 1, Monster = 1, BLUE = 4, Type = 7, ["3"] = 4, [0] = 1, [6] = 7, [7] = 0, [-1] = 0,
+                               [false] = 0, Rainbow = "Rainbow"}) do
+        local got = card({frame = value}).frame
+        assert(got == frame, "frame " .. tostring(value) .. ": " .. tostring(got))
+    end
+    assert(card({}).frame == 0 and card({}).tags == false, "left out")
+    for _, entry in ipairs({{frame = "Orange", tags = {"god", "", 5, "hero"}}, {frame = "Type", tags = {}}, {frame = "Rainbow"}, {tags = "god"}}) do
+        local now, p = card(entry)
+        assert(not p:unsaved() and p:is_changed(1), "read, and the mod's")
+        p:set(1, "attack", 10)
+        local out = p:fields(1)
+        assert(out.frame == entry.frame, "the frame stays: " .. tostring(out.frame))
+        assert(same(out.tags, entry.tags and (entry.tags[1] == "god" and {"god", "hero"} or {}) or nil), "and the tags")
+        assert(now.attack == 10, "beside the change")
+    end
+    local p = project()
+    p:set(1, "tags", "  god ,, a hero,god")
+    assert(same(p:card(1).tags, {"god", "a hero"}) and Project.tags_text(p:card(1).tags) == "god, a hero", "words, each once")
+    p:set(1, "tags", "[ ]")
+    assert(same(p:fields(1).tags, {}) and Project.tags_text(p:card(1).tags) == "[]", "cleared")
+    p:set(1, "tags", " , ")
+    assert(p:card(1).tags == false and not p:unsaved() and not p:is_changed(1), "no words: left out again")
+    p:set(1, "tags", string.rep("\u{e9}", 20))
+    assert(p:card(1).tags[1] == string.rep("\u{e9}", 15), "31 bytes at most, no letter cut in two")
+end
+
+-- The card one plays as: what the file wrote stays while it says the same, one the disc lacks too.
+do
+    for _, text in ipairs({"dark hole", "4", 4, "Nobody's", 0, 999}) do
+        local p = project({cards = {{replace = 2, effect = text}}})
+        p:set(2, "attack", 10)
+        assert(p:fields(2).effect == text, "kept as written: " .. tostring(p:fields(2).effect))
+        p = project({cards = {{replace = 2, effect = text}}})
+        assert(p:is_changed(2) and not p:unsaved(), "the mod's: " .. tostring(text))
+        p:reset(2)
+        assert(next(p:fields(2)) == nil and p:unsaved(), "and taken away: " .. tostring(text))
+    end
+    for _, odd in ipairs({false, true, {4}, "", 4.5}) do
+        local none = project({cards = {{replace = 2, effect = odd}}})
+        none:set(2, "attack", 10)
+        assert(none:fields(2).effect == nil, "what names nothing is none: " .. tostring(odd))
+    end
+    local twice = project({cards = {{replace = 2, effect = 4}, {replace = 2, effect = "Nobody's"}}})
+    twice:set(2, "attack", 10)
+    assert(twice:effect_of(2) == 4 and twice:fields(2).effect == 4, "of two entries, the one that names a card")
+    local p = project({cards = {{replace = 2, effect = "Dark Hole"}}})
+    p:set(2, "effect", 4)
+    assert(not p:unsaved() and p:fields(2).effect == "Dark Hole", "the one it has is no change")
+    p:set(2, "effect", 5)
+    assert(p:unsaved() and p:effect_of(2) == 5 and p:fields(2).effect == 5, "another")
+    p:set(2, "effect", 2)
+    assert(p:effect_of(2) == 2 and p:fields(2).effect == nil and not p:is_changed(2) and p:unsaved(), "its own: left out")
+    assert(#p:effects_for(1) == 0, "a monster plays as none")
+    assert(same(p:effects_for(4), {4}), "a magic card as the disc's magic cards")
+    p:set(1, "type", 20)
+    assert(same(p:effects_for(1), {4}), "by the type the mod gives it")
+    p:set(1, "type", 23)
+    assert(#p:effects_for(1) == 0, "an equip has its own rules")
+end
+
+-- A trap's highest ATK and the modder's notes.
+do
+    local names = setmetatable({attack_traps = {[4] = 500}, trap_type = 20}, {__index = Names})
+    local null = function() return setmetatable({replace = 4, trap_threshold = false}, {__null = {trap_threshold = true}, __order = {"replace", "trap_threshold"}}) end
+    local function trap(...) return Project.new(game, names, "mods/x", "x", {cards = {...}}) end
+    local p = trap()
+    assert(p:is_attack_trap(4) and p:trap_default(4) == 500 and p:trap_of(4) == nil, "the disc's")
+    assert(not p:is_attack_trap(1) and p:trap_default(1) == nil, "a monster has none")
+    for key, value in pairs({["Dark Hole"] = 800, ["4"] = 800}) do
+        local all = Project.new(game, names, "mods/x", "x", {trap_thresholds = {[key] = value}})
+        assert(all:trap_default(4) == 800 and all:trap_of(4) == nil, "the mod's for every one: " .. key)
+    end
+    assert(Project.new(game, names, "mods/x", "x", {trap_thresholds = {["4"] = 65536}}):trap_default(4) == 500, "past the most")
+    for _, points in ipairs({0, 1800, 65535, 65536, -1, "800"}) do
+        local q = trap({replace = 4, trap_threshold = points})
+        local good = math.type(points) == "integer" and points >= 0 and points < 65536
+        assert(q:trap_of(4) == (good and points or nil), "read: " .. tostring(points))
+        assert(q:is_changed(4) and not q:unsaved(), "the mod's change of the card: " .. tostring(points))
+        q:set(4, "name", "Other")
+        assert(q:fields(4).trap_threshold == points and q:is_changed(4), "kept as it was: " .. tostring(points))
+    end
+    local nulled = trap({replace = 4, trap_threshold = 900}, null())
+    assert(nulled:trap_of(4) == nil and nulled:fields(4).trap_threshold == false, "a null is kept, and is none")
+    assert(trap({replace = 4, trap_threshold = 900}, {replace = 4, trap_threshold = "x"}):trap_of(4) == 900, "a refused one takes none away")
+    p:set(4, "trap_threshold", 99999)
+    assert(p:trap_of(4) == 65535 and p:unsaved(), "held at the most")
+    p:set(4, "trap_threshold", nil)
+    assert(p:trap_of(4) == nil and not p:unsaved() and not p:is_changed(4), "left out again")
+    local n = trap({replace = 2, notes = "one"}, {replace = 2, notes = "two\nthree"}, {replace = 4, trap_threshold = 5, notes = "x"})
+    assert(n:notes(2) == "one\ntwo\nthree" and not n:is_changed(2) and not n:unsaved(), "all of them, and no change of the card")
+    n:set(2, "attack", 10)
+    assert(n:fields(2).notes == "one\ntwo\nthree", "kept beside a change")
+    n:reset(4)
+    assert(n:notes(4) == "x" and n:trap_of(4) == nil and n:fields(4).notes == "x" and n:unsaved(), "as on the disc, but for the notes")
+    n:set(4, "notes", " \n")
+    assert(n:notes(4) == "" and next(n:fields(4)) == nil, "emptied, they are none")
+end
+
 -- --- drops ----------------------------------------------------------------
 
 -- The disc's decks have the 16 cards a deck test needs to stay over the game's 14, but Jono's has 10 only.
@@ -734,16 +839,14 @@ local function ritual_merge_tests()
 end
 
 local function ritual_effect_tests()
-    -- F1: a card's mod "effect" is kept in one store (card_effects), not on the card: the Cards tab
-    -- does not mark an effect-only entry as a change, and "As on the disc" does not lose it.
+    -- F1: a card's mod "effect" is kept in one store (card_effects), a change of the card that "As on the disc" takes away.
     local inherited = ritualed({cards = {{replace = 5, effect = 4}}})
     assert(inherited:ritual_of(5) and inherited:ritual_of(5).result == 5, "5 plays by 4's recipe")
-    assert(not inherited:is_changed(5), "an effect-only entry is no change of the card")
+    assert(inherited:is_changed(5) and not inherited:unsaved(), "which is the mod's change of it")
     inherited:reset(5)
-    -- The table worked out again (any later change does): card_effects is all that is left of 5's effect.
-    inherited.ritual_cache = nil
-    assert(inherited:ritual_of(5) and inherited:ritual_of(5).result == 5,
-           "after As on the disc 5 still plays by 4: " .. tostring(inherited:ritual_of(5) and inherited:ritual_of(5).result))
+    assert(inherited:effect_of(5) == 5 and not inherited:is_changed(5) and inherited:unsaved(), "as on the disc it plays as itself")
+    assert(next(inherited:fields(5)) == nil, "and nothing is written of it")
+    assert(not same(inherited:ritual_of(5), ritualed({cards = {{replace = 5, effect = 4}}}):ritual_of(5)), "nor is the ritual 4's")
     -- F4: a card playing by another card's ritual (its mod "effect") is LOCKED: the game's answer
     -- is the other card's, which this tab cannot show or write safely. The note says why, and Save
     -- writes nothing for it.

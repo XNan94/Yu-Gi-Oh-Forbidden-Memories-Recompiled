@@ -289,10 +289,10 @@ return function(Project, Names)
     -- but "replace" (other_count == 0), each old entry written by add_entry -- "replace", the editor's
     -- fields of that card (every entry of it), then its other members as it had them -- and a new entry
     -- (add_new_entry) for a written card with fields and no entry, before the first item of a greater
-    -- replace (insert_new). "effect", which the Cards tab does not edit, stays. The editor's fields are
+    -- replace (insert_new). The editor's fields are
     -- ModProject_Fields (mod_project.c).
     local FIELDS = {name = true, description = true, attack = true, defense = true, type = true,
-                    attribute = true, level = true, stars = true}
+                    attribute = true, level = true, stars = true, frame = true, tags = true, effect = true}
     local function saved_cards_of(cards, written_cards)
         written_cards = written_cards or {}
     local written_ids = {}

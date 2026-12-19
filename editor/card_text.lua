@@ -23,8 +23,10 @@ local function next_word(text, at)
 end
 
 -- The lines, {first = , last = }: the bytes of the text in each. The spaces a line is broken at stay at its end, so that
--- every place of the text is in one of them.
-function Text.lines(text)
+-- every place of the text is in one of them. `room`, `measure` and `space` break another text than a card's by its
+-- width: the room of a line, a word's width and a space's.
+function Text.lines(text, room, measure, space)
+    room, measure, space = room or Text.LETTERS, measure or letters, space or 1
     local lines, first, column, at = {}, 1, 0, 1
     while at <= #text do
         local byte = text:sub(at, at)
@@ -35,12 +37,12 @@ function Text.lines(text)
             at = at + 1
         else
             local word, after = next_word(text, at)
-            local wide = letters(word)
-            if column > 0 and column + 1 + wide > Text.LETTERS then
+            local wide = measure(word)
+            if column > 0 and column + space + wide > room then
                 lines[#lines + 1] = {first = first, last = at - 1}
                 first, column = at, wide
             else
-                column = column > 0 and column + 1 + wide or wide
+                column = column > 0 and column + space + wide or wide
             end
             at = after
         end

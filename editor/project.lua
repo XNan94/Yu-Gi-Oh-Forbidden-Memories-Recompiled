@@ -23,13 +23,6 @@ local POOL_SPELLINGS = {
 -- A name the game would show: text that is not UTF-8 it leaves out.
 local function is_text(value) return type(value) == "string" and value ~= "" and utf8.len(value) ~= nil end
 
--- Whether `table_[name]` was a JSON null in the file: it reaches Lua as false, as JSON false does, and the file's
--- metatable keeps the nulls' names (`__null`, editor_data.c push_json). A table made by a script has none.
-local function is_null(table_, name)
-    local meta = getmetatable(table_)
-    return type(meta) == "table" and type(meta.__null) == "table" and meta.__null[name] == true
-end
-
 -- Whether a value is a JSON object: a table that was no list in the file (`__list`, editor_data.c push_json).
 local function is_object(value)
     local meta = type(value) == "table" and getmetatable(value)
@@ -121,7 +114,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
-                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {},
+                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, trap_points = {}, trap_table = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
                                password_file = {}, password_of = {}, password_own = {}, password_written = {}, password_lock = false,
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
@@ -139,6 +132,10 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
             if id then self:read_entry(id, entry) end
         end
         self.file_name = self.name
+        for _, member in ipairs(self:members_in_order(manifest.trap_thresholds)) do
+            local trap, points = self:number_of(member[1]), member[2]
+            if trap and math.type(points) == "integer" and points >= 0 and points <= Project.TRAP_MAX then self.trap_table[trap] = points end
+        end
         self:read_drops(manifest.drops)
         self:read_fusions(manifest.fusions)
         self:read_rituals(manifest.rituals)
@@ -154,6 +151,7 @@ function Project:disc(id)
     local card = self.disc_cards[id]
     if not card then
         card = self.game.disc(id)
+        if card then card.frame, card.tags = 0, false end -- left out of the entry, as every disc card's
         self.disc_cards[id] = card
     end
     return card
@@ -179,6 +177,59 @@ function Project:number_of(value)
     return self.by_name[letters(value)]
 end
 
+-- Whether `table_[name]` was a JSON null in the file: it reaches Lua as false, as JSON false does, and the file's
+-- metatable keeps the nulls' names (`__null`, editor_data.c push_json). A table made by a script has none.
+local function is_null(table_, name)
+    local meta = getmetatable(table_)
+    return type(meta) == "table" and type(meta.__null) == "table" and meta.__null[name] == true
+end
+
+-- A "frame" as names.frames counts them, 0 for none: by its word, its color or its number from 0 (cards.c choice). One
+-- the game does not know stays as written.
+local function read_frame(names, value)
+    local number = math.tointeger(tonumber(value))
+    if number then return number >= 0 and number < #names.frame_words and number + 1 or 0 end
+    for _, words in ipairs({names.frame_words, names.frame_colors}) do
+        for i, word in ipairs(words) do if letters(word) == letters(value) then return i end end
+    end
+    return is_text(value) and value or 0
+end
+
+-- "tags" as the screen writes them, words with commas between: "" for none, "[]" for an entry that clears them.
+function Project.tags_text(tags) return not tags and "" or #tags == 0 and "[]" or table.concat(tags, ", ") end
+
+local TAG_MAX = 31 -- bytes of a tag (cards.c MAX_TAG_LENGTH); a longer one the game leaves out
+function Project.read_tags(text)
+    if text:match("^%s*%[%s*%]%s*$") then return {} end
+    local out, seen = {}, {}
+    for word in text:gmatch("[^,]+") do
+        word = word:match("^%s*(.-)%s*$")
+        while #word > TAG_MAX do word = word:sub(1, utf8.offset(word, -1) - 1) end
+        if word ~= "" and not seen[word] then seen[word], out[#out + 1] = true, word end
+    end
+    return #out > 0 and out
+end
+
+-- The highest ATK a trap of `effect` stops when the card says nothing: the mod's "trap_thresholds", else the disc's. nil
+-- for an effect that destroys no attacker.
+Project.TRAP_MAX = 65535
+function Project:trap_default(effect)
+    return self.names.attack_traps[effect] and (self.trap_table[effect] or self.names.attack_traps[effect])
+end
+
+-- What the card says of it (cards.c "trap_threshold"), nil for nothing or for what the game does not take.
+function Project:trap_of(id)
+    local points = self.trap_points[id]
+    return math.type(points) == "integer" and points >= 0 and points <= Project.TRAP_MAX and points or nil
+end
+
+function Project:is_attack_trap(id)
+    return self:type_of(id) == self.names.trap_type and self:trap_default(self:effect_of(id)) ~= nil
+end
+
+-- The modder's own words on a card, which the game does not read: of several entries all, a line between (cards.c add_notes).
+function Project:notes(id) return self.card_notes[id] or "" end
+
 function Project:read_entry(id, entry)
     local card, disc = self:edit(id), self:disc(id)
     if is_text(entry.name) then card.name = entry.name end
@@ -187,16 +238,32 @@ function Project:read_entry(id, entry)
         if value and value >= 0 and value < 1000000 then card[key] = value end
     end
     card.type = index_of(self.names.types, entry.type, card.type)
-    -- The card it plays as (Cards_EffectId): what the equip rules read it for too (Tables_Equip). A
-    -- card's name counts, as the game reads it (Cards_Reference). Kept apart from the card's fields:
-    -- the Cards tab edits none of it (ModProject_Fields), so "As on the disc" of the card keeps it, and
-    -- differs() does not mark an effect-only entry as a change of the card.
+    -- The card it plays as (Cards_EffectId): what the equip rules read it for too (Tables_Equip). A card's name counts,
+    -- as the game reads it (Cards_Reference). Kept apart from the card's fields, with what the file wrote for it.
     local effect = self:number_of(entry.effect)
     if effect then self.card_effects[id] = effect end
+    if effect or not self.card_effects[id] then
+        self.effect_text[id] = (is_text(entry.effect) or math.type(entry.effect) == "integer") and entry.effect or nil
+    end
     card.attribute = index_of(self.names.attributes, entry.attribute, card.attribute, all_letters)
     if type(entry.stars) == "table" then
         card.star1 = index_of(self.names.stars, entry.stars[1] or 0, card.star1, all_letters)
         card.star2 = index_of(self.names.stars, entry.stars[2] or 0, card.star2, all_letters)
+    end
+    if is_text(entry.notes) then self.card_notes[id] = (self.card_notes[id] and self.card_notes[id] .. "\n" or "") .. entry.notes end
+    -- A null, which takes an earlier mod's away, is kept as false; so is a number or a text the game does not take, as it is.
+    local points = entry.trap_threshold
+    local before = self.trap_points[id]
+    if is_text(points) or math.type(points) == "integer" or is_null(entry, "trap_threshold") then
+        self.trap_points[id] = points
+        if points and before ~= nil and not self:trap_of(id) then self.trap_points[id] = before end -- refused: the earlier stays
+    end
+    if entry.frame ~= nil then card.frame = read_frame(self.names, entry.frame) end
+    if entry.tags ~= nil then -- what is no list of words clears them, as the game reads it
+        card.tags = {}
+        for _, tag in ipairs(type(entry.tags) == "table" and entry.tags or {}) do
+            if is_text(tag) then card.tags[#card.tags + 1] = tag end
+        end
     end
     -- An empty one is none: the game shows the disc's.
     if is_text(entry.description) and entry.description ~= "" then card.description = entry.description end
@@ -281,13 +348,37 @@ function Project:touch(id, change, equip)
 end
 
 function Project:set(id, key, value)
-    -- The "effect" is file-only: read_entry reads it into card_effects, and no screen sets it (the
-    -- mod.json is where it is changed). Setting it would leave the file's and the card's apart.
-    if key == "effect" then return false end
+    if key == "effect" then return self:set_effect(id, value) end
+    if key == "notes" then return self:touch(id, function() self.card_notes[id] = value:find("%S") and value or nil end) end
+    if key == "trap_threshold" then -- nil for the effect's own
+        if value and value > Project.TRAP_MAX then value = Project.TRAP_MAX end
+        return self:touch(id, function() self.trap_points[id] = value end)
+    end
     -- The password and the price are under "passwords" (set_password).
     if key == "password" or key == "price" then return self:set_password(id, key, value) end
+    if key == "tags" then value = Project.read_tags(value) end
     if self:card(id)[key] == value then return end
     self:touch(id, function() self:edit(id)[key] = value end, EQUIP_FIELDS[key] == true)
+end
+
+-- The card this one plays as, its own when `effect` is the one it has with no "effect" in the mod.
+function Project:set_effect(id, effect)
+    if self:effect_of(id) == effect and self.card_effects[id] then return end
+    self:touch(id, function()
+        self.card_effects[id], self.effect_text[id] = nil, nil
+        if self:effect_of(id) ~= effect then self.card_effects[id] = effect end
+    end, true)
+end
+
+-- The disc's cards whose effect a Magic, Trap or Ritual card may have: those of its type, as the game plays one by the
+-- type its effect has on the disc (Cards_RetailType). None for a monster or an equip, which play by their own rules.
+function Project:effects_for(id)
+    local type_, out = self:type_of(id), {}
+    if math.type(type_) ~= "integer" or type_ < self.names.first_magic or type_ >= self.names.equip_type then return out end
+    for other = 1, self.game.count do
+        if self:disc(other).type == type_ then out[#out + 1] = other end
+    end
+    return out
 end
 
 -- What the mod says of itself: its "name", and its "author", "version" and "description", "" for one it has not.
@@ -307,15 +398,19 @@ function Project:set_about(key, text)
     end
 end
 
--- The card back as the disc has it.
+-- The card back as the disc has it; its notes are the modder's, and stay.
 function Project:reset(id)
     self:touch(id, function()
-        self.entries[id] = nil
+        self.entries[id], self.card_effects[id], self.effect_text[id] = nil, nil, nil
+        self.trap_points[id] = nil
         self:password_touched(id)
     end, true)
 end
 
-function Project:is_changed(id) return self.changed[id] == true or self:password_changed(id) end
+function Project:is_changed(id)
+    return self.changed[id] == true or self.card_effects[id] ~= nil or self.effect_text[id] ~= nil or self.trap_points[id] ~= nil or
+        self:password_changed(id)
+end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.info_edits) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
     #self:equip_edits() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() or
     next(self.password_written) ~= nil end
@@ -334,8 +429,7 @@ function Project:fields(id)
     if card.name ~= disc.name then out.name = card.name end
     if card.description ~= disc.description then out.description = card.description end
     for _, key in ipairs(NUMBERS) do
-        -- A card's password and price are not its fields: they go in "passwords" (password_edits).
-        if key ~= "password" and key ~= "price" and card[key] ~= disc[key] then out[key] = card[key] end
+        if card[key] ~= disc[key] then out[key] = card[key] end
     end
     if card.type ~= disc.type then out.type = named(self.names.types, card.type) end
     if card.attribute ~= disc.attribute then out.attribute = named(self.names.attributes, card.attribute) end
@@ -344,6 +438,10 @@ function Project:fields(id)
     if made or card.star1 ~= disc.star1 or card.star2 ~= disc.star2 then
         out.stars = {star(self.names.stars, card.star1), star(self.names.stars, card.star2)}
     end
+    if card.frame ~= 0 then out.frame = self.names.frame_words[card.frame] or card.frame end
+    if card.tags then out.tags = card.tags end
+    out.trap_threshold, out.notes = self.trap_points[id], self.card_notes[id]
+    out.effect = self.effect_text[id] or self.card_effects[id] -- as the file wrote it, until the screen changes it
     return out
 end
 

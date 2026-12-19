@@ -325,7 +325,8 @@ static void add_value(lua_State *L, JsonText *out, int index, const char *field)
             lua_pop(L, 1);
         }
         JsonText_Add(out, "]");
-    } else luaL_error(L, "a card's \"%s\" is a number, a text or a list of them", field);
+    } else if (lua_isboolean(L, index) && !lua_toboolean(L, index)) JsonText_Add(out, "null"); /* as push_json gives one */
+    else luaL_error(L, "a card's \"%s\" is a number, a text or a list of them", field);
 }
 
 /* --- yfm.project -------------------------------------------------------- */
