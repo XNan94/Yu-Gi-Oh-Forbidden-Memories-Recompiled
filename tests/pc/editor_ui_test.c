@@ -126,9 +126,10 @@ int CardArt_FromImage(const char *path, unsigned char *record, char *why, size_t
 {
     art_calls++;
     snprintf(last_path, sizeof(last_path), "%s", path);
-    (void)why;
-    (void)why_size;
-    if (strstr(path, "missing") != NULL) return 0;
+    if (strstr(path, "missing") != NULL) {
+        snprintf(why, why_size, "%s is not a PNG it could read", path); /* as art.c says it */
+        return 0;
+    }
     fill_record(record);
     return 1;
 }
@@ -360,6 +361,24 @@ static void case_paths(void)
     assert(global_is_true("ok") && ends_with(last_path, "/mods/y/images/5.png"));
     assert(art_calls == 2); /* another folder, another picture */
 
+    /* Why a PNG is not drawn, in words that fit a phone: none of the path. */
+    {
+        char there[1024];
+        FILE *file;
+        run("ok, why = yfm.ui.picture(0, 0, 10, 10, 'images/missing.png')");
+        assert(global_is_nil("ok") && strcmp(global_text("why"), "no such file in the mod") == 0);
+        assert(Paths_User(there, sizeof(there), "mods/y/images/missing-sense.png") == 0);
+        file = fopen(there, "wb");
+        assert(file && fclose(file) == 0);
+        run("ok, why = yfm.ui.picture(0, 0, 10, 10, 'images/missing-sense.png')");
+        assert(global_is_nil("ok") && strcmp(global_text("why"), "not a PNG the game can read") == 0);
+        remove(there);
+        art_calls = 2;
+        run("yfm.ui.folder()");
+        run("yfm.ui.folder('y')");
+        run("ok = yfm.ui.picture(0, 0, 10, 10, 'images/5.png')");
+        art_calls = 2;
+    }
     /* The name said again keeps what was read; a name that is a path is no mod. */
     run("yfm.ui.folder('y')");
     run("ok = yfm.ui.picture(0, 0, 10, 10, 'images/5.png')");

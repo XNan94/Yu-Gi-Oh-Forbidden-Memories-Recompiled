@@ -91,6 +91,7 @@ static void read_picture(EditorUi *ui, EditorUiPicture *slot)
     unsigned char record[CARD_ART_RECORD];
     const char *source = slot->source;
     char path[sizeof(ui->folder) + sizeof(slot->source) + 1];
+    char told[1300];
     int card = *source != '\0' && strlen(source) < 6; /* no more digits than an int holds */
     for (const char *at = source; *at; at++)
         if (*at < '0' || *at > '9') card = 0;
@@ -109,8 +110,11 @@ static void read_picture(EditorUi *ui, EditorUiPicture *slot)
             snprintf(slot->why, sizeof(slot->why), "no mod's folder to find it in");
             return;
         }
-        if (!(slot->see_through ? CardArt_FromImageSeeThrough : CardArt_FromImage)(path, record, slot->why, sizeof(slot->why))) {
-            if (!slot->why[0]) snprintf(slot->why, sizeof(slot->why), "not a picture the game can read");
+        if (!(slot->see_through ? CardArt_FromImageSeeThrough : CardArt_FromImage)(path, record, told, sizeof(told))) {
+            /* Its own words name the whole path, for the log: on a phone nothing else of them would fit. */
+            FILE *file = fopen(path, "rb");
+            if (file) fclose(file);
+            snprintf(slot->why, sizeof(slot->why), "%s", file ? "not a PNG the game can read" : "no such file in the mod");
             return;
         }
     }
