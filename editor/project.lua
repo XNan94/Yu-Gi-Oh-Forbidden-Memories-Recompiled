@@ -3250,11 +3250,27 @@ function Project:add_duelist(base, id, name, replace)
     end)
 end
 
--- What Save writes of a pool: the shortest edit that, applied over its base, deals what the screen shows, or nil when
--- they are the same.
+-- The cards of a pool its author edited, {card = true}: on the screen, and in the opponent's own entries unless the
+-- pool was put back as the disc has it.
+function Project:touched_cards(opponent, pool)
+    local state, out = self:pool_state(opponent, pool), {}
+    if state.from == state.file then
+        for _, each in ipairs(self:entries_of(TABLE_OF[pool], opponent)) do
+            for _, edit in ipairs(each.own and each.entry.pools[pool] or {}) do
+                for card in pairs(edit) do if math.type(card) == "integer" then out[card] = true end end
+            end
+        end
+    end
+    for card in pairs(state.listed) do out[card] = true end
+    return out
+end
+
+-- What Save writes of a pool: the author's own edit, or the shortest one, that, applied over its base, deals what the
+-- screen shows, or nil when they are the same.
 function Project:drop_edit(opponent, pool)
     local base = self:file_pool(opponent, pool, true)
-    local edit, replace = self.pools.edit_for(base, self:shown_pool(opponent, pool), pool == "deck")
+    local edit, replace = self.pools.edit_for(base, self:shown_pool(opponent, pool), pool == "deck",
+                                              self:touched_cards(opponent, pool))
     if edit and replace then edit.replace = true end
     return edit
 end

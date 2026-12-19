@@ -187,6 +187,21 @@ local function drops_tests()
     assert(p:pool_changed(1, "pow") and p:opponent_changed(1) and p:unsaved(), "a change, unsaved")
     local edit = p:drop_edit(1, "pow")
     assert(edit and edit[2] == 500 and not edit.replace, "the shortest edit lists the card")
+    -- What Save writes names the cards the author edited and no other, though card 1 alone would do as well.
+    local function only(project, want, text)
+        local now = project:drop_edit(1, "pow")
+        for card, weight in pairs(want) do assert(now[card] == weight, text .. ": card " .. card) end
+        for card in pairs(now) do assert(want[card], text .. ": " .. tostring(card) .. " was not asked for") end
+    end
+    only(p, {[2] = 500}, "one card edited")
+    local again = pooled({drops = {["Simon Muran"] = {pow = {["2"] = 500}}}})
+    again:set_weight(1, "pow", 3, 20)
+    only(again, {[2] = again:pool(1, "pow")[2], [3] = 20}, "a card added to a mod that has one")
+    again:reset_pool(1, "pow")
+    again:set_weight(1, "pow", 3, 20)
+    only(again, {[3] = 20}, "a card added after the pool was put back")
+    again:take_out(1, "pow", 3)
+    assert(again:drop_edit(1, "pow") == nil, "a card added and taken out leaves nothing to write")
 
     p:take_out(1, "pow", 1)
     assert(p:pool(1, "pow")[1] == nil, "a card taken out")
