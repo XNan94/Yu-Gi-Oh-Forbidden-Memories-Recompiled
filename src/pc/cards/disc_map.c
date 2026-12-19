@@ -18,11 +18,11 @@ static int read_tables(void)
     unsigned size;
     if (read_state) return read_state > 0;
     read_state = -1;
-    if (Memories_DiscFileInfo(DISC_MAP_WA_PATH, &lba, &size) != 0 || lba < 0 ||
+    if (Memories_DiscOriginalFileInfo(DISC_MAP_WA_PATH, &lba, &size) != 0 || lba < 0 ||
         size < (unsigned)(DISC_MAP_AFTER + SECTORS) * 2048u)
         return 0;
     for (i = 0; i < DISC_MAP_PACKAGES; i++) {
-        if (Memories_DiscReadSectors(lba + sectors[i], SECTORS, block) != SECTORS) return 0;
+        if (Memories_DiscReadOriginal(lba + sectors[i], SECTORS, block) != SECTORS) return 0;
         if ((block[0] | block[1] << 8 | block[2] << 16 | (unsigned)block[3] << 24) != DISC_MAP_IDENTIFIER) return 0;
         memcpy(tables[i], block + DISC_MAP_TABLE, DISC_MAP_BYTES);
     }

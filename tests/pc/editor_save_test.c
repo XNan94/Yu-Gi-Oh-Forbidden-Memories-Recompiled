@@ -106,6 +106,9 @@ static void ritual_record(int at, int ritual, int t1, int t2, int t3, int result
         ritual_block[word + 1] = (unsigned char)((value[i] >> 8) & 0xFF);
     }
 }
+/* The campaign map (disc_map.c) is read from the image itself: this test has none. */
+int Memories_DiscOriginalFileInfo(const char *path, int *lba, unsigned *size) { (void)path; (void)lba; (void)size; return -1; }
+int Memories_DiscReadOriginal(int lba, int sectors, void *out) { (void)lba; (void)sectors; (void)out; return 0; }
 int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
 {
     if (strstr(path, "FUSION"))

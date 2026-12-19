@@ -653,12 +653,12 @@ int main(void)
         JsonText_Free(&out);
     }
     {
-        static const ModProjectMember edits[] = { { "limits", "{\"stats\": 5}" }, { "chest_overflow", NULL }, { "trap_thresholds", "{\"681\": 1}" }, { "starter", "[]" }, { "guardian_stars", "5" }, { "packs", "[1]" }, { "tower", "{\"floors\": []}" } };
+        static const ModProjectMember edits[] = { { "limits", "{\"stats\": 5}" }, { "chest_overflow", NULL }, { "trap_thresholds", "{\"681\": 1}" }, { "starter", "[]" }, { "guardian_stars", "5" }, { "packs", "[1]" }, { "tower", "{\"floors\": []}" }, { "data", "[7]" } };
         static const ModProjectMember wrong[] = { { "cards", "[]" } }, twice[] = { { "limits", "1" }, { "limits", "2" } }, bad[] = { { "limits", "{" } };
         const struct { const ModProjectMember *members; int count; } refused[] = { { wrong, 1 }, { twice, 2 }, { bad, 1 } };
         const char *want = "{\n    \"id\": \"m\",\n    \"limits\": {\n        \"stats\": 5\n    },\n"
-            "    \"limits\": {\n        \"b\": 2\n    },\n    \"trap_thresholds\": {\n        \"681\": 1\n    },\n    \"starter\": [],\n    \"guardian_stars\": 5,\n    \"packs\": [1],\n    \"tower\": {\n        \"floors\": []\n    }\n}\n";
-        ModProject project = { .id = "m", .members = edits, .member_count = 7 };
+            "    \"limits\": {\n        \"b\": 2\n    },\n    \"trap_thresholds\": {\n        \"681\": 1\n    },\n    \"starter\": [],\n    \"guardian_stars\": 5,\n    \"packs\": [1],\n    \"tower\": {\n        \"floors\": []\n    },\n    \"data\": [7]\n}\n";
+        ModProject project = { .id = "m", .members = edits, .member_count = 8 };
         JsonText out = {0};
         char why[256] = "";
         size_t i;

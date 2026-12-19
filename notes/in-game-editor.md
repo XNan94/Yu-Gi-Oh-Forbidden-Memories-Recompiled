@@ -53,6 +53,12 @@ each opens what the other saved.
   left out and says so; a wrong deck, field or number is told of too. Another name starts the climbs of its players over: a
   save knows the tower by it. The music, the stories, an unlock with conditions and the duelists a win unlocks are kept, and
   not changed here (`"tower"`, `editor/tower_rules.lua`).
+- **Map**: the campaign map's sixteen places. A place has what Confirm does, its four arrows (where each leads, the direction that
+  takes it, when it is open by a story flag, its picture, its place on the screen and the frames of the move), the camera's
+  numbers and, in the town, where the Millennium Puzzle stands. **As on the disc** puts one back. What the game would stumble on
+  is said over the lines. It is written as the FM Editor writes it, patches of the disc's table in both overworld packages
+  (`"data"`, `editor/map_rules.lua`), so a mod opens in both; the rest of `"data"` is kept. What it is compared with is the disc
+  itself, not the map in play (`src/pc/cards/disc_map.c`). The map's pictures are the FM Editor's still.
 - **Stars**: the Guardian Stars. **All of them** has the default bonus, whether the disc's two cycles are kept, and what happens at
   a summon. A star has its name and the bonus it gets attacking each of the others, typed for both ways at once or for one;
   **New star** makes 11 to 15, and the lists of a card's stars have them by their names. Their icons are kept, and not
@@ -392,6 +398,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | `editor/starter.lua`, `editor/starters.lua` | the starter decks and pools: the screen, and their rules |
 | `editor/packs.lua`, `editor/pack_rules.lua` | the card packs: the screen, and their rules |
 | `editor/tower.lua`, `editor/tower_rules.lua` | the tower: the screen, and its rules |
+| `editor/map.lua`, `editor/map_rules.lua` | the campaign map: the screen, and its rules |
 | `editor/stars.lua`, `editor/star_rules.lua` | the Guardian Stars: the screen, and their rules |
 | `editor/values.lua`, `editor/numbers.lua` | the game's numbers: the screen, and where each is in `mod.json` |
 | `editor/widgets.lua` | buttons, lists and text fields |

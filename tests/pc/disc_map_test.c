@@ -15,7 +15,7 @@ static unsigned char blocks[2][SECTORS * 2048];
 static int disc_ok = 1, reads, refused = -1;
 static unsigned file_size = (unsigned)(DISC_MAP_AFTER + SECTORS) * 2048u;
 
-int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
+int Memories_DiscOriginalFileInfo(const char *path, int *lba, unsigned *size)
 {
     assert(strcmp(path, DISC_MAP_WA_PATH) == 0);
     *lba = FAKE_LBA;
@@ -23,7 +23,7 @@ int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
     return disc_ok ? 0 : -1;
 }
 
-int Memories_DiscReadSectors(int lba, int sectors, void *out)
+int Memories_DiscReadOriginal(int lba, int sectors, void *out)
 {
     int which = lba == FAKE_LBA + DISC_MAP_AFTER;
     assert((which || lba == FAKE_LBA + DISC_MAP_BEFORE) && sectors == SECTORS);

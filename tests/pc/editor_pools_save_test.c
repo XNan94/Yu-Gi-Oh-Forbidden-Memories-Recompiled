@@ -102,6 +102,9 @@ int Cards_BaseId(int id) { return id; }
 int Cards_EffectId(int id) { return id; }
 
 /* No disc table this test uses: no fusion, no equip, no ritual. */
+/* The campaign map (disc_map.c) is read from the image itself: this test has none. */
+int Memories_DiscOriginalFileInfo(const char *path, int *lba, unsigned *size) { (void)path; (void)lba; (void)size; return -1; }
+int Memories_DiscReadOriginal(int lba, int sectors, void *out) { (void)lba; (void)sectors; (void)out; return 0; }
 int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
 {
     (void)path, (void)lba, (void)size;

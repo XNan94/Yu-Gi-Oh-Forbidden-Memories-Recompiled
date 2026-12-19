@@ -258,8 +258,8 @@ function Map.reset(project, disc, index)
     places[index] = places_of(disc.before)[index]
     Map.put(project, disc, places)
 end
-function Map.changed(project, disc, index)
-    local places = (Map.read(project, disc))
+function Map.changed(project, disc, index, places)
+    places = places or (Map.read(project, disc))
     return places[index] ~= nil and not same(places[index], places_of(disc.before)[index])
 end
 

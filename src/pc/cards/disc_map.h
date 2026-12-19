@@ -3,8 +3,9 @@
 /* The disc's own campaign map, whatever the mods of this run change: the
  * table of sixteen places (src/overlays/overworld/location_table.c) as each
  * of the two overworld packages of WA_MRG has it, before and after the coup.
- * A mod changes it by "data" patches over these bytes, so what the editor
- * compares them with is the disc, not the map in play. */
+ * A mod changes it by "data" patches over these bytes, and the one being
+ * edited may be on: read from the disc image itself (disc.h
+ * Memories_DiscReadOriginal), not as the game reads it. */
 #define DISC_MAP_WA_PATH "\\DATA\\WA_MRG.MRG;1"
 #define DISC_MAP_PACKAGES 2
 #define DISC_MAP_BEFORE 8153     /* the package's first sector, before the coup */
