@@ -213,6 +213,44 @@ do
     assert(#p:effects_for(1) == 0, "an equip has its own rules")
 end
 
+-- A trap's highest ATK and the modder's notes.
+do
+    local names = setmetatable({attack_traps = {[4] = 500}, trap_type = 20}, {__index = Names})
+    local null = function() return setmetatable({replace = 4, trap_threshold = false}, {__null = {trap_threshold = true}, __order = {"replace", "trap_threshold"}}) end
+    local function trap(...) return Project.new(game, names, "mods/x", "x", {cards = {...}}) end
+    local p = trap()
+    assert(p:is_attack_trap(4) and p:trap_default(4) == 500 and p:trap_of(4) == nil, "the disc's")
+    assert(not p:is_attack_trap(1) and p:trap_default(1) == nil, "a monster has none")
+    for key, value in pairs({["Dark Hole"] = 800, ["4"] = 800}) do
+        local all = Project.new(game, names, "mods/x", "x", {trap_thresholds = {[key] = value}})
+        assert(all:trap_default(4) == 800 and all:trap_of(4) == nil, "the mod's for every one: " .. key)
+    end
+    assert(Project.new(game, names, "mods/x", "x", {trap_thresholds = {["4"] = 65536}}):trap_default(4) == 500, "past the most")
+    for _, points in ipairs({0, 1800, 65535, 65536, -1, "800"}) do
+        local q = trap({replace = 4, trap_threshold = points})
+        local good = math.type(points) == "integer" and points >= 0 and points < 65536
+        assert(q:trap_of(4) == (good and points or nil), "read: " .. tostring(points))
+        assert(q:is_changed(4) and not q:unsaved(), "the mod's change of the card: " .. tostring(points))
+        q:set(4, "name", "Other")
+        assert(q:fields(4).trap_threshold == points and q:is_changed(4), "kept as it was: " .. tostring(points))
+    end
+    local nulled = trap({replace = 4, trap_threshold = 900}, null())
+    assert(nulled:trap_of(4) == nil and nulled:fields(4).trap_threshold == false, "a null is kept, and is none")
+    assert(trap({replace = 4, trap_threshold = 900}, {replace = 4, trap_threshold = "x"}):trap_of(4) == 900, "a refused one takes none away")
+    p:set(4, "trap_threshold", 99999)
+    assert(p:trap_of(4) == 65535 and p:unsaved(), "held at the most")
+    p:set(4, "trap_threshold", nil)
+    assert(p:trap_of(4) == nil and not p:unsaved() and not p:is_changed(4), "left out again")
+    local n = trap({replace = 2, notes = "one"}, {replace = 2, notes = "two\nthree"}, {replace = 4, trap_threshold = 5, notes = "x"})
+    assert(n:notes(2) == "one\ntwo\nthree" and not n:is_changed(2) and not n:unsaved(), "all of them, and no change of the card")
+    n:set(2, "attack", 10)
+    assert(n:fields(2).notes == "one\ntwo\nthree", "kept beside a change")
+    n:reset(4)
+    assert(n:notes(4) == "x" and n:trap_of(4) == nil and n:fields(4).notes == "x" and n:unsaved(), "as on the disc, but for the notes")
+    n:set(4, "notes", " \n")
+    assert(n:notes(4) == "" and next(n:fields(4)) == nil, "emptied, they are none")
+end
+
 -- --- drops ----------------------------------------------------------------
 
 -- The disc's decks have the 16 cards a deck test needs to stay over the game's 14, but Jono's has 10 only.

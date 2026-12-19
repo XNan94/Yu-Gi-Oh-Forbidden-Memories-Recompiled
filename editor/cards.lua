@@ -3,7 +3,7 @@ return function(app)
     local ui, w, names = app.ui, app.w, app.names
     local Text = ui.include("card_text.lua")
     local search, rows, row = "", {}, 1
-    local choosing = nil  -- the field whose value is being picked from a list, or the pane open: "more", "description"
+    local choosing = nil  -- the field whose value is being picked from a list, or the pane open: "more", "description", "notes"
     local typed = {}      -- a field as it is being typed, which may not be a value yet (an empty name)
     local screen = {}
 
@@ -43,7 +43,7 @@ return function(app)
 
     function screen.back()
         if not choosing then return false end
-        choosing, typed = choosing == "description" and "more" or CHOICES[choosing] and CHOICES[choosing].pane, {}
+        choosing, typed = (choosing == "description" or choosing == "notes") and "more" or CHOICES[choosing] and CHOICES[choosing].pane, {}
         return true
     end
 
@@ -72,25 +72,39 @@ return function(app)
         w:list("choices", x, y, width, height - w.row - 8 * ui.unit, count, name, at)
     end
 
-    -- The card's text, in the lines the game breaks it in. Written in with a finger's keyboard up, it has all the room
-    -- above that, the button and the count at its left: at the right edge the phone's own bar may lie over them.
-    local function draw_text(x, y, width, height, window, card)
-        local u, lines = ui.unit, #Text.lines(card.description)
+    -- A pane to write several lines in. With a finger's keyboard up the field has all the room above that, the button and the
+    -- count at its left: at the right edge the phone's own bar may lie over them.
+    local function draw_writing(x, y, width, height, window, key, text, lines, said, short, color)
+        local u = ui.unit
         local button = ui.text_width("Done") + 24 * u
-        local color = lines > Text.LINES and app.colors.text or app.colors.muted
         if app.writing then
             w:button("text_done", x, y, button, "Done")
-            w:label(x, y + w.row + 8 * u, button, lines .. " of " .. Text.LINES, color)
-            w:area("description", x + button + 8 * u, y, width - button - 8 * u,
-                   math.max(app.above_keyboard(window) - y, 28 * u), card.description, Text.lines)
+            w:label(x, y + w.row + 8 * u, button, short, color)
+            w:area(key, x + button + 8 * u, y, width - button - 8 * u, math.max(app.above_keyboard(window) - y, 28 * u), text, lines)
             return
         end
         w:button("text_done", x + width - button, y, button, "Done")
-        local said = string.format("Text: %d of %d lines", lines, Text.LINES)
-        if lines > Text.LINES then said = said .. ", the card shows " .. Text.LINES end
         w:label(x, y, width - button, said, color)
         y, height = y + w.row + 8 * u, height - w.row - 8 * u
-        w:area("description", x, y, width, math.min(height, (Text.LINES + 1) * 20 * u + 8 * u), card.description, Text.lines)
+        w:area(key, x, y, width, math.min(height, (Text.LINES + 1) * 20 * u + 8 * u), text, lines)
+    end
+
+    -- The card's text, in the lines the game breaks it in.
+    local function draw_text(x, y, width, height, window, card)
+        local lines = #Text.lines(card.description)
+        local said = string.format("Text: %d of %d lines", lines, Text.LINES)
+        if lines > Text.LINES then said = said .. ", the card shows " .. Text.LINES end
+        draw_writing(x, y, width, height, window, "description", card.description, function(text) return Text.lines(text) end, said,
+                     lines .. " of " .. Text.LINES, lines > Text.LINES and app.colors.text or app.colors.muted)
+    end
+
+    -- The modder's notes on it, broken by the field's width: while writing, the button stands beside it.
+    local function draw_notes(x, y, width, height, window, id)
+        local room = width - (app.writing and ui.text_width("Done") + 32 * ui.unit or 0) - 16 * ui.unit
+        local space = ui.text_width("a a") - ui.text_width("aa")
+        draw_writing(x, y, width, height, window, "notes", app.project:notes(id),
+                     function(text) return Text.lines(text, room, ui.text_width, space) end,
+                     "Notes: yours, the game does not show them", "Notes", app.colors.muted)
     end
 
     -- The lines of a card: `add(line, field, choice, g)` gives them, each a function that draws it at the y it is given.
@@ -98,7 +112,7 @@ return function(app)
     local function draw_lines(x, y, width, card, add)
         local u = ui.unit
         local gap = math.max(6 * u, 2)
-        local half, tag = (width - 2 * gap) // 2, ui.text_width("Attribute") + 8 * u
+        local half, tag = (width - 2 * gap) // 2, math.max(ui.text_width("Attribute"), ui.text_width("Password")) + 8 * u
         local focused, first, lines = w:focused(), 1, {}
         local function line(keys, draw)
             lines[#lines + 1] = draw
@@ -146,8 +160,11 @@ return function(app)
                 field(y, 1, "tags", "Tags", {max = 200, placeholder = "god, hero"}, project.tags_text(card.tags))
             end)
             line({}, function(y)
+                local at, notes = x + g.half + 2 * g.gap, project:notes(id):gsub("%s+", " ")
                 w:label(x, y, g.tag, "Text", app.colors.muted)
-                w:button("text", x + g.tag, y, width - g.tag, (card.description:gsub("%s+", " ")))
+                w:button("text", x + g.tag, y, g.half - g.tag, (card.description:gsub("%s+", " ")))
+                w:label(at, y, g.tag, "Notes", app.colors.muted)
+                w:button("write_notes", at + g.tag, y, g.half - g.tag, notes ~= "" and notes or "None")
             end)
         end)
     end
@@ -188,6 +205,13 @@ return function(app)
                              plays and plays.type == card.type and effect_name(effect) or "None: pick the card it plays as")
                 end)
             end
+            if app.project:is_attack_trap(id) then
+                line({trap_threshold = true}, function(y)
+                    local points = app.project:trap_of(id)
+                    field(y, 0, "trap_threshold", "Stops to", {digits = true, max = 5,
+                          placeholder = app.project:trap_default(app.project:effect_of(id)) .. " ATK"}, points and tostring(points) or "")
+                end)
+            end
         end)
     end
 
@@ -206,6 +230,8 @@ return function(app)
         local card, x = app.project:card(id), left + 2 * gap
         if choosing == "description" then
             draw_text(x, top, width - x - gap, height - top - gap, height, card)
+        elseif choosing == "notes" then
+            draw_notes(x, top, width - x - gap, height - top - gap, height, id)
         elseif choosing == "more" then
             draw_more(x, top, width - x - gap, id, card)
         elseif choosing then
@@ -235,6 +261,14 @@ return function(app)
         elseif key == "text" then
             choosing = "description"
             w:focus("description")
+        elseif key == "write_notes" then
+            choosing = "notes"
+            w:focus("notes")
+        elseif key == "notes" then
+            app.project:set(id, key, action.text)
+        elseif key == "trap_threshold" then
+            app.project:set(id, key, math.tointeger(tonumber(action.text)))
+            typed[key] = action.kind == "change" and action.text or nil
         elseif key == "description" then
             -- An emptied text is the disc's: the game shows that for a card with none.
             local text = action.kind == "done" and action.text == "" and app.project:disc(id).description or action.text

@@ -1785,6 +1785,65 @@ check("39. the card a Magic, Trap or Ritual card plays as is picked from the dis
     assert(next(saved[2].cards[20]) == nil, "as on the disc, none is written")
 end)
 
+check("40. notes are written in their own pane, and are no change of the card", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        press("Password, frame, text")
+        press("None")
+        type("The main boss card, not done yet: its drops, its deck and its ritual")
+        key("enter")
+        type("Later")
+        assert(has("Later"), touch .. ": on a line of its own")
+        local line = starts("The main boss card")
+        assert(line.x + ui.text_width(line.text) <= 1280 and #line.text > 20, touch .. ": broken by the pane's width: " .. line.text)
+        if touch > 0 then assert(has("Done").x < line.x, "the button beside it") end
+        press("Done")
+        assert(has("Tags") and starts("The main boss"), touch .. ": back in the pane")
+        press(starts("The main boss").text)
+        key("escape")
+        assert(has("Done") and not has("Tags"), touch .. ": Escape leaves the field")
+        key("escape")
+        assert(has("Tags") and has("Done"), touch .. ": then the notes, for the pane before")
+        press("Done")
+        assert(not has("changed"), touch .. ": the card is the disc's")
+        press("Save")
+        assert(saved[1].cards[1].notes == "The main boss card, not done yet: its drops, its deck and its ritual\nLater", touch .. ": saved")
+    end
+    ui.touch = 0
+end)
+
+check("41. a trap that destroys an attacker has the highest ATK it stops", function()
+    local names = dofile(folder .. "names.lua")
+    local count = cards.count
+    cards.count, card_types[681], card_types[4] = 722, names.trap_type, names.trap_type
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        press("004  Card 4")
+        assert(has("Effect") and not has("Stops to"), touch .. ": another trap has none")
+        press("Search a name or number")
+        type("681")
+        key("enter")
+        press("681  Card 681")
+        press("500 ATK")
+        type("1800")
+        assert((has("1800").middle == has("681").middle) == (touch > 0), touch .. ": as it is typed, above a finger's keyboard")
+        key("enter")
+        press("Save")
+        assert(saved[1].cards[681].trap_threshold == 1800, touch .. ": saved")
+        press("1800")
+        key("backspace")
+        key("enter")
+        assert(has("500 ATK"), touch .. ": emptied, the disc's")
+        press("Save")
+        assert(next(saved[2].cards[681]) == nil, touch .. ": and nothing is written")
+    end
+    ui.touch, cards.count, card_types[681], card_types[4] = 0, count, nil, names.equip_type
+end)
+
 for _, c in ipairs(checks) do
     local ok, why = pcall(c.f)
     if not ok then error(c.name .. ": " .. tostring(why), 0) end

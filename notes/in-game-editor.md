@@ -17,8 +17,10 @@ each opens what the other saved.
   DEF, level, attribute, guardian stars and type. ATK and DEF go in tens, up to 5110, which is what the disc's records
   hold. **As on the disc** takes the mod's changes to that card away.
   A Magic, Trap or Ritual card has an **Effect** too: the card of the disc it plays as, picked from those of its type.
+  One that destroys an attacker (House of Adhesive Tape to Widespread Ruin) has **Stops to**: the highest ATK it stops,
+  empty for what every trap of that effect stops.
 - **Password, frame, text**, on the card: what the Password screen asks for the card and what it costs, the card's frame,
-  its tags and its text. The
+  its tags, its text and your notes on it, which the game does not show and **As on the disc** leaves alone. The
   password is up to eight digits (empty: none), the price 0 to 999999 starchips. Of two cards with one password the game
   gives the lower number, and the pane says so. They are the mod's `"passwords"` table, read as the game reads it: a password
   in the card's own `"cards"` entry, then `"all"`, then the card's entries there. Save writes only what you changed there; one put back to what `"all"` or the disc
