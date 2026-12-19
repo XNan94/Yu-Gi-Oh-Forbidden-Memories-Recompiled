@@ -5,6 +5,7 @@
  *
  *     memories_editor_save_test tests/pc/editor_save_test.c ... editor/   (the folder of the Lua) */
 #include "pc/compat/fs.h" /* mkdir takes a mode on POSIX and not on Windows */
+#include "pc/cards/cards.h" /* CardDiscFacts, CARD_PASSWORD_NONE */
 #include "pc/cards/disc_equips.h"
 #include "pc/cards/disc_fusions.h"
 #include "pc/mods/json.h"
@@ -50,10 +51,6 @@ int Cards_DiscDescriptionUtf8(int id, char *out, size_t size)
 /* This test's equip card: the only card the disc stub below has as an equip. */
 #define EQUIP_CARD 4
 
-typedef struct CardDiscFacts {
-    int attack, defense, level, type, attribute, star1, star2;
-} CardDiscFacts;
-
 int Cards_DiscFacts(int id, CardDiscFacts *facts)
 {
     if (id < 1 || id > CARDS) return 0;
@@ -63,6 +60,21 @@ int Cards_DiscFacts(int id, CardDiscFacts *facts)
      * card the disc types Ritual (tables.c read_rituals). 10 and 20 also have a ritual record. */
     if (id == 5 || id == 10 || id == 11 || id == 12 || id == 20) facts->type = 22;
     else facts->type = id == EQUIP_CARD ? 23 : 1; /* an equip card (names.lua equip_type), or a monster */
+    return 1;
+}
+
+/* The disc's password and price table, as password_data.c reads it: card N's password is the
+ * eight digits of 10000000 + N (a leading zero too), packed BCD as the disc's table keeps it, and
+ * every tenth card has none; its price is N * 3. Nothing past the disc's cards. */
+int CardPassword_DiscValues(int id, unsigned *password, unsigned *price)
+{
+    unsigned number, at;
+    if (id < 1 || id > CARDS) return 0;
+    *price = (unsigned)id * 3;
+    *password = 0xFFFFFFFEu; /* CARD_PASSWORD_NONE */
+    if (id % 10 == 0) return 1;
+    *password = 0; /* a nibble a digit, as the disc has it */
+    for (number = 10000000u + (unsigned)id, at = 0; number > 0; number /= 10, at += 4) *password |= number % 10 << at;
     return 1;
 }
 
@@ -546,8 +558,9 @@ int main(int argc, char **argv)
 {
     char path[4096], mods[4096], folder[4096], script[8192], fusion_script[8192], nulls_script[8192];
     char ritual_script[8192], own_script[8192], gate_script[8192], after_script[16384], strict_script[16384];
-    char strict2_script[16384], duplicate_script[16384];
+    char strict2_script[16384], duplicate_script[16384], password_script[16384];
     char gate_folder[4096], gate_path[4096];
+    char password_folder[4096], password_path[4096];
     char fusion_folder[4096], fusion_path[4096];
     char null_folder[4096], null_path[4096];
     char deck_folder[4096], deck_path[4096], *deck_before;
@@ -582,6 +595,8 @@ int main(int argc, char **argv)
     snprintf(one_path, sizeof one_path, "%.4000s/mod.json", one_folder);
     snprintf(gate_folder, sizeof gate_folder, "%.4000s/gate-mod", mods);
     snprintf(gate_path, sizeof gate_path, "%.4000s/mod.json", gate_folder);
+    snprintf(password_folder, sizeof password_folder, "%.4000s/password-mod", mods);
+    snprintf(password_path, sizeof password_path, "%.4000s/mod.json", password_folder);
     remove(path); /* each run starts from the mod.json written below */
     remove(fusion_path);
     remove(null_path);
@@ -591,6 +606,7 @@ int main(int argc, char **argv)
     remove(strict_path);
     remove(one_path);
     remove(gate_path);
+    remove(password_path);
     mkdir(getenv("MEMORIES_USER_DIR") ? getenv("MEMORIES_USER_DIR") : "", 0777);
     mkdir(mods, 0777);
     mkdir(folder, 0777);
@@ -602,6 +618,7 @@ int main(int argc, char **argv)
     mkdir(strict_folder, 0777);
     mkdir(one_folder, 0777);
     mkdir(gate_folder, 0777);
+    mkdir(password_folder, 0777);
 
     /* The disc's ritual table: card 10 takes 1, 2, 3 and makes 4; card 20 takes 1, 2, 3 and makes
      * 9. A record naming no tribute (0) is no rule: the reader drops it, as the game never
@@ -675,6 +692,23 @@ int main(int argc, char **argv)
                "    \"name\": \"One\",\n"
                "    \"rituals\": [{\"card\": 10, \"tributes\": [2, 3], \"result\": 5}]\n"
                "}\n");
+    /* A card's password and price, as yfm.cards.disc gives them: the disc's table, card N's password
+     * the eight digits of 10000000 + N (none every tenth), its price N * 3. */
+    {
+        lua_State *L = luaL_newstate();
+        luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_setglobal(L, "yfm");
+        EditorData_Install(L);
+        if (luaL_dostring(L, "local card = yfm.cards.disc(1)\n"
+                             "assert(card.password == '10000001' and card.price == 3, 'card 1: ' .. tostring(card.password))\n"
+                             "local none = yfm.cards.disc(10)\n"
+                             "assert(none.password == '' and none.price == 30, 'card 10 has none: ' .. tostring(none.password))\n"
+                             "assert(yfm.cards.disc(1000) == nil, 'past the disc there is nothing')\n") != LUA_OK)
+            fail("a card's password and price", lua_tostring(L, -1));
+        lua_close(L);
+    }
 
     /* The gate script's file, in a folder of its own (it saves into it): a declared setting, and
      * three hand-written entries of 11 under a "setting"/"value" -- a gate the game reads as one
@@ -1309,13 +1343,13 @@ int main(int argc, char **argv)
                       "local deep, value = {}, 1\n"
                       "for i = 1, 20 do deep, value = {deep}, {value} end\n"
                       "local ok_deep, why_deep = yfm.project.save('one-mod', 'Deep', {}, {}, {}, {}, {{card = 10, tributes = {deep, 7},\n"
-                      "    result = 4}}, {}, nil)\n"
+                      "    result = 4}}, {}, nil, nil)\n"
                       "assert(ok_deep, 'the deep value is written: ' .. tostring(why_deep))\n"
                       "assert(yfm.project.read('one-mod'), 'and the file is read')\n"
                       "local too, node = {}, 1\n"
                       "for i = 1, 500 do too, node = {too}, {node} end\n"
                       "local ok, why = pcall(yfm.project.save, 'one-mod', 'Deep', {}, {}, {}, {},\n"
-                      "    {{card = 10, tributes = {too, 7}, result = 4}}, {}, nil)\n"
+                      "    {{card = 10, tributes = {too, 7}, result = 4}}, {}, nil, nil)\n"
                       "assert(not ok and tostring(why):find('nested too deeply'), 'a value nested past the limit is an error: ' .. tostring(why))\n") != LUA_OK)
         fail("a deeply nested ritual value", lua_tostring(L, -1));
     lua_close(L);
@@ -2558,11 +2592,11 @@ int main(int argc, char **argv)
     EditorData_Install(L);
     if (luaL_dostring(L, "local long = string.rep('n', 32)\n"
                          "local ok, why = pcall(yfm.project.save, 'test-mod', 'Test', {}, {}, {}, {}, {},\n"
-                         "    {{place = 1, name = long}}, nil)\n"
+                         "    {{place = 1, name = long}}, nil, nil)\n"
                          "assert(not ok and tostring(why):find('under 31 letters'), 'a name past the game\\'s is an error: ' .. tostring(why))\n"
                          "assert(yfm.project.read('test-mod').duelists[1].id == 'a', 'the failed Save wrote nothing')\n"
                          "local ok2, why2 = yfm.project.save('test-mod', 'Test', {}, {}, {}, {}, {},\n"
-                         "    {{entry = {id = 'b', copy = '2', unlock = {wins = 1}}}}, nil)\n"
+                         "    {{entry = {id = 'b', copy = '2', unlock = {wins = 1}}}}, nil, nil)\n"
                          "assert(ok2, 'the good Save after it writes: ' .. tostring(why2))\n") != LUA_OK)
         fail("a Save that fails in collect_duelists, then a good one", lua_tostring(L, -1));
     lua_close(L);
@@ -2594,14 +2628,136 @@ int main(int argc, char **argv)
     if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
     lua_pop(L, 1);
     EditorData_Install(L);
-    if (luaL_dostring(L, "local ok, why = pcall(yfm.project.save, 'one-mod', 'X', {}, {}, {}, {}, {}, {}, {author = 'Ana', description = 'a\\nb'})\n"
-                         "assert(ok, 'nine arguments are taken: ' .. tostring(why))\n"
+    if (luaL_dostring(L, "local ok, why = pcall(yfm.project.save, 'one-mod', 'X', {}, {}, {}, {}, {}, {},\n"
+                         "    {author = 'Ana', description = 'a\\nb'}, nil)\n"
+                         "assert(ok, 'ten arguments are taken: ' .. tostring(why))\n"
                          "local read = yfm.project.read('one-mod')\n"
                          "assert(read.author == 'Ana' and read.description == 'a\\nb' and read.name == 'X', 'what the mod says of itself is written')\n"
-                         "local ok2, why2 = pcall(yfm.project.save, 'one-mod', 'X', {}, {}, {}, {}, {}, {})\n"
-                         "assert(not ok2 and tostring(why2):find('save takes 9 arguments'),\n"
-                         "       'eight are an error: ' .. tostring(why2))\n") != LUA_OK)
+                         "local ok2, why2 = pcall(yfm.project.save, 'one-mod', 'X', {}, {}, {}, {}, {}, {}, {})\n"
+                         "assert(not ok2 and tostring(why2):find('save takes 10 arguments'),\n"
+                         "       'nine are an error: ' .. tostring(why2))\n") != LUA_OK)
         fail("a Save with the wrong argument count", lua_tostring(L, -1));
+    lua_close(L);
+
+    /* The cards' passwords and prices, read, changed, saved by C and read again: "all" first, then a card's own
+     * entries in the file's order, as tables.c read_passwords takes them. The disc's: 10000000 + N (none every tenth)
+     * and N * 3. */
+    write_file(password_path,
+               "{\n"
+               "    \"id\": \"password-mod\",\n"
+               "    \"name\": \"Passwords\",\n"
+               "    \"passwords\": {\n"
+               "        \"Card 1\": {\"password\": \"12345678\", \"starchips\": 50},\n"
+               "        \"all\": {\"password\": \"11111111\", \"starchips_percent\": 50},\n"
+               "        \"Card 2\": {\"password\": \"Card Number\", \"starchips\": 7},\n"
+               "        \"Card 3\": {\"password\": \"999999999\", \"starchips\": -1, \"kept\": 1},\n"
+               "        \"Card 4\": {\"password\": null, \"starchips\": \"8\", \"starchips_percent\": 10},\n"
+               "        \"5\": {\"password\": 123, \"starchips\": 100},\n"
+               "        \"Card 6\": {\"password\": \"22222222\", \"starchips\": 60},\n"
+               "        \"Card 6\": {\"password\": \"33333333\"},\n"
+               "        \"Card 7\": {\"password\": \"\"},\n"
+               "        \"No Such Card\": {\"password\": \"1\"}\n"
+               "    }\n"
+               "}\n");
+    snprintf(password_script, sizeof password_script,
+             "local folder = '%s'\n"
+             "local Project = dofile(folder .. 'project.lua')\n"
+             "local Names = dofile(folder .. 'names.lua')\n"
+             "local handed\n"
+             "local function open() return Project.new(yfm.cards, Names, 'password-mod', 'Passwords', (assert(yfm.project.read('password-mod')))) end\n"
+             "local function save(p)\n"
+             "    handed = nil\n"
+             "    assert(p:save(function(...) handed = select(10, ...) return yfm.project.save(...) end))\n"
+             "end\n"
+             "local function is(p, id, password, price, what)\n"
+             "    local card = p:card(id)\n"
+             "    assert(card.password == password and card.price == price, what .. ': ' .. card.password .. ' ' .. card.price)\n"
+             "end\n"
+             "-- The same in the project that saved and in one that reads the file again, with nothing left to save.\n"
+             "local function both(p, id, password, price, what)\n"
+             "    is(p, id, password, price, what)\n"
+             "    is(open(), id, password, price, what .. ', read again')\n"
+             "    assert(not p:unsaved(), what .. ': nothing is left to save')\n"
+             "end\n"
+             "local function entry(name) return yfm.project.read('password-mod').passwords[name] end\n"
+             "local p = open()\n"
+             "is(p, 1, '12345678', 50, 'its own entry goes after all, written before it')\n"
+             "is(p, 9, '11111111', 14, 'all: a password, and half of 27 rounded')\n"
+             "is(p, 10, '11111111', 15, 'all gives a password to a card with none')\n"
+             "is(p, 2, '00000002', 7, 'card number')\n"
+             "is(p, 3, '11111111', 5, 'what the game refuses is left out')\n"
+             "is(p, 4, '', 6, 'a null is no password; a refused price hides the percent beside it, and all s stands')\n"
+             "is(p, 5, '00000123', 100, 'a number')\n"
+             "is(p, 6, '33333333', 60, 'named twice: each of the two gives what it has')\n"
+             "is(p, 7, '', 11, 'an empty text is no password')\n"
+             "assert(not p:unsaved() and #p:password_edits() == 0, 'opening it changes nothing')\n"
+             "assert(p:set(1, 'password', '123456789') == false and p:set(1, 'password', '12a') == false, 'no password')\n"
+             "assert(p:set(1, 'password', 'card number') == false and p:set(1, 'password', 5) == false, 'nor from the screen')\n"
+             "assert(p:set(1, 'price', -1) == false and p:set(1, 'price', 1000000) == false, 'no price')\n"
+             "-- Typed and typed back: nothing to write.\n"
+             "p:set(1, 'password', '7')\n"
+             "is(p, 1, '00000007', 50, 'its zeros')\n"
+             "assert(p:unsaved(), 'a password typed')\n"
+             "p:set(1, 'password', '12345678')\n"
+             "assert(not p:unsaved(), 'and typed back')\n"
+             "-- One member of one card.\n"
+             "p:set(1, 'password', '55555555')\n"
+             "save(p)\n"
+             "assert(#handed == 1 and handed[1].card == 1 and handed[1].price == nil, 'one card, its password alone')\n"
+             "both(p, 1, '55555555', 50, 'a password')\n"
+             "is(open(), 2, '00000002', 7, 'the others stay')\n"
+             "assert(entry('Card 3').kept == 1, 'and what the editor does not know')\n"
+             "-- Back to what all gives: taken out, and an entry with nothing left goes.\n"
+             "p:set(1, 'password', '11111111')\n"
+             "save(p)\n"
+             "both(p, 1, '11111111', 50, 'as all gives it')\n"
+             "assert(entry('Card 1').password == nil and entry('Card 1').starchips == 50, 'out of its entry')\n"
+             "p:set(1, 'price', 2)\n"
+             "save(p)\n"
+             "both(p, 1, '11111111', 2, 'the price too')\n"
+             "assert(entry('Card 1') == nil, 'and the entry with it')\n"
+             "-- A card with no entry: one is made, then changed, then taken out, in the same sitting.\n"
+             "p:set(9, 'price', 0)\n"
+             "save(p)\n"
+             "both(p, 9, '11111111', 0, 'free')\n"
+             "p:set(9, 'price', 14)\n"
+             "save(p)\n"
+             "both(p, 9, '11111111', 14, 'and back')\n"
+             "assert(entry('Card 9') == nil, 'the entry made is taken out')\n"
+             "-- Named twice: the last takes the change, and the first keeps what it was not about.\n"
+             "p:set(6, 'password', '')\n"
+             "save(p)\n"
+             "both(p, 6, '', 60, 'no password, and the price of the first')\n"
+             "-- The card back as the disc has it, over what all and its own entry say.\n"
+             "p:reset(2)\n"
+             "is(p, 2, '10000002', 6, 'the disc s')\n"
+             "save(p)\n"
+             "both(p, 2, '10000002', 6, 'the disc s, written')\n"
+             "-- A mod with no passwords, and one whose passwords are no object.\n"
+             "local n = Project.new(yfm.cards, Names, 'password-new', 'New', nil)\n"
+             "n:set(7, 'price', 123)\n"
+             "save(n)\n"
+             "local made = yfm.project.read('password-new').passwords\n"
+             "assert(made['Card 7'].starchips == 123 and made['Card 7'].password == nil, 'a new mod s')\n"
+             "local l = Project.new(yfm.cards, Names, 'password-mod', 'Passwords', {passwords = setmetatable({1, 2}, {})})\n"
+             "if l:password_locked() then assert(l:set(1, 'password', '12345678') == false and not l:unsaved(), 'locked') end\n",
+             argv[1]);
+    L = luaL_newstate();
+    luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+    lua_pop(L, 1);
+    luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
+    lua_pop(L, 1);
+    luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
+    lua_pop(L, 1);
+    luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);
+    lua_pop(L, 1);
+    luaL_requiref(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);
+    lua_pop(L, 1);
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, password_script) != LUA_OK) fail("a card's password and price", lua_tostring(L, -1));
     lua_close(L);
 
     if (failures) {

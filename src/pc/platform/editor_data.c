@@ -8,6 +8,7 @@
 #include "pc/cards/disc_fusions.h"
 #include "pc/cards/disc_rituals.h"
 #include "pc/cards/disc_pools.h"
+#include "pc/cards/passwords.h"
 #include "pc/cards/tables.h"
 #include "pc/compat/fs.h"
 #include "pc/compat/posix.h" /* fsync, and a rename() that replaces, on Windows too */
@@ -37,7 +38,7 @@
 #define DUELIST_EDITS_MAX 256
 /* The arguments project_save takes from the script: folder, name, cards, drops, fusions, equips,
  * rituals, duelists. */
-#define SAVE_ARGS 9
+#define SAVE_ARGS 10
 /* duelists.c's DUELIST_NAME_MAX: the bytes the game keeps of a name, its end included. */
 #define DUELIST_NAME_BYTES 32
 /* The ritual rules one Save writes: one per ritual card the editor changed. */
@@ -59,7 +60,7 @@ static int cards_disc(lua_State *L)
     if (!Cards_DiscFacts(id, &facts) || !Cards_DiscNameUtf8(id, name, sizeof(name)) ||
         !Cards_DiscDescriptionUtf8(id, text, sizeof(text)))
         return 0;
-    lua_createtable(L, 0, 12);
+    lua_createtable(L, 0, 14);
     set_integer(L, "id", id);
     lua_pushstring(L, name);
     lua_setfield(L, -2, "name");
@@ -78,6 +79,18 @@ static int cards_disc(lua_State *L)
      * into the mod being edited. */
     set_integer(L, "base", id);
     set_integer(L, "effect", id);
+    /* The disc's password and price (the Password screen's table), not what a mod of this run makes
+     * them: the editor edits the mod, so it shows the disc. A password is eight digits, or "" for
+     * none, as the FM Editor writes it (manifest.py build_passwords). */
+    {
+        unsigned password, price;
+        char digits[9];
+        if (!CardPassword_DiscValues(id, &password, &price) || password == CARD_PASSWORD_NONE) *digits = '\0';
+        else snprintf(digits, sizeof(digits), "%08X", password);
+        lua_pushstring(L, digits);
+        lua_setfield(L, -2, "password");
+        set_integer(L, "price", (int)price);
+    }
     return 1;
 }
 
@@ -991,6 +1004,37 @@ static int collect_cards(lua_State *L)
 }
 
 
+/* The cards' passwords and prices: {card =, name = the disc's, keys = {the texts the file has it under}, password = a text,
+ * price = a number; false for one to take out, nil for one left}. Their texts stay: the list is an argument. */
+#define PASSWORD_KEYS_MAX 8
+typedef struct { ModProjectPassword *edits; const char *(*keys)[PASSWORD_KEYS_MAX + 1]; int count; } SavePasswords;
+static int collect_passwords(lua_State *L)
+{
+    SavePasswords *list = lua_touserdata(L, 1);
+    lua_Integer i, j, n = luaL_len(L, 2);
+    if (n > CARD_COUNT) return luaL_error(L, "more passwords than cards");
+    for (i = 1; i <= n; i++) {
+        ModProjectPassword *edit = &list->edits[list->count];
+        const char **keys = list->keys[list->count];
+        lua_Integer named;
+        memset(edit, 0, sizeof(*edit));
+        lua_rawgeti(L, 2, i);
+        lua_getfield(L, -1, "card"); edit->card = (int)luaL_checkinteger(L, -1);
+        lua_getfield(L, -2, "keys"); named = luaL_len(L, -1);
+        if (named > PASSWORD_KEYS_MAX) return luaL_error(L, "card %d is in \"passwords\" too many times", edit->card);
+        for (j = 1; j <= named; j++) { lua_rawgeti(L, -1, j); keys[edit->key_count++] = luaL_checkstring(L, -1); lua_pop(L, 1); }
+        lua_getfield(L, -3, "name"); keys[edit->key_count++] = luaL_checkstring(L, -1);
+        edit->keys = keys;
+        lua_getfield(L, -4, "password"); edit->password_set = !lua_isnil(L, -1);
+        edit->password = lua_toboolean(L, -1) ? luaL_checkstring(L, -1) : NULL;
+        lua_getfield(L, -5, "price"); edit->price_set = !lua_isnil(L, -1);
+        edit->price = lua_toboolean(L, -1) ? (long)luaL_checkinteger(L, -1) : -1;
+        lua_pop(L, 6);
+        list->count++;
+    }
+    return 0;
+}
+
 static int project_save(lua_State *L)
 {
     const char *folder = luaL_checkstring(L, 1), *name = luaL_optstring(L, 2, NULL);
@@ -1010,6 +1054,9 @@ static int project_save(lua_State *L)
     /* One more than the edits, as `fields`: the entry under construction on an error. */
     static ModProjectDuelist duelist_edits[DUELIST_EDITS_MAX];
     static JsonText duelist_texts[DUELIST_EDITS_MAX + 1];
+    static ModProjectPassword password_edits[CARD_COUNT];
+    static const char *password_keys[CARD_COUNT][PASSWORD_KEYS_MAX + 1];
+    SavePasswords passwords = {password_edits, password_keys, 0};
     SaveRequest request = {cards, fields, 0, CARD_COUNT};
     SavePools drops = {edits, bodies, pool_keys, 0, POOL_EDITS_MAX};
     SaveFusions fusions = {fusion_edits, 0, FUSION_EDITS_MAX, fusion_removed, 0, FUSION_EDITS_MAX};
@@ -1029,7 +1076,7 @@ static int project_save(lua_State *L)
     /* The script's arguments, one by one: folder, name, cards, drops, fusions, equips, rituals,
      * duelists, the mod's own texts. A count off by one is how the rituals were once cut, so it is refused outright. */
     if (lua_gettop(L) != SAVE_ARGS)
-        return luaL_error(L, "save takes %d arguments (folder, name, cards, drops, fusions, equips, rituals, duelists, info), not %d",
+        return luaL_error(L, "save takes %d arguments (folder, name, cards, drops, fusions, equips, rituals, duelists, info, passwords), not %d",
                           SAVE_ARGS, lua_gettop(L));
     lua_settop(L, SAVE_ARGS);
     lua_pushcfunction(L, collect_cards);
@@ -1065,6 +1112,14 @@ static int project_save(lua_State *L)
         lua_pushlightuserdata(L, &duelists_written);
         lua_pushvalue(L, 8);
         status = lua_pcall(L, 2, 0, 0);
+    }
+    if (status == LUA_OK && !lua_isnil(L, 10)) {
+        lua_pushcfunction(L, collect_passwords);
+        lua_pushlightuserdata(L, &passwords);
+        lua_pushvalue(L, 10);
+        status = lua_pcall(L, 2, 0, 0);
+        project.passwords = password_edits;
+        project.password_count = passwords.count;
     }
     if (status == LUA_OK && lua_istable(L, 9)) { /* its strings stay: the table is an argument */
         lua_getfield(L, 9, "author");

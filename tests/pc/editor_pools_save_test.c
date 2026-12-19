@@ -84,6 +84,18 @@ int Cards_DiscFacts(int id, CardDiscFacts *facts)
 
 int Cards_OnScreen(void) { return 0; }
 
+/* The disc's password and price table: card N's password is the eight digits of 10000000 + N,
+ * packed BCD, and its price N * 3. Nothing past the disc's cards. */
+int CardPassword_DiscValues(int id, unsigned *password, unsigned *price)
+{
+    unsigned number, at;
+    if (id < 1 || id > CARDS) return 0;
+    *price = (unsigned)id * 3;
+    *password = 0; /* a nibble a digit, as the disc has it */
+    for (number = 10000000u + (unsigned)id, at = 0; number > 0; number /= 10, at += 4) *password |= number % 10 << at;
+    return 1;
+}
+
 /* The base and effect ids of a card (tables.c Tables_Equip reads a card rule for them too): in this
  * test every card is its own, as the disc has them (a mod's replace may give another). */
 int Cards_BaseId(int id) { return id; }

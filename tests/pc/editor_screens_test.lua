@@ -7,7 +7,7 @@ local press
 local texts = {}        -- what the last draw wrote: {x = , middle = , text = }
 local fills = {}        -- what it filled: {x = , y = , w = , h = , color = }
 local closed = false
-local saved = {}        -- every yfm.project.save call: {folder = , name = , cards = , drops = , fusions = , equips = , rituals = , duelists = }
+local saved = {}        -- every yfm.project.save call: {folder = , name = , cards = , drops = , fusions = , equips = , rituals = , duelists = , passwords = , info = }
 local played = {}       -- every yfm.project.play call's folder
 local save_fails = false
 local mods = {}         -- what yfm.project.list gives
@@ -83,7 +83,7 @@ function project.read(name)
     if manifest then return manifest end
     return nil, "cannot read " .. name
 end
-function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info)
+function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info, passwords)
     if save_fails then return nil, "disk full" end
     -- The pool edits are a list (project.lua pool_edits); the checks here ask for one by its opponent and pool.
     local by_opponent = {}
@@ -92,7 +92,7 @@ function project.save(name, title, changed, drops, fusions, equips, rituals, due
         by_opponent[edit.opponent][edit.pool] = edit.body
     end
     saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = by_opponent, list = drops, fusions = fusions,
-                        equips = equips, rituals = rituals, duelists = duelists, info = info}
+                        equips = equips, rituals = rituals, duelists = duelists, passwords = passwords, info = info}
     return true
 end
 function project.play(name)

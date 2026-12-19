@@ -123,6 +123,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
                                equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
+                               password_file = {}, password_of = {}, password_written = {}, password_lock = false,
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
                                declared = declared_settings(manifest),
                                monster_types = declared_types(manifest, names.first_magic or 20)}, Project)
@@ -144,6 +145,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
         self:read_decks(manifest.decks)
         self:read_equips(manifest.equips)
         self:read_duelists(manifest.duelists)
+        self:read_passwords(manifest.passwords)
     end
     return self
 end
@@ -198,6 +200,8 @@ function Project:read_entry(id, entry)
     end
     -- An empty one is none: the game shows the disc's.
     if is_text(entry.description) and entry.description ~= "" then card.description = entry.description end
+    -- The password and price are not the card entry's (they are "passwords": read_passwords reads them
+    -- after the cards, so they go over what this entry says).
     self.changed[id] = self:differs(card, disc) or nil
 end
 
@@ -216,7 +220,8 @@ end
 
 function Project:differs(card, disc)
     for key, value in pairs(disc) do
-        if card[key] ~= value then return true end
+        -- The password and price are the mod's "passwords", not the card's fields (password_changed).
+        if key ~= "password" and key ~= "price" and card[key] ~= value then return true end
     end
     return false
 end
@@ -276,6 +281,8 @@ function Project:set(id, key, value)
     -- The "effect" is file-only: read_entry reads it into card_effects, and no screen sets it (the
     -- mod.json is where it is changed). Setting it would leave the file's and the card's apart.
     if key == "effect" then return false end
+    -- The password and the price are under "passwords" (set_password).
+    if key == "password" or key == "price" then return self:set_password(id, key, value) end
     if self:card(id)[key] == value then return end
     self:touch(id, function() self:edit(id)[key] = value end, EQUIP_FIELDS[key] == true)
 end
@@ -299,12 +306,16 @@ end
 
 -- The card back as the disc has it.
 function Project:reset(id)
-    self:touch(id, function() self.entries[id] = nil end, true)
+    self:touch(id, function()
+        self.entries[id] = nil
+        self:password_touched(id)
+    end, true)
 end
 
-function Project:is_changed(id) return self.changed[id] == true end
+function Project:is_changed(id) return self.changed[id] == true or self:password_changed(id) end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.info_edits) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
-    #self:equip_edits() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() end
+    #self:equip_edits() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() or
+    next(self.password_written) ~= nil end
 
 -- Whether the rituals are what is unsaved: a ritual change Save writes, or one it cannot write yet.
 function Project:ritual_unsaved() return #self:ritual_edits() > 0 or self:ritual_incomplete() end
@@ -320,7 +331,8 @@ function Project:fields(id)
     if card.name ~= disc.name then out.name = card.name end
     if card.description ~= disc.description then out.description = card.description end
     for _, key in ipairs(NUMBERS) do
-        if card[key] ~= disc[key] then out[key] = card[key] end
+        -- A card's password and price are not its fields: they go in "passwords" (password_edits).
+        if key ~= "password" and key ~= "price" and card[key] ~= disc[key] then out[key] = card[key] end
     end
     if card.type ~= disc.type then out.type = named(self.names.types, card.type) end
     if card.attribute ~= disc.attribute then out.attribute = named(self.names.attributes, card.attribute) end
@@ -336,7 +348,177 @@ function Project:is_monster(card)
     return math.type(card.type) ~= "integer" or card.type < self.names.first_magic or card.type > 23
 end
 
--- --- the opponents' drops ---------------------------------------------------
+-- --- the cards' passwords and prices -----------------------------------------
+--
+-- A disc card's password and price are not its "cards" entry's: they go in the mod's top-level
+-- "passwords" table, as the FM Editor writes them (manifest.py build_passwords), and the game reads
+-- them there (tables.c read_passwords): {"<the card's disc name>": {"password": "08124921",
+-- "starchips": 100}}. The card shows what the table makes of it (`password` a text of digits, "" for
+-- none, `price` a number), over the disc's own (yfm.cards.disc, whatever mods this run has).
+--
+-- `password_file` is each entry of the file in its order: {name =, all =, card = the card it names (nil for all, or for
+-- one the disc lacks), entry =}; `password_of` its entries by card, and "all"'s; `password_written` the cards whose
+-- values the screen made others than the file's. Save writes only those, and C keeps the rest as it was.
+
+-- The most a price is: the save's SAVE_DATA_STARCHIP_MAX (mem_card.h, tables.c STARCHIP_MAX).
+Project.PRICE_MAX = 999999
+
+-- A "password" member as the game reads it (tables.c read_shop_password): eight digits, "" for none (a null, or an
+-- empty text), a text or number of up to eight digits with its zeros in front, "card number" the card's own; or
+-- nil for one it refuses.
+local function read_password(entry, id)
+    local value = entry.password
+    if is_null(entry, "password") or value == "" then return "" end
+    if type(value) == "string" and letters(value) == "cardnumber" then return string.format("%08d", id) end
+    if type(value) == "string" and #value <= 8 and value:find("^%d+$") then return string.format("%08d", tonumber(value)) end
+    if math.type(value) == "integer" and value >= 0 and value <= 99999999 then return string.format("%08d", value) end
+end
+
+-- A price as the game reads it (tables.c read_shop_entry, Tables_PasswordShop), or nil: "starchips" alone when the
+-- entry has both, even one the game refuses; a percent of the disc's price is rounded, and never down to free.
+local function read_price(entry, disc)
+    local price, percent = entry.starchips, entry.starchips_percent
+    if price ~= nil then return math.type(price) == "integer" and price >= 0 and price <= Project.PRICE_MAX and price or nil end
+    if math.type(percent) ~= "integer" or percent < 0 or percent > 1000 then return nil end
+    local value = (disc * percent + 50) // 100
+    if value == 0 and disc > 0 and percent > 0 then value = 1 end
+    return math.min(value, Project.PRICE_MAX)
+end
+
+-- The manifest's "passwords", and what it makes of each card. One that is no object is locked: nothing is read of it,
+-- and Save writes nothing there.
+function Project:read_passwords(passwords)
+    if passwords == nil then return end
+    if not is_object(passwords) then
+        self.password_lock = true
+        return
+    end
+    for _, member in ipairs(self:members_in_order(passwords)) do
+        local all = letters(member[1]) == "all"
+        local card = not all and self:number_of(member[1]) or nil
+        self:add_password_entry({name = member[1], all = all, card = card, entry = member[2]})
+    end
+    for id = 1, self.game.count do
+        local disc, password, price = self:disc(id), self:file_shop(id)
+        if password ~= disc.password or price ~= disc.price then
+            local card = self:edit(id)
+            card.password, card.price = password, price
+        end
+    end
+end
+
+function Project:add_password_entry(each)
+    self.password_file[#self.password_file + 1] = each
+    local key = each.all and "all" or each.card
+    if not key or not is_object(each.entry) then return end -- as the game leaves it out
+    self.password_of[key] = self.password_of[key] or {}
+    table.insert(self.password_of[key], each.entry)
+end
+
+-- A card's password and price as the file makes them: "all"'s, then its own entries in the file's order, over the
+-- disc's. `others` leaves its own out.
+function Project:file_shop(id, others)
+    local disc = self:disc(id)
+    local password, price = disc.password, disc.price
+    for _, entries in ipairs({self.password_of.all or {}, not others and self.password_of[id] or {}}) do
+        for _, entry in ipairs(entries) do
+            password = read_password(entry, id) or password
+            price = read_price(entry, disc.price) or price
+        end
+    end
+    return password, price
+end
+
+-- Whether the mod, its file or the screen, gives the card another password or price than the disc's.
+function Project:password_changed(id)
+    local card, disc = self:card(id), self:disc(id)
+    return card.password ~= disc.password or card.price ~= disc.price
+end
+
+function Project:password_locked() return self.password_lock end
+
+-- Whether the card's password or price is not the file's: what Save is to write.
+function Project:password_touched(id)
+    local card, password, price = self:card(id), self:file_shop(id)
+    self.password_written[id] = not self.password_lock and (card.password ~= password or card.price ~= price) or nil
+end
+
+-- A password (up to eight digits, "" for none) or a price from the screen; false when it is not one, or "passwords" is
+-- locked.
+function Project:set_password(id, key, value)
+    if self.password_lock then return false end
+    if key == "password" then
+        if type(value) ~= "string" then return false end
+        value = read_password({password = value:find("^%d*$") and value or false}, id)
+        if not value then return false end
+    elseif math.type(value) ~= "integer" or value < 0 or value > Project.PRICE_MAX then return false end
+    if self:card(id)[key] == value then return true end
+    self:edit(id)[key] = value
+    self:password_touched(id)
+    return true
+end
+
+-- What Save hands C, in card order: {card =, name = the text a new entry is written under, keys = the texts the file
+-- has the card under, password = a text, price = a number}; each of the two nil when the screen left it as the file
+-- has it, and false when the file without the card's own entries gives it (it is taken out).
+function Project:password_edits()
+    local out, keys = {}, {}
+    if next(self.password_written) == nil then return out end
+    for _, each in ipairs(self.password_file) do
+        if each.card then
+            keys[each.card] = keys[each.card] or {}
+            table.insert(keys[each.card], each.name)
+        end
+    end
+    for id in pairs(self.password_written) do
+        local card, name = self:card(id), self:disc(id).name
+        if self:number_of(name) ~= id then name = tostring(id) end -- two cards of one name: the first has it
+        local edit = {card = id, name = name, keys = keys[id] or {}}
+        local password, price = self:file_shop(id)
+        local other_password, other_price = self:file_shop(id, true)
+        if card.password ~= password then edit.password = card.password ~= other_password and card.password end
+        if card.price ~= price then edit.price = card.price ~= other_price and card.price end
+        out[#out + 1] = edit
+    end
+    table.sort(out, function(a, b) return a.card < b.card end)
+    return out
+end
+
+-- After a Save the entries are the file's as C wrote it (mod_project.c add_passwords): a card's changed members out of
+-- each of its entries, the new ones in its last, one left with nothing out, and a new one at the end.
+function Project:password_saved(edits)
+    local file, by_card, last = self.password_file, {}, {}
+    for _, edit in ipairs(edits) do by_card[edit.card] = edit end
+    for at, each in ipairs(file) do if each.card then last[each.card] = at end end
+    self.password_file, self.password_of, self.password_written = {}, {}, {}
+    local function add(each, edit, is_last)
+        local entry, order, nulls = {}, {}, {}
+        local function put(name, value)
+            if entry[name] == nil then entry[name], order[#order + 1] = value, name end
+        end
+        for _, member in ipairs(self:members_in_order(is_object(each.entry) and each.entry or {})) do
+            local name = member[1]
+            if not (name == "password" and edit.password ~= nil or
+                    (name == "starchips" or name == "starchips_percent") and edit.price ~= nil) then
+                put(name, member[2])
+                nulls[name] = is_null(each.entry, name) or nil
+            end
+        end
+        if is_last and edit.password then put("password", edit.password) end
+        if is_last and edit.price then put("starchips", edit.price) end
+        if #order == 0 then return end
+        self:add_password_entry({name = each.name, card = each.card,
+                                 entry = setmetatable(entry, {__order = order, __null = nulls})})
+    end
+    for at, each in ipairs(file) do
+        local edit = each.card and by_card[each.card]
+        if edit then add(each, edit, at == last[each.card]) else self:add_password_entry(each) end
+    end
+    for _, edit in ipairs(edits) do
+        if not last[edit.card] then add({name = edit.name, card = edit.card}, edit, true) end
+    end
+end
+
 --
 -- The pools of each opponent as the mod makes them. An opponent is a stock duelist, by its number, or one this mod
 -- adds, by its identity, "<mod>:<id>": never by a place, which another entry's removal or another mod changes.
@@ -3511,6 +3693,7 @@ end
 -- A table's members in the order the game reads them, {{name, value}, ...}: those of a name the file has twice too
 -- (`__again`, editor_data.c push_json), where the table itself has the first one's value.
 function Project:members_in_order(table_)
+    if type(table_) ~= "table" then return {} end
     local meta = getmetatable(table_)
     local order, again = type(meta) == "table" and meta.__order, type(meta) == "table" and meta.__again
     local out = {}
@@ -3755,8 +3938,9 @@ function Project:save(write)
     if not equips then return nil, why_equips end
     local rituals = self:ritual_edits()
     local about = self.info_edits
+    local passwords = self:password_edits()
     local ok, why = write(self.folder, (self.is_new or about.name) and self.name or nil, cards, drops, fusions, equips, rituals,
-                        self:duelist_value(), next(about) ~= nil and about or nil)
+                        self:duelist_value(), next(about) ~= nil and about or nil, passwords)
     if not ok then return nil, why end
     for _, key in ipairs(INFO) do
         if self.is_new and key == "version" then self.info.version = "1.0" end
@@ -3765,6 +3949,7 @@ function Project:save(write)
     self.info_edits, self.file_name = {}, self.name
     self.touched, self.written, self.is_new = {}, {}, false
     self:pools_saved(drops)
+    self:password_saved(passwords)
     self:fusion_saved(fusions)
     self:equip_saved()
     self:ritual_saved(rituals)
