@@ -601,11 +601,11 @@ def check(tower, duelist_named, card_named, bust_of=None, own=None) -> list:
             add("warning", "tower.unlock.beat", f"names no duelist ({unlock['beat']!r}); the tower stays locked")
         if "card" in unlock and not card_named(unlock["card"]):
             add("warning", "tower.unlock.card", f"names no card ({unlock['card']!r}); the tower stays locked")
-    elif unlock is not None:
+    elif "unlock" in tower:  # a null too
         add("error", "tower.unlock", "is \"always\", \"after_ending\" or an object of conditions; the tower stays locked")
-    if tower.get("on_lose") is not None and str(tower["on_lose"]).lower() not in ("checkpoint", "restart"):
+    if "on_lose" in tower and str(tower["on_lose"]).lower() not in ("checkpoint", "restart"):
         add("warning", "tower.on_lose", "is \"checkpoint\" or \"restart\"; checkpoint it is")
-    if tower.get("on_leave") is not None and str(tower["on_leave"]).lower() not in ON_LEAVE:
+    if "on_leave" in tower and str(tower["on_leave"]).lower() not in ON_LEAVE:
         add("warning", "tower.on_leave", "is \"resume\", \"checkpoint\" or \"restart\"; resume it is")
     drops = tower.get("drops")
     if drops is not None and str(drops).lower() != "player" and \
