@@ -1368,10 +1368,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
                 /* The editor's password edits go here; a second "passwords" is kept as it is. */
                 passwords_present = 1;
                 if (Json_TypeOf(member) != JSON_OBJECT) {
-                    if (passwords_edited(project)) { /* the editor locks it, so only a mistake gets here */
-                        fail(why, why_size, "mod.json: \"passwords\" is not an object");
-                        goto done;
-                    }
+                    /* Refused above when there is an edit; with none, kept as it is. */
                     add_member(&compact, &first, name, member);
                 } else {
                     add_passwords(&compact, &first, member, project);
