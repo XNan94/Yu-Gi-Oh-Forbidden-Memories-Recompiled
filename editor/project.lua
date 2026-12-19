@@ -238,7 +238,15 @@ function Project:monster_effects(id) return self.effect_lists[id] end
 
 function Project:read_entry(id, entry)
     local card, disc = self:edit(id), self:disc(id)
-    if is_text(entry.name) then card.name = entry.name end
+    -- An entry of notes alone changes nothing of the card (cards.c notes_only).
+    local only_notes = entry.notes ~= nil
+    for key in pairs(entry) do only_notes = only_notes and (key == "replace" or key == "notes" or key == "id") end
+    -- A later entry's name and description take an earlier one's place whether it gives them or not: left out (or
+    -- empty) the disc's come back (cards.c add_entry: names[id] = name && *name ? ... : NULL).
+    if not only_notes then
+        card.name = is_text(entry.name) and entry.name or disc.name
+        card.description = is_text(entry.description) and entry.description or disc.description
+    end
     for _, key in ipairs(NUMBERS) do
         local value = math.tointeger(tonumber(entry[key]))
         if value and value >= 0 and value < 1000000 then card[key] = value end
@@ -276,12 +284,7 @@ function Project:read_entry(id, entry)
             if is_text(tag) then card.tags[#card.tags + 1] = tag end
         end
     end
-    -- An empty one is none: the game shows the disc's.
-    if is_text(entry.description) and entry.description ~= "" then card.description = entry.description end
-    -- Its "password", which the mod's "passwords" go over (file_shop). An entry of notes alone changes nothing of the card
-    -- (cards.c notes_only).
-    local only_notes = entry.notes ~= nil
-    for key in pairs(entry) do only_notes = only_notes and (key == "replace" or key == "notes" or key == "id") end
+    -- Its "password", which the mod's "passwords" go over (file_shop).
     if not only_notes then
         self.password_own[id] = entry
         -- Its pictures, the last such entry's alone: one that names none gives the card the disc's back (cards.c
