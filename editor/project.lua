@@ -706,15 +706,24 @@ function Project:cards_of(weights)
     return out
 end
 
--- This pool's cards and weights, by card, the heaviest first (the lower id first between equals).
+-- A pool's cards in the list's order, and what the mod does to them, {[card] = "added", "changed" or "taken out"}: those
+-- first, by number, so that none moves while its weight is typed (one taken out stays, to be given a weight again), then
+-- the rest by weight. Adding a card moves every weight a little: that is the game's doing, and marks none.
 function Project:pool_cards(opponent, pool)
-    local out, weights = {}, self:pool(opponent, pool)
-    for card in pairs(weights) do out[#out + 1] = card end
-    table.sort(out, function(a, b)
-        if weights[a] ~= weights[b] then return weights[a] > weights[b] end
-        return a < b
-    end)
-    return out
+    local weights, marks, out = self:pool(opponent, pool), {}, {}
+    if self:pool_changed(opponent, pool) and not self:pool_read_only(opponent, pool) then
+        local disc = self:disc_pool_capped(opponent, pool)
+        for card in pairs(self:touched_cards(opponent, pool)) do
+            local now, was = (weights[card] or 0) > 0, (disc[card] or 0) > 0
+            marks[card] = now and (was and "changed" or "added") or was and "taken out" or nil
+        end
+    end
+    for card in pairs(marks) do out[#out + 1] = card end
+    table.sort(out)
+    for _, card in ipairs(self:cards_of(weights)) do
+        if not marks[card] then out[#out + 1] = card end
+    end
+    return out, marks
 end
 
 -- A card's chance in a pool, in percent of 2048, as a text: "1.9%".

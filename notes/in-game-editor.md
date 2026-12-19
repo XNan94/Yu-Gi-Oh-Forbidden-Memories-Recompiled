@@ -23,6 +23,7 @@ each opens what the other saved.
   weight is typed in the field, **Add a card** searches the disc's 722 for one (type, Enter takes
   the first found, then type its weight and Enter again), **Take out** removes the chosen card and
   **As on the disc** puts the pool back as the disc has it.
+  The cards the mod adds, changes or takes out come first and say so; a weight given to one taken out brings it back.
 - **The fusions**, under the Fusions button: the disc's fusion table with the mod's rules over it (this mod's:
   another installed mod's rules are not shown, as on Drops), as one list (card A + card B, and what it makes,
   "never" for a forbidden pair, "mod" for a pair the mod changed), with a search by card name or number. Above it,

@@ -1378,7 +1378,7 @@ check("24. a locked pool offers no add, so nothing there takes the focus", funct
     assert(focused_field() == nil, "and no focus")
 end)
 
-check("24b. what is typed before the next draw goes to the field the focus was given to, in order", function()
+check("25. what is typed before the next draw goes to the field the focus was given to, in order", function()
     drops()
     local add = has("Add a card")
     for _, e in ipairs({{type = "down", x = add.x, y = add.middle, button = 1}, {type = "up", x = add.x, y = add.middle, button = 1},
@@ -1390,6 +1390,24 @@ check("24b. what is typed before the next draw goes to the field the focus was g
     press("Save")
     local edit = saved[1].drops[1].pow
     assert(edit[20] == 30 and not saved[1].drops[2], "card 20 at 30, of the duelist it was typed for")
+end)
+
+check("26. the cards the mod changes come first in the drops, marked, and one taken out can come back", function()
+    drops()
+    give(20, 20)
+    assert(has("020  Card 20").middle < has("001  Card 1").middle, "the light card added is above the heavy ones")
+    assert(has("added  20  1.0%") and not has_part("changed  1"), "marked, and the others, only scaled, are not")
+    press("001  Card 1")
+    press("Take out")
+    assert(has("taken out"), "a card of the disc taken out stays, and says so")
+    press("001  Card 1")
+    press("0")
+    type("50")
+    key("enter")
+    assert(has("changed  50  2.4%") and not has("taken out"), "a weight brings it back")
+    press("Save")
+    local edit = saved[1].drops[1].pow
+    assert(edit[1] == 50 and edit[20] == 20 and edit[2] == nil, "and what is saved are the two")
 end)
 
 for _, c in ipairs(checks) do
