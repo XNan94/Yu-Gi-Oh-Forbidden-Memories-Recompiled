@@ -2,6 +2,7 @@
 return function(app)
     local ui, w, names = app.ui, app.w, app.names
     local Text = ui.include("card_text.lua")
+    local Stars = ui.include("star_rules.lua")
     local effects = ui.include("effects.lua")(app) -- what a monster does on the field: panes of its own over the card's
     local search, rows, row = "", {}, 1
     local choosing = nil  -- the field whose value is being picked from a list, or the pane open: "more", "description", "notes"
@@ -11,8 +12,8 @@ return function(app)
     local CHOICES = {
         type = {title = "Type", names = names.types},
         attribute = {title = "Attribute", names = names.attributes},
-        star1 = {title = "Guardian star 1", names = names.stars},
-        star2 = {title = "Guardian star 2", names = names.stars},
+        star1 = {title = "Guardian star 1", stars = true}, -- as the mod names them
+        star2 = {title = "Guardian star 2", stars = true},
         frame = {title = "Frame", names = names.frames, pane = "more"}, -- picked from that pane, which it goes back to
     }
     CHOICES.effect = {title = "Plays as", list = function(id) return app.project:effects_for(id) end}
@@ -53,11 +54,14 @@ return function(app)
     local function value_name(list, value) return list[value] or tostring(value) end
     local function effect_name(id) return string.format("%03d  %s", id, app.project:disc(id).name) end
 
+    local function names_of(choice) return choice.stars and Stars.names(app.project) or choice.names end
+
     -- The rows of the list open: how many, the name of each, and the one the card has.
     local function choice_rows(id, card)
         local choice = CHOICES[choosing]
         if not choice.list then
-            return #choice.names + 1, function(i) return choice.names[i - 1] end,
+            local list = names_of(choice)
+            return #list + 1, function(i) return list[i - 1] end,
                 math.type(card[choosing]) == "integer" and card[choosing] + 1 or nil
         end
         local list, at = choice.list(id), nil
@@ -129,7 +133,7 @@ return function(app)
         local function choice(y, column, key, title)
             local at = x + column * (half + 2 * gap)
             w:label(at, y, tag, title, app.colors.muted)
-            w:button(key, at + tag, y, half - tag, value_name(CHOICES[key].names, card[key]))
+            w:button(key, at + tag, y, half - tag, value_name(names_of(CHOICES[key]), card[key]))
         end
         add(line, field, choice, {gap = gap, half = half, tag = tag, pad = 24 * u})
         for i = first, #lines do

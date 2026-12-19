@@ -2022,7 +2022,7 @@ check("45b. a window too narrow for the tabs has More for the next ones, and bac
     local seen = {}
     for page = 1, 5 do
         local here = 0
-        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Values", "Mod"}) do
+        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Stars", "Values", "Mod"}) do
             local tab = has(title)
             if tab and tab.middle < 100 then
                 seen[title], here = true, here + 1
@@ -2037,7 +2037,7 @@ check("45b. a window too narrow for the tabs has More for the next ones, and bac
     end
     local count = 0
     for _ in pairs(seen) do count = count + 1 end
-    assert(count == 10, "each is in one of the pages: " .. count)
+    assert(count == 11, "each is in one of the pages: " .. count)
 end)
 
 check("46. starter decks and pools: made, filled, weighed, copied and removed", function()
@@ -2079,6 +2079,52 @@ check("46. starter decks and pools: made, filled, weighed, copied and removed", 
         press("Remove pool")
         press("Save")
         assert(#saved[2].members.starter_pools == 1 and saved[2].members.starter_pools[1].cards.Kuriboh == 5, touch .. ": the copy removed")
+    end
+    ui.touch = 0
+end)
+
+check("47. Guardian Stars: a new one named, its bonuses, and the card's list by the mod's names", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        press("Stars")
+        press("The disc's two cycles")
+        assert(has("Default bonus") and has("Kept") and not project_unsaved(), touch .. ": what goes for all")
+        press("Mars")
+        assert(has_part("+500   attacked by it -500"), touch .. ": the disc's")
+        press("New star")
+        press("Star 11")
+        press_beside("Name")
+        key("end")
+        for _ = 1, 7 do key("backspace") end
+        type("Fire")
+        key("enter")
+        assert(has("Fire") and has("new"), touch .. ": named")
+        press("Attacking Mars")
+        type("900")
+        if touch > 0 then assert(not has("Name"), "the line typed in is the first") end
+        key("enter")
+        assert(has("+900   attacked by it -900"), touch .. ": both ways")
+        press("Both ways")
+        press("Attacking Mars")
+        type("-100")
+        key("enter")
+        assert(has("-100   attacked by it -900"), touch .. ": one way")
+        press("Save")
+        local section = saved[1].members.guardian_stars
+        assert(section.stars[1].id == 11 and section.stars[1].name == "Fire" and #section.matchups == 2, touch .. ": saved")
+        press("Cards")
+        press(dofile(folder .. "names.lua").stars[1])
+        assert(has("Fire"), touch .. ": in the list of a card's stars")
+        press("Fire")
+        press("Save")
+        assert(saved[2].cards[1].stars[1] == 11, touch .. ": by its number")
+        press("Stars")
+        press("Fire")
+        press("Remove star")
+        press("Save")
+        assert(saved[3].members.guardian_stars == false, touch .. ": taken away")
     end
     ui.touch = 0
 end)
