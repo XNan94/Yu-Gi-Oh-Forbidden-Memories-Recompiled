@@ -114,7 +114,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
-                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, card_art = {}, trap_points = {}, trap_table = {}, bonus_edits = {}, effect_lists = {}, file_members = {}, member_edits = {},
+                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, card_pictures = {}, trap_points = {}, trap_table = {}, bonus_edits = {}, effect_lists = {}, file_members = {}, member_edits = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
                                password_file = {}, password_of = {}, password_own = {}, password_written = {}, password_lock = false,
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
@@ -229,8 +229,17 @@ end
 function Project:notes(id) return self.card_notes[id] or "" end
 
 -- Its pictures as the entries have them (not to be changed): {big = , small = , big_see_through = , small_see_through = }.
--- A card of no entry has none.
-function Project:art(id) return self.card_art[id] or {} end
+-- A card of no entry has none. read_entry keeps the entry's "art", "thumbnail" and "art_transparent" (card_pictures).
+function Project:art(id)
+    local pictures, art = self.card_pictures[id], {}
+    if not pictures then return art end
+    local clear = pictures.transparent == true
+    if pictures.art then
+        art.big, art.big_see_through, art.small, art.small_see_through = pictures.art, clear, pictures.art, clear
+    end
+    if pictures.thumbnail then art.small, art.small_see_through = pictures.thumbnail, clear end
+    return art
+end
 
 -- What the mod makes a monster do, a list of the entry's objects ({} takes an earlier mod's away), or nil when it says
 -- nothing. Not to be changed: set gives another list.
@@ -288,13 +297,16 @@ function Project:read_entry(id, entry)
     if not only_notes then
         self.password_own[id] = entry
         -- Its pictures, the last such entry's alone: one that names none gives the card the disc's back (cards.c
-        -- art_handles). "art" is the big one and the small, "thumbnail" the small over it.
-        local art, clear = {}, is_true(entry.art_transparent)
-        if is_text(entry.art) and entry.art ~= "" then
-            art.big, art.big_see_through, art.small, art.small_see_through = entry.art, clear, entry.art, clear
+        -- art_handles). "art" is the big one and the small, "thumbnail" the small over it; an empty text or a value that
+        -- is no text is none, as the game takes it, and "art_transparent" is true as it reads it (Json_Bool).
+        local art = is_text(entry.art) and entry.art or nil
+        local thumbnail = is_text(entry.thumbnail) and entry.thumbnail or nil
+        local clear = is_true(entry.art_transparent)
+        if art or thumbnail or clear then
+            self.card_pictures[id] = {art = art, thumbnail = thumbnail, transparent = clear}
+        else
+            self.card_pictures[id] = nil
         end
-        if is_text(entry.thumbnail) and entry.thumbnail ~= "" then art.small, art.small_see_through = entry.thumbnail, clear end
-        self.card_art[id] = art
     end
     self.changed[id] = self:differs(card, disc) or nil
 end
@@ -386,6 +398,26 @@ function Project:set(id, key, value)
     self:touch(id, function() self:edit(id)[key] = value end, EQUIP_FIELDS[key] == true)
 end
 
+-- Its picture: "art" (the big one and the small) or "thumbnail" (the small over it), a text or nil for none. It goes
+-- through touch as set does, so the card is marked for Save; setting "art" keeps a thumbnail that is there, and with
+-- neither left the see-through flag goes too.
+function Project:set_art(id, part, path)
+    if part ~= "art" and part ~= "thumbnail" then return end
+    self:touch(id, function()
+        local pictures = self.card_pictures[id] or {}
+        pictures[part] = is_text(path) and path or nil
+        if not pictures.art and not pictures.thumbnail then pictures = nil end
+        self.card_pictures[id] = pictures
+    end)
+end
+
+-- Whether the picture's see-through parts stay see-through: nothing when the card has no picture of its own.
+function Project:set_art_transparent(id, on)
+    local pictures = self.card_pictures[id]
+    if not pictures or not (pictures.art or pictures.thumbnail) then return end
+    self:touch(id, function() pictures.transparent = not not on end)
+end
+
 -- The card this one plays as, its own when `effect` is the one it has with no "effect" in the mod.
 function Project:set_effect(id, effect)
     if self:effect_of(id) == effect and self.card_effects[id] then return end
@@ -459,14 +491,14 @@ function Project:reset(id)
     if self:bonus_changed(id) then self:set_equip_bonus(id) end
     self:touch(id, function()
         self.entries[id], self.card_effects[id], self.effect_text[id] = nil, nil, nil
-        self.trap_points[id], self.effect_lists[id] = nil, nil
+        self.trap_points[id], self.effect_lists[id], self.card_pictures[id] = nil, nil, nil
         self:password_touched(id)
     end, true)
 end
 
 function Project:is_changed(id)
     return self.changed[id] == true or self.card_effects[id] ~= nil or self.effect_text[id] ~= nil or self.trap_points[id] ~= nil or
-        self.effect_lists[id] ~= nil or self:password_changed(id) or self:bonus_changed(id)
+        self.effect_lists[id] ~= nil or self.card_pictures[id] ~= nil or self:password_changed(id) or self:bonus_changed(id)
 end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.info_edits) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
     #self:equip_edits() > 0 or #self:bonus_cards() > 0 or next(self.member_edits) ~= nil or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() or
@@ -498,6 +530,13 @@ function Project:fields(id)
     if card.frame ~= 0 then out.frame = self.names.frame_words[card.frame] or card.frame end
     if card.tags then out.tags = card.tags end
     out.trap_threshold, out.notes, out.monster_effects = self.trap_points[id], self.card_notes[id], self.effect_lists[id]
+    -- Its pictures are fields too, so a change of another field keeps them: the C writer takes no fraction, and a
+    -- false art_transparent is written as null, so it is given only when true.
+    local pictures = self.card_pictures[id]
+    if pictures then
+        out.art, out.thumbnail = pictures.art, pictures.thumbnail
+        if pictures.transparent then out.art_transparent = true end
+    end
     out.effect = self.effect_text[id] or self.card_effects[id] -- as the file wrote it, until the screen changes it
     return out
 end

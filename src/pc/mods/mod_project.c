@@ -11,7 +11,7 @@
 
 const char *const ModProject_Fields[] = {
     "name", "description", "attack", "defense", "type", "attribute", "level", "stars", "frame", "tags", "effect",
-    "trap_threshold", "monster_effects", "notes", NULL
+    "trap_threshold", "monster_effects", "notes", "art", "thumbnail", "art_transparent", NULL
 };
 
 const char *const ModProject_Members[] = {

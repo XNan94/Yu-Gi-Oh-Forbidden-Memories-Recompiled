@@ -803,10 +803,18 @@ int main(int argc, char **argv)
              "p:set_weight(1, \"pow\", 3, 700)\n"
              "p:set_ritual(5, {2, {type = \"Dragon\"}}, \"hand\", 7)\n"
              "p:set_ritual(10, {5, 2, 3}, nil, 4)\n"
+             "p:set_art(1, \"art\", \"a.png\")\n"
+             "p:set(1, \"attack\", 1234)\n"
              "assert(p:unsaved(), \"the change is unsaved\")\n"
              "local ok, why = p:save(yfm.project.save)\n"
              "if not ok then error('SAVE ' .. tostring(why) .. ' POOLS ' .. dump(p.drop_pools), 0) end\n"
              "assert(ok, \"the save writes: \" .. tostring(why))\n"
+             "local saved\n"
+             "for _, entry in ipairs(yfm.project.read('test-mod').cards or {}) do\n"
+             "    if entry.replace == 1 then saved = entry end\n"
+             "end\n"
+             "assert(saved and saved.art == 'a.png' and saved.attack == 1234,\n"
+             "       'the saved card has its picture and its edited ATK: ' .. dump(saved))\n"
              "assert(not p:unsaved(), \"nothing is unsaved after it\")\n",
              argv[1]);
 
@@ -1424,6 +1432,7 @@ int main(int argc, char **argv)
      * their cards are not the game's pools), value for value. Not byte for byte: the writer lays a
      * whole file out as _format does (json_write.c), and "decks" here is over 110 characters, so
      * it goes one entry a line. */
+    free(after);
     after = whole(deck_path);
     if (!after || !deck_before) fail("the deck file", "it is gone");
     else {
