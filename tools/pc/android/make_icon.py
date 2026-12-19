@@ -41,10 +41,11 @@ def main():
     if len(sys.argv) != 2 + portrait:
         sys.exit(__doc__)
     picture = Image.open(sys.argv[-1]).convert("RGB")
+    least = 192 if portrait else ART    # 192: the HD pack's portraits
+    if picture.width != picture.height or picture.width < least:
+        sys.exit(f"{sys.argv[-1]} is {picture.width} x {picture.height}: a square of {least} pixels or more is needed")
     if portrait:
         picture = face(picture)
-    if picture.width != picture.height or picture.width < ART:
-        sys.exit(f"{sys.argv[-1]} is {picture.width} x {picture.height}: a square of {ART} pixels or more is needed")
     os.makedirs(OUT, exist_ok=True)
     picture.resize((ART, ART), Image.LANCZOS).save(os.path.join(OUT, "icon_art.png"), optimize=True)
     side = picture.width
