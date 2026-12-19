@@ -173,7 +173,7 @@ enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_
 #else
 #define FILE_ITEMS 15
 #endif
-#define GAME_ITEMS 15 /* every row of it: one past the count is not drawn (Restart game... was, for a while) */
+#define GAME_ITEMS 16 /* every row of it: one past the count is not drawn (Restart game... was, for a while) */
 static Menu menus[MENU_COUNT] = {
     {"File", {{"Save state", "F5", ITEM_ACTION, ACT_SAVE_STATE, -1},
               {"Load state", "F7", ITEM_ACTION, ACT_LOAD_STATE, -1},
@@ -232,6 +232,7 @@ static Menu menus[MENU_COUNT] = {
               {"Deck slots...", "F6", ITEM_ACTION, MENU_ITEM_DECKS, -1, 0, ITEM_GROUP_BREAK | ITEM_DISABLED},
               {"Use deck slots", 0, ITEM_CHECK, 0, SET_DECK_SLOTS},
               {"Browse cards with Up/Down", 0, ITEM_CHECK, 0, SET_CARD_BROWSE, 0, ITEM_GROUP_BREAK},
+              {"Edit a card by clicking it", 0, ITEM_CHECK, 0, SET_CARD_CLICK_EDIT},
               {"Skip the intro movie", 0, ITEM_CHECK, 0, SET_SKIP_INTRO},
               {"Cheats", 0, ITEM_SUBMENU, 0, -1, SUB_CHEATS, ITEM_GROUP_BREAK},
               {"Language", 0, ITEM_SUBMENU, 0, -1, SUB_LANGUAGE},

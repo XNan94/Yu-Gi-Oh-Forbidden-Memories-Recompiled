@@ -6,4 +6,7 @@
  * screen, or 0 for none: the card viewer's card, the Library's card, Build Deck's or the duel's
  * card under its cursor. */
 int Cards_OnScreen(void);
+/* The same of the big card at x, y of the game's picture (0 to 319 across the 4:3 picture, 0 to 239 down, as
+ * host->pointer gives them): the card viewer's, once it is in its place and until it closes; 0 for none there. */
+int Cards_OnScreenAt(int x, int y);
 #endif

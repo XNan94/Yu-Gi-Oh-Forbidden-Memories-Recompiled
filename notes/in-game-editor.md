@@ -296,7 +296,9 @@ Each step ends with the FM Editor still working and able to open what this one s
 1. **Cards**: the disc's cards, as above. Done.
 2. **Touch a card to edit it**: from a screen of the game that shows a card, the editor opens on that card. Its first
    part is done: the editor reads the card on screen (the viewer's, the Library's, Build Deck's, the duel's cursor) as
-   it opens and starts the first mod on it. A touch on the card itself, opening the editor from it, is what is left.
+   it opens and starts the first mod on it. The second too: with Game > Edit a card by clicking it, a click or a tap
+   on the card viewer's card opens the editor on it. Left: the Library's own card view, and the cards of the duel (the
+   hand's and the field's, which are drawn in 3D).
 3. **Drops**: the opponents' pools. The proof is our own `mods/drop-missing-cards`, made again with this editor alone.
    Done: Drops is a second screen, `editor/drops.lua` (`yfm.pools` in `editor_data.h`).
 4. **Fusions, equips, rituals and the opponents' decks**, then the duelists. Done: `editor/fusions.lua`,
@@ -311,6 +313,15 @@ Each step ends with the FM Editor still working and able to open what this one s
 
 Until then the FM Editor gets fixes, not new screens. What this editor needs of Lua that is safe for any mod (buttons,
 lists, fields) is to be offered to script mods once it has settled here.
+
+## A click on the card
+
+Game > Edit a card by clicking it (off by default, so that a tap meant for nothing opens nothing) makes the left button
+or a finger, down and up on the card viewer's card, open the editor as Game > Editor... does. `card_click` in
+`src/pc/platform/sdl.c` is the last to see the event: the menu, a panel, the touch controls and a mod that has the
+mouse take theirs first, and it does nothing while a mod asks where the pointer is (`host->pointer`) or a replay plays.
+`Cards_OnScreenAt` (`src/pc/cards/cards_on_screen.c`) says which card is there: the viewer's, from the place its object
+has in the game's picture, once it has slid in and until it closes.
 
 ## How it is built
 

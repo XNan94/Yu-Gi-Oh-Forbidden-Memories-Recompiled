@@ -118,3 +118,27 @@ int Cards_OnScreen(void)
     }
     return 0;
 }
+
+/* The viewer's state (gDuel_bEffectHandlerFlags): 0x20 once the card is in its place, 0x10 while it closes
+ * (card_browse.c's VIEWER_SHOWN and VIEWER_CLOSING). */
+#define VIEWER_SHOWN 0x20
+#define VIEWER_CLOSING 0x10
+#define VIEWER_SLOT 3 /* of gCardPreview_Resources (DuelEffect_UpdateCardViewerState) */
+/* The big card's size in the picture (card_layout.c, CARD_LAYOUT_FRAME_MAX_W and _H). A mod's layout may draw a
+ * smaller frame in it: the rest is still the card's place. */
+#define BIG_CARD_W 140
+#define BIG_CARD_H 196
+
+int Cards_OnScreenAt(int x, int y)
+{
+    const DisplayObject *card = gDuel_pCardViewerCard;
+    const int state = DUEL_EFFECT_STATE_INDEX_MASK | DUEL_EFFECT_STATE_FLAG_INITIALIZED | DUEL_EFFECT_STATE_FLAG_COMPLETE;
+    /* Open, and not asked for only or done: gDuel_pCardViewerCard is not cleared when the viewer goes, so its object
+     * must be the one the viewer's resource slot has now. */
+    if ((gDuel_bEffectState & state) != (DUEL_EFFECT_STATE_CARD_VIEWER | DUEL_EFFECT_STATE_FLAG_INITIALIZED)) return 0;
+    if (!card || card != gCardPreview_Resources[VIEWER_SLOT].primary_object) return 0;
+    if ((gDuel_bEffectHandlerFlags & (VIEWER_SHOWN | VIEWER_CLOSING)) != VIEWER_SHOWN) return 0;
+    x -= card->xy.s.x;
+    y -= card->xy.s.y;
+    return x >= 0 && x < BIG_CARD_W && y >= 0 && y < BIG_CARD_H ? Cards_OnScreen() : 0;
+}

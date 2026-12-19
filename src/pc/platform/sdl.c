@@ -39,6 +39,7 @@
 #include "pc/debug/crash_test.h"
 #include "pc/debug/control.h"
 #include "pc/debug/hud.h"
+#include "pc/cards/cards_on_screen.h"
 #include "pc/debug/recorder.h"
 #include "pc/debug/replay_remote.h"
 #include "pc/guest/state.h"
@@ -175,6 +176,11 @@ static unsigned mouse_held;
  * the game's window, no menu, notice or panel up, is its, kept here until
  * its next host->mouse (claim_exit). */
 static int escape_claimed, escape_pressed;
+/* When a mod last asked for the pointer (pointer_read), in SDL's milliseconds: 0 for never. */
+static uint64_t pointer_asked;
+/* The card the button went down on (card_click), 0 for none: every press starts it again, whoever takes it. */
+static int card_pressed;
+static void card_click(int down, int window_x, int window_y);
 /* The wheel for a mod that points with the mouse (mod API 24, Mods_SetPointer):
  * the notches since it was last read, kept while a mod has taken the wheel,
  * which then makes no D-pad press. */
@@ -2634,6 +2640,7 @@ static void pump(void)
     while (SDL_PollEvent(&event)) {
         MenuEvent menu_event;
         translate(&event, &menu_event);
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) card_pressed = 0;
         if(event.type==SDL_EVENT_KEYMAP_CHANGED){controls_key_labels();continue;}
         if (event.type == SDL_EVENT_FINGER_DOWN || event.type == SDL_EVENT_FINGER_MOTION ||
             event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED) {
@@ -2849,6 +2856,8 @@ static void pump(void)
                                  ? (uint16_t)(mouse_bits | mouse_buttons[menu_event.button])
                                  : (uint16_t)(mouse_bits & ~mouse_buttons[menu_event.button]);
             }
+            if (event.button.button == SDL_BUTTON_LEFT && SDL_GetWindowFromEvent(&event) == window)
+                card_click(event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, menu_event.x, menu_event.y);
             break;
         case SDL_EVENT_MOUSE_WHEEL:
             if (wheel_taken) {
@@ -3362,6 +3371,47 @@ static void mouse_motion(int *dx, int *dy, unsigned *buttons, int escape)
     }
 }
 
+/* A place of the window in the game's picture coordinates (pointer_read, below), or 0 outside the picture. */
+static int picture_place(int window_x, int window_y, int *x, int *y)
+{
+    int pw = frame_width(), ph = logical_h;
+    float u, v;
+    if (window_x < layout.dst.x || window_x >= layout.dst.x + layout.dst.w || window_y < layout.dst.y ||
+        window_y >= layout.dst.y + layout.dst.h)
+        return 0;
+    if (pw <= 0 || ph <= 0 || layout.dst.w <= 0 || layout.dst.h <= 0) return 0;
+    u = ((float)window_x - layout.dst.x) / layout.dst.w * (float)pw;
+    v = ((float)window_y - layout.dst.y) / layout.dst.h * (float)ph;
+    /* To 240 rows, and the 320 columns of the 4:3 picture centred in the frame. */
+    *x = (int)SDL_floorf((u - ((float)pw - 320.0f * (float)ph / 240.0f) * 0.5f) * 240.0f / (float)ph);
+    *y = (int)SDL_floorf(v * 240.0f / (float)ph);
+    return 1;
+}
+
+/* Game > Edit a card by clicking it: the left button (or a finger) down and up on the card viewer's card opens the
+ * in-game editor, which reads the card on screen itself. What the menu, a panel, the touch controls or a mod that has
+ * the mouse took never comes here (pump), and the button must have gone down here too: a menu, a notice or a panel that
+ * opened or closed over the card in between is no click on it. A mod that asks where the pointer is keeps its clicks,
+ * one second after it last asked, and while a replay plays the screen is the recording's. */
+static void card_click(int down, int window_x, int window_y)
+{
+    const int pressed = card_pressed;
+    int x, y, on = 0;
+    card_pressed = 0;
+    if (Settings_Get(SET_CARD_CLICK_EDIT) && !Menu_IsOpen() && !Menu_NoticeShown() && !Panel_Shown() &&
+        !DeckMenu_Active() && !TouchPad_Editing() && !mouse_relative && !text_taken && !Recorder_PlayingReplay() &&
+        (!pointer_asked || SDL_GetTicks() - pointer_asked > 1000) &&
+        (!menu_visible || window_y >= Menu_Height()) && /* the bar may lie over the picture */
+        picture_place(window_x, window_y, &x, &y))
+        on = Cards_OnScreenAt(x, y);
+    if (down) card_pressed = on;
+    else if (on && on == pressed) {
+        LOG(LOG_MENU, "the card on screen was clicked: the editor opens on it");
+        show_cursor();
+        open_panel(PANEL_EDITOR);
+    }
+}
+
 /* host->pointer (API 24): the mouse's place in the game's picture
  * coordinates, 0..319 across and 0..239 down for the 4:3 picture, with the
  * wider frame's extra width on both sides in widescreen (x from -53 to 372),
@@ -3369,10 +3419,10 @@ static void mouse_motion(int *dx, int *dy, unsigned *buttons, int escape)
  * holds. The control channel's `pointer` stands in for the mouse in tests. */
 static int pointer_read(int *x, int *y, unsigned *buttons)
 {
-    int gx, gy, pw, ph;
+    int gx, gy;
     unsigned held;
-    float u, v;
 
+    pointer_asked = SDL_GetTicks();
     if (Control_Pointer(&gx, &gy, &held)) {
         *x = gx;
         *y = gy;
@@ -3382,19 +3432,7 @@ static int pointer_read(int *x, int *y, unsigned *buttons)
     if (!window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) || !pointer_inside || !pointer_is_mouse)
         return 0;
     if (Menu_IsOpen() || Menu_NoticeShown() || Panel_Shown() || pointer_y < Menu_Height()) return 0;
-    if (pointer_x < layout.dst.x || pointer_x >= layout.dst.x + layout.dst.w || pointer_y < layout.dst.y ||
-        pointer_y >= layout.dst.y + layout.dst.h)
-        return 0;
-    pw = frame_width();
-    ph = logical_h;
-    if (pw <= 0 || ph <= 0 || layout.dst.w <= 0 || layout.dst.h <= 0) return 0;
-    u = ((float)pointer_x - layout.dst.x) / layout.dst.w * (float)pw;
-    v = ((float)pointer_y - layout.dst.y) / layout.dst.h * (float)ph;
-    /* To 240 rows, and the 320 columns of the 4:3 picture centred in the frame. */
-    gx = (int)SDL_floorf((u - ((float)pw - 320.0f * (float)ph / 240.0f) * 0.5f) * 240.0f / (float)ph);
-    gy = (int)SDL_floorf(v * 240.0f / (float)ph);
-    *x = gx;
-    *y = gy;
+    if (!picture_place(pointer_x, pointer_y, x, y)) return 0;
     *buttons = mouse_held;
     return 1;
 }

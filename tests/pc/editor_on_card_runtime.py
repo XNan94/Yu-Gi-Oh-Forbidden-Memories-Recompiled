@@ -3,7 +3,8 @@
 
 For each case it starts the game with a window (SDL's offscreen driver), brings the
 screen up through the control channel, and opens Game > Editor... as a player does:
-a click in the menu bar. The editor logs the card it read as it opens
+a click in the menu bar, or, in the click-... cases, a click on the card itself (Game > Edit
+a card by clicking it). The editor logs the card it read as it opens
 ("editor: card on screen N", MEMORIES_TRACE=mods), and the game is then paused,
 so the test reads the log and ends the process. N is compared with what the
 control channel says of the same screen (the duel's hand and field records,
@@ -18,6 +19,7 @@ to learn the frame the screen is ready at (printed), then with it.
 It needs the built game and the disc (MEMORIES_DISC), as tools/pc/test_card_drops_mod.py does.
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import struct
@@ -34,6 +36,22 @@ OUT = ROOT / "tmp/pc/editor-on-card"
 GAME_MENU = (200, 13)    # the bar's Game at menu scale 1 (menu.c layout_bar)
 EDITOR_ITEM = (228, 95)  # its Editor... row
 CLICK_GAP = 400         # ms between the two clicks: the duel runs slowly on the test machine
+# Where the viewer's card is in a window of scale 2 under the menu bar (it is 140 x 196, at the picture's left), and a
+# place in the picture beside it.
+ON_CARD, BESIDE = (144, 246), (500, 246)
+# A mod that asks where the pointer is every frame: the clicks are its own then.
+POINTER_MOD = "pointer-asker"
+POINTER_C = """#include "pc/mods/modapi.h"
+static const MemoriesModHost *host;
+static void frame(void) { int x, y; unsigned buttons; host->pointer(host, &x, &y, &buttons); }
+int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)
+{
+    host = from;
+    mod->api = MEMORIES_MOD_API;
+    mod->frame = frame;
+    return 1;
+}
+"""
 LINE = "editor: card on screen "
 SETTINGS = {"menu_scale": 1, "touch_controls": 0}
 ENV = {"SDL_VIDEODRIVER": "offscreen", "SDL_AUDIODRIVER": "dummy", "MEMORIES_TRACE": "mods"}
@@ -314,6 +332,25 @@ CASES = [
 ]
 
 
+# A click on the card itself: (name, settings, where, whether the editor opens). The card is 2 to 141 across the picture
+# and 24 to 219 down; a 16:9 picture has 53 more columns at its left.
+ON, OFF, WIDE = {"card_click_edit": 1}, {"card_click_edit": 0}, {"card_click_edit": 1, "aspect": 2}
+CLICKS = [
+    ("click-card", ON, ON_CARD, True),
+    ("click-corner", ON, (280, 464), True),
+    ("click-right-of", ON, (286, 246), False),
+    ("click-below", ON, (144, 468), False),
+    ("click-beside", ON, BESIDE, False),
+    ("click-option-off", OFF, ON_CARD, False),
+    ("click-wide", WIDE, (376, 246), True),
+    ("click-wide-left-of", WIDE, (60, 246), False),
+    ("click-mod-off", dict(ON, **{f"mod.{POINTER_MOD}": 0}), ON_CARD, True),
+    ("click-mod-on", dict(ON, **{f"mod.{POINTER_MOD}": 1}), ON_CARD, False),
+    # The Game menu open over the picture: the click on the card closes it, and is no click on the card.
+    ("click-on-menu", ON, ON_CARD, False, lambda frame: f"{frame}:click:200:13,+300:click:144:246,+300:shot"),
+]
+
+
 # --- one case ---------------------------------------------------------------
 
 def log_card(folder):
@@ -327,6 +364,66 @@ def log_card(folder):
             if at >= 0:
                 return int(text[at + len(LINE):].split()[0])
     return None
+
+
+def pointer_mod():
+    """The folder of mods with POINTER_MOD in it, built for this game."""
+    folder = OUT / "mods" / POINTER_MOD
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "pointer_asker.c").write_text(POINTER_C, encoding="utf-8", newline="\n")
+    (folder / "mod.json").write_text(json.dumps({"id": POINTER_MOD, "name": "Pointer asker", "version": "1.0",
+                                                 "library": "pointer-asker"}), encoding="utf-8", newline="\n")
+    subprocess.run([sys.executable, str(ROOT / "tools/pc/build_mod.py"), str(folder), "--target", "i386"], check=True,
+                   stdout=subprocess.DEVNULL)
+    return folder.parent
+
+
+def click_card(executable, label, options, place, opens, script=None):
+    """A click at `place` of the window with the card viewer open, under `options`: the card the editor opens
+    on (None: it does not), and what it should be."""
+    folder = OUT / label
+    settings = dict(SETTINGS, scale=2, **options)
+    mods = pointer_mod() if any(key.startswith("mod.") for key in options) else None
+    frame, expected, got = 0, None, None
+    for run in ("learn", "play"):
+        out = folder / run
+        out.mkdir(parents=True, exist_ok=True)
+        for old_log in ("trace.log", "game.log"):   # they open in append mode: last run's lines are not this one's
+            (out / old_log).unlink(missing_ok=True)
+        env = dict(ENV, MEMORIES_TRACE="menu,window,mods", MEMORIES_LOG=str(out / "trace.log"),
+                   MEMORIES_SCREENSHOT_DIR=str(out))
+        if run == "play":
+            env["MEMORIES_SDL_SCRIPT"] = script(frame) if script else f"{frame}:click:{place[0]}:{place[1]},+300:shot"
+        game = Game(executable, out=out, settings=settings, env=env, headless=False, mods_dir=mods)
+        try:
+            expected = build_deck(game)
+            game.step(60)
+            if game.u8("gDuel_bEffectHandlerFlags") & 0x30 != 0x20:   # shown, and not closing (cards_on_screen.c)
+                raise ScreenNotReached("the viewer's card is not in its place")
+            frame = frame or game.frame
+            if run == "play":
+                if game.frame > frame:
+                    raise ScreenNotReached(f"the click's frame {frame} was passed while the viewer opened ({game.frame})")
+                for _ in range(120):
+                    got = log_card(out)
+                    if got is not None:
+                        break
+                    game.step(1)
+                # Nothing opened is an answer only once the click was there, and the mod, when one is on.
+                log = (out / "trace.log").read_text(errors="replace")
+                if f"press b1 at {place[0]},{place[1]}" not in log:
+                    raise ScreenNotReached(f"the click at {place} never came")
+                if options.get(f"mod.{POINTER_MOD}") and f"{POINTER_MOD}: loaded" not in log:
+                    raise ScreenNotReached("the mod that asks for the pointer is not on")
+            else:
+                frame += 5   # a little after it
+        finally:
+            if game.process.poll() is None:
+                game.process.kill()
+                game.process.wait()
+            game.close()
+    print(f"{label}: the click is at presented frame {frame}")
+    return (expected if opens else None), got
 
 
 def open_editor(executable, label, prepare, modes):
@@ -388,7 +485,7 @@ def open_editor(executable, label, prepare, modes):
 def main():
     global OUT
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--only", help="one case, by name")
+    parser.add_argument("--only", help="the cases whose name starts so")
     parser.add_argument("--executable", type=Path, help="the game to test (default: the build for this host)")
     parser.add_argument("--out", type=Path, help=f"where the runs are kept (default: {OUT})")
     arguments = parser.parse_args()
@@ -398,12 +495,15 @@ def main():
     if arguments.out:
         OUT = arguments.out.resolve()
     wrong = checked = 0
-    for name, prepare, modes in CASES:
-        if arguments.only and name != arguments.only:
+    runs = [(name, lambda name=name, prepare=prepare, modes=modes: open_editor(executable, name, prepare, modes))
+            for name, prepare, modes in CASES]
+    runs += [(name, lambda name=name, rest=rest: click_card(executable, name, *rest)) for name, *rest in CLICKS]
+    for name, run in runs:
+        if arguments.only and not name.startswith(arguments.only):
             continue
         checked += 1
         try:
-            expected, got = open_editor(executable, name, prepare, modes)
+            expected, got = run()
         except Exception as error:   # a case never takes the others down
             wrong += 1
             print(f"{name}: FAILED ({type(error).__name__}: {error})")
