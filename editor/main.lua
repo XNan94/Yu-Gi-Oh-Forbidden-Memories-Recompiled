@@ -202,6 +202,10 @@ local function act(action)
 end
 
 function event(e)
+    if #app.w.waiting > 0 then -- behind what waits for the next draw
+        app.w.waiting[#app.w.waiting + 1] = e
+        return true
+    end
     if e.type == "key" and e.key == "escape" then
         if app.asking then app.asking = nil
         elseif app.w:focused() then

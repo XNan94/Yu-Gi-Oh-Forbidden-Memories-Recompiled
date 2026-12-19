@@ -1392,6 +1392,30 @@ check("25. what is typed before the next draw goes to the field the focus was gi
     assert(edit[20] == 30 and not saved[1].drops[2], "card 20 at 30, of the duelist it was typed for")
 end)
 
+check("25b. Escape typed ahead comes after what was typed before it", function()
+    drops()
+    local add = has("Add a card")
+    for _, e in ipairs({{type = "down", x = add.x, y = add.middle, button = 1}, {type = "up", x = add.x, y = add.middle, button = 1},
+                        {type = "text", text = "card 20"}, {type = "key", key = "enter"}, {type = "text", text = "30"},
+                        {type = "key", key = "escape"}}) do event(e) end
+    show()
+    assert(focused_field() == nil and has("Add a card"), "Escape left the weight, not the screen")
+    press("Save")
+    assert(saved[1].drops[1].pow[20] == 30, "and the card has the weight typed before it")
+end)
+
+check("25c. and so does a press", function()
+    drops()
+    local add = has("Add a card")
+    local function tap(x, y) event({type = "down", x = x, y = y, button = 1}) event({type = "up", x = x, y = y, button = 1}) end
+    tap(add.x, add.middle)
+    for _, e in ipairs({{type = "text", text = "card 20"}, {type = "key", key = "enter"}, {type = "text", text = "30"}}) do event(e) end
+    tap(has("Teana").x, has("Teana").middle)
+    show()
+    press("Save")
+    assert(saved[1].drops[1].pow[20] == 30 and not saved[1].drops[2], "the weight went to the duelist it was typed for")
+end)
+
 check("26. the cards the mod changes come first in the drops, marked, and one taken out can come back", function()
     drops()
     give(20, 20)
