@@ -184,6 +184,14 @@ static void rules(void)
     assert(Tower_DuelRules() == (TOWER_RULE_NO_FUSIONS | TOWER_RULE_NO_EQUIPS));
     assert(Tower_Refuses(TOWER_RULE_NO_FUSIONS, 1, 2, 3) && Tower_Refuses(TOWER_RULE_NO_EQUIPS, 4, 5, 5));
     assert(Tower_StartingLifePoints(0, 8000) == 8000 && Tower_StartingLifePoints(1, 8000) == 300);
+    {
+        /* What the screen says is what the duel starts with: the side the floor leaves out has the mod's
+         * "limits", not 8000, and the player's own choice wins over both. */
+        TowerFloor one = {0};
+        one.life_points[1] = 300;
+        assert(Tower_FloorLifePoints(&one, 0, 0, 12000) == 12000 && Tower_FloorLifePoints(&one, 1, 0, 12000) == 300);
+        assert(Tower_FloorLifePoints(&one, 0, 500, 12000) == 500 && Tower_FloorLifePoints(&one, 1, 500, 12000) == 500);
+    }
     assert(Tower_OpponentDeck(deck) && deck[0] == 5 && deck[39] == 5);
     /* In its 3D battle (mode 1) too. */
     gMain_bActiveModeState = 1 | 0xC0;

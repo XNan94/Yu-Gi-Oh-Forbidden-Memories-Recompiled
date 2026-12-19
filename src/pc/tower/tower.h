@@ -266,6 +266,10 @@ int Tower_Refuses(int rule, int a, int b, int result);
 /* Duel_InitSideStates: the floor's starting LP for `side` (0 the player),
  * or `usual`. */
 int Tower_StartingLifePoints(int side, int usual);
+/* What the tower's screen says a floor's duel starts with, as the duel takes
+ * it (duel_scene.c): `picked`, the player's Cheats > Starting LP (0 for
+ * none), else the floor's own, else `usual`, a mod's "limits" or 8000. */
+int Tower_FloorLifePoints(const TowerFloor *floor, int side, int picked, int usual);
 /* Duel_ShuffleDeck: the floor's deck for the opponent; 0 when it has none. */
 int Tower_OpponentDeck(unsigned short cards[TOWER_DECK]);
 

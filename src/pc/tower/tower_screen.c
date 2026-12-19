@@ -26,6 +26,7 @@
  *   LEAVE    the title's second menu, the tower's button under the cursor
  */
 #include "tower.h"
+#include "pc/debug/cheats.h"
 #include "pc/free_duel/duelists.h"
 #include "pc/free_duel/busts.h"
 #include "pc/cards/cards.h"
@@ -41,6 +42,7 @@
 #include "types.h"
 #include "psyq/libgte.h"
 #include "psyq/libgpu.h"
+#include "game/card_constants.h"
 #include "game/duel_effect_states.h"
 #include "game/duel_effect_text.h"
 #include "game/fade.h"
@@ -754,8 +756,11 @@ static void show_status(void)
             }
             if (one->life_points[0] || one->life_points[1]) {
                 if (any) { glyph(&row, 0); glyph(&row, 0); }
-                numbers[0] = one->life_points[0] ? (unsigned)one->life_points[0] : 8000;
-                numbers[1] = one->life_points[1] ? (unsigned)one->life_points[1] : 8000;
+                int side, picked = Cheats_StartingLifePoints();
+                if (picked == DUEL_STARTING_LIFE_POINTS) picked = 0;
+                for (side = 0; side < 2; side++)
+                    numbers[side] = (unsigned)Tower_FloorLifePoints(one, side, picked,
+                        Tables_StartingLifePoints(side, one->duelist, DUEL_STARTING_LIFE_POINTS));
                 own(&row, TEXT_OWN_TOWER_LIFE_POINTS, "LP YOU %d COM %d", numbers, NULL);
                 any = 1;
             }
