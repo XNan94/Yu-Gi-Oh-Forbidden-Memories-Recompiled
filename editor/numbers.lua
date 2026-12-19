@@ -168,6 +168,14 @@ function Numbers.get(project, field)
     return field.game, false
 end
 
+-- What a duel with that opponent starts with on a side ("player", "opponent"), where nothing closer to it says: its own LP, those
+-- of "all", the side's and the start's (Tables_StartingLifePoints).
+function Numbers.starting_life(project, who, side)
+    local function of(duelist) return {"limits", "life_points", "duelists", {duelist = duelist}, side} end
+    local from = {of("all"), within("life_points", side), START}
+    return (Numbers.get(project, {path = of(who or "all"), game = 8000, low = 1, high = LIFE, from = from}))
+end
+
 local function name_for(project, step)
     if type(step) == "string" then return step end
     if step.card then return project:disc(step.card).name end

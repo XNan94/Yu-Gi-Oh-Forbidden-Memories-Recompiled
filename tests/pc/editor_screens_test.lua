@@ -2022,7 +2022,7 @@ check("45b. a window too narrow for the tabs has More for the next ones, and bac
     local seen = {}
     for page = 1, 5 do
         local here = 0
-        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Packs", "Stars", "Values", "Mod"}) do
+        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Packs", "Tower", "Stars", "Values", "Mod"}) do
             local tab = has(title)
             if tab and tab.middle < 100 then
                 seen[title], here = true, here + 1
@@ -2037,7 +2037,7 @@ check("45b. a window too narrow for the tabs has More for the next ones, and bac
     end
     local count = 0
     for _ in pairs(seen) do count = count + 1 end
-    assert(count == 12, "each is in one of the pages: " .. count)
+    assert(count == 13, "each is in one of the pages: " .. count)
 end)
 
 check("46. starter decks and pools: made, filled, weighed, copied and removed", function()
@@ -2198,6 +2198,118 @@ check("48. packs: made, named, priced, filled, a second rarity, and moved", func
         key("escape")
         press("Save")
         assert(#saved[3].members.packs == 1 and saved[3].members.packs[1].name == "Pack 1!" and saved[3].members.packs[1].id == "pack-1", touch .. ": renamed")
+    end
+    ui.touch = 0
+end)
+
+check("49. the tower: a floor with its opponent, deck and reward", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        -- A line below the window: the wheel brings it in sight.
+        local function reach(name)
+            for _ = 1, 20 do
+                if has(name) then return press(name) end
+                event({type = "wheel", x = 700, y = 500, wheel = -1})
+                show()
+            end
+            error(touch .. ": not to be reached: " .. name)
+        end
+        tab("Tower")
+        press("New")
+        type("S")
+        type("i")
+        local times = 0
+        for _, t in ipairs(texts) do if t.text == "001  Simon Muran" then times = times + 1 end end
+        assert(times == 1, touch .. ": an opponent once in the list")
+        press("001  Simon Muran")
+        reach("The opponent's life points")
+        type("4000")
+        key("enter")
+        press("Done")
+        reach("Its deck")
+        assert(has("The opponent's own"), touch .. ": its own before a card is added")
+        press("Add a card")
+        type("Kuriboh")
+        press("007  Kuriboh")
+        type("3")
+        key("enter")
+        assert(has_part("3 of 40 cards"), touch .. ": three copies")
+        press("Add a card")
+        type("Card 1")
+        press("001  Card 1")
+        assert(after("Copies") == "1", touch .. ": another card's copies, not the last one's")
+        press("Take out")
+        press("Add a card")
+        key("escape")
+        key("escape")
+        assert(has("Copies") and has("Add a card"), touch .. ": Escape goes back to the deck")
+        key("escape")
+        assert(has("Opponent") and not has("Copies"), touch .. ": and from the deck to the lines")
+        reach("Starchips, first win")
+        type("25")
+        key("enter")
+        press("Done")
+        assert(has("Starchips, first win"), touch .. ": Done goes back to the line pressed")
+        reach("Cards, first win")
+        press("Add a card")
+        type("Kuriboh")
+        press("007  Kuriboh")
+        assert(has("007  Kuriboh"), touch .. ": the reward's card")
+        press("Done")
+        press("The tower")
+        press("Name")
+        type("My Tower")
+        key("enter")
+        press("Done")
+        reach("Cards a won duel gives")
+        press("As the player set")
+        press("Done")
+        assert(has("As the player set"), touch .. ": the drops")
+        press("1  Simon Muran")
+        press("Copy")
+        press("1  Simon Muran")
+        reach("Its deck")
+        press("2  Simon Muran")
+        assert(has("Opponent") and not has("Copies"), touch .. ": another floor shuts the deck")
+        local light = button_of("2  Simon Muran")
+        assert(light and light.y > button_of("The tower").y and light.h < 60, touch .. ": the light is on the floor shown")
+        press("Up")
+        press("Remove")
+        press("Save")
+        local tower = saved[1].members.tower
+        assert(tower.name == "My Tower" and tower.floors[1].duelist == "Simon Muran", touch .. ": saved, named")
+        assert(tower.floors[1].life_points.opponent == 4000 and tower.floors[1].deck.Kuriboh == 3,
+               touch .. ": its life points and deck")
+        assert(tower.floors[1].reward.starchips == 25 and tower.floors[1].reward.cards[1] == "Kuriboh",
+               touch .. ": its reward")
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {name = "Old", tower = {floors = setmetatable({5, {}, {duelist = "1"}}, {__list = true})}}}})
+        press("Old")
+        tab("Tower")
+        press("1  None")
+        assert(has_part("It is no floor"), touch .. ": a floor that is a number")
+        assert(has("3  Simon Muran"), touch .. ": an opponent written by its number")
+        press("2  None")
+        press("Opponent")
+        press("Cancel")
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {name = "Old", limits = {life_points = {start = 12000, opponent = 9000}},
+                                   tower = {floors = setmetatable({{duelist = 1}}, {__list = true})}}}})
+        press("Old")
+        tab("Tower")
+        press("1  Simon Muran")
+        assert(has("12000  (the game's)") and has("9000  (the game's)"), touch .. ": the life points the Values tab gives")
+        press("The player's life points")
+        assert(has_part("empty for 12000"), touch .. ": said under the field too")
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", tower = 7}}})
+        press("Old")
+        tab("Tower")
+        assert(has_part("It is no tower"), touch .. ": a tower that is a number")
+        press("Name")
+        press("Done")
     end
     ui.touch = 0
 end)
