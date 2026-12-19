@@ -18,6 +18,8 @@ each opens what the other saved.
   letters each (`editor/card_text.lua`), and counts them, as the card shows eight; Enter breaks one by hand. On a phone the tabs
   give way to it while its keyboard is up. ATK and DEF go in tens, up to 5110, which is what the disc's records
   hold. **As on the disc** takes the mod's changes to that card away.
+- **Mod**: the name, author, version and description the Mods window shows. Only the ones you change are written; an
+  emptied author, version or description is taken out of `mod.json`. The folder and the id stay.
 - The first mod you open starts on the card the game showed behind the editor, and the bar says so ("Kuriboh is on the
   screen: open or name a mod to change it.").
 - **The drops**, under the Drops button: the opponents on the left, changed ones marked; on the right one of their pools

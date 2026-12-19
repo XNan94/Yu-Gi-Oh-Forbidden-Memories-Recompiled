@@ -83,7 +83,7 @@ function project.read(name)
     if manifest then return manifest end
     return nil, "cannot read " .. name
 end
-function project.save(name, title, changed, drops, fusions, equips, rituals, duelists)
+function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info)
     if save_fails then return nil, "disk full" end
     -- The pool edits are a list (project.lua pool_edits); the checks here ask for one by its opponent and pool.
     local by_opponent = {}
@@ -92,7 +92,7 @@ function project.save(name, title, changed, drops, fusions, equips, rituals, due
         by_opponent[edit.opponent][edit.pool] = edit.body
     end
     saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = by_opponent, list = drops, fusions = fusions,
-                        equips = equips, rituals = rituals, duelists = duelists}
+                        equips = equips, rituals = rituals, duelists = duelists, info = info}
     return true
 end
 function project.play(name)
@@ -1551,6 +1551,75 @@ check("30. a text's lines are the ones cards.c encode_description makes", functi
         for k, line in ipairs(lines(case[1])) do got[k] = case[1]:sub(line.first, line.last) end
         assert(table.concat(got, "|") == case[2], case[1] .. ": " .. table.concat(got, "|"))
     end
+end)
+
+-- --- what the mod says of itself ------------------------------------------------
+
+check("31. the Mod screen writes the mod's name, author, version and description, and only what changed", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", author = "Ana", version = 2}}})
+        press("Old")
+        press("Mod")
+        assert(has("Ana") and has("2") and has_part("old, which stay"), touch .. ": as the file has it")
+        assert(not project_unsaved(), touch .. ": nothing to save")
+        press("Ana")
+        key("end")
+        type(" B")
+        key("enter")
+        press("Description")
+        local label = has("Description")
+        event({type = "down", x = label.x + 120, y = label.middle, button = 1})
+        event({type = "up", x = label.x + 120, y = label.middle, button = 1})
+        show()
+        type("One line")
+        key("enter")
+        type("Two")
+        key("escape")
+        press("Save")
+        local last = saved[#saved]
+        assert(last.info.author == "Ana B" and last.info.description == "One line\nTwo", touch .. ": the two written")
+        assert(last.info.version == nil and last.name == nil, touch .. ": the others not")
+        assert(not project_unsaved(), touch .. ": and all is saved")
+    end
+    ui.touch = 0
+end)
+
+check("31b. on a phone the description is written above the keyboard too", function()
+    ui.touch = 44
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", description = "Mine"}}})
+    press("Old")
+    press("Mod")
+    press("Mine")
+    local box, tabs = writing_box()
+    assert(box.y + box.h <= 720 * 45 // 100 + 1 and box.h >= 4 * 20 and not tabs, "above it, in the tabs' place: " .. box.y .. " " .. box.h)
+    key("escape")
+    assert(select(2, writing_box()) and has("Author"), "and the rest is back")
+    ui.touch = 0
+end)
+
+check("32. a mod is renamed, an emptied name is the one it had, and an emptied author is taken away", function()
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", author = "Ana"}}})
+    press("Old")
+    press("Mod")
+    local name = has("Name")
+    event({type = "down", x = name.x + 300, y = name.middle, button = 1})
+    show()
+    for _ = 1, 3 do key("backspace") end
+    key("enter")
+    assert(has("O") and not has_part("nil"), "never without a name: the last letter stays")
+    event({type = "down", x = name.x + 300, y = name.middle, button = 1})
+    show()
+    key("backspace")
+    type("New")
+    key("enter")
+    press("Ana")
+    key("end")
+    for _ = 1, 3 do key("backspace") end
+    key("enter")
+    press("Save")
+    assert(saved[#saved].info.author == "", "taken away")
+    assert(saved[#saved].name == "New", "renamed: " .. tostring(saved[#saved].name))
 end)
 
 for _, c in ipairs(checks) do

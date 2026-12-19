@@ -57,6 +57,7 @@ typedef struct ModProjectDuelist { int place; int present; const char *name; con
 typedef struct ModProject {
     const char *id, *name;            /* written first when `old` is NULL; `name` also replaces the old one when
                                         not NULL */
+    const char *author, *version, *description; /* the mod's own: NULL as they were, "" to take one away */
     const ModProjectCard *cards;      /* no card twice; may be NULL when count is 0 */
     int count;
     int (*card_named)(const char *name);   /* a card's number by its disc name, 0 for none ("replace" may be a
