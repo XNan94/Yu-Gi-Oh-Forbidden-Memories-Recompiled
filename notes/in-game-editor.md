@@ -39,6 +39,10 @@ each opens what the other saved.
   is face up may have up to four conditions, edited the same way. With no effects, **None at all** writes an empty list, which
   takes away those of another mod. An effect of the file that the game leaves out says so, and stays as it is until it is changed. Write what
   the effects do in the card's text: the game shows only the text.
+- **Starter**: what a new game begins with. **New deck** writes one down, its cards by their copies, forty in all, and its weight
+  against the other decks; **New pool** draws a number of cards by their weights, and the game deals from the pools when
+  together they draw forty and no deck is written. An entry the game would not deal says why; a card of another mod stays as
+  it is (`"starter"`, `"starter_pools"`, `editor/starters.lua`).
 - **Values**: the game's numbers, in groups: starting life points and caps, the LP of each duelist, what a few cards do, the
   attack traps, the deck and the chest, rewards, the rank score, two players and the records. Each shows what the mod says, or
   the number it has without (`not the mod's`); one pressed is typed, within the bounds shown, and emptied, or **As the game
@@ -371,6 +375,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | `editor/mods.lua`, `editor/cards.lua`, `editor/drops.lua`, `editor/fusions.lua`, `editor/equips.lua`, `editor/rituals.lua`, `editor/duelists.lua` | the screens (Decks is `drops.lua` with `kind = "decks"`) |
 | `editor/project.lua` | one mod being edited: the disc's cards with its changes over them |
 | `editor/effects.lua`, `editor/monster_effects.lua` | a monster's effects: the panes, and the rules they follow |
+| `editor/starter.lua`, `editor/starters.lua` | the starter decks and pools: the screen, and their rules |
 | `editor/values.lua`, `editor/numbers.lua` | the game's numbers: the screen, and where each is in `mod.json` |
 | `editor/widgets.lua` | buttons, lists and text fields |
 | `editor/names.lua` | the disc's names of types, attributes and stars |

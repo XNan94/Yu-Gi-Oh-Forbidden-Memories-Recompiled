@@ -26,6 +26,7 @@ local screens = {
     equips = ui.include("equips.lua")(app),
     rituals = ui.include("rituals.lua")(app),
     duelists = ui.include("duelists.lua")(app),
+    starter = ui.include("starter.lua")(app),
     values = ui.include("values.lua")(app),
     info = ui.include("info.lua")(app),
 }
@@ -35,7 +36,7 @@ local screen = "mods"
 local TABS = {{name = "cards", title = "Cards"}, {name = "drops", title = "Drops"}, {name = "decks", title = "Decks"},
               {name = "fusions", title = "Fusions"}, {name = "equips", title = "Equips"},
               {name = "rituals", title = "Rituals"}, {name = "duelists", title = "Duelists"},
-              {name = "values", title = "Values"}, {name = "info", title = "Mod"}}
+              {name = "starter", title = "Starter"}, {name = "values", title = "Values"}, {name = "info", title = "Mod"}}
 
 -- The pools the editor works with: the game's disc and names, the editor's own arithmetic (pools.lua).
 local Pools = ui.include("pools.lua")
@@ -145,18 +146,34 @@ end
 -- The mod's screens, its cards, drops, decks, fusions and rituals: a row of their own under the bar, so the bar's
 -- message keeps its width. The one shown looks chosen (its accent colour, its text as usual); pressing it does
 -- nothing. Returns the height it took.
+-- A window too narrow for them all has the ones that fit, from `tab_first` on, and "More" for the next.
+local tab_first, tab_next = 1, 1
 local function tabs(width, top)
     if not app.project then return 0 end
     local w, u, gap = app.w, ui.unit, 8 * ui.unit
     local x, row, room = 2 * gap, w.row, width - 4 * gap
-    for _, tab in ipairs(TABS) do room = room - ui.text_width(tab.title) end
-    if room < #TABS * 24 * u + (#TABS - 1) * gap then gap = 4 * u end -- a narrow window has them closer
-    local pad = math.max(4 * u, math.min(24 * u, (room - (#TABS - 1) * gap) // #TABS))
-    for _, tab in ipairs(TABS) do
+    local words = 0
+    for _, tab in ipairs(TABS) do words = words + ui.text_width(tab.title) end
+    if room - words < #TABS * 24 * u + (#TABS - 1) * gap then gap = 4 * u end -- closer, before any is left out
+    local pad = math.min(24 * u, (room - words - (#TABS - 1) * gap) // #TABS)
+    local last, more = #TABS, nil
+    if pad < 16 * u then -- a button's own room on each side of its text
+        pad, more = 16 * u, ui.text_width("More") + 16 * u
+        local used = more
+        last = tab_first - 1
+        while last < #TABS and used + gap + ui.text_width(TABS[last + 1].title) + pad <= room do
+            last = last + 1
+            used = used + gap + ui.text_width(TABS[last].title) + pad
+        end
+        tab_next = last < #TABS and last + 1 or 1
+    else tab_first = 1 end
+    for i = tab_first, last do
+        local tab = TABS[i]
         local tab_width = ui.text_width(tab.title) + pad
         w:button("tab_" .. tab.name, x, top, tab_width, tab.title, {accent = screen == tab.name})
         x = x + tab_width + gap
     end
+    if more then w:button("tabs_more", x, top, more, "More") end
     return row + gap
 end
 
@@ -210,6 +227,7 @@ local function act(action)
             app.asking = nil
             leave(false)
         end
+    elseif id == "tabs_more" then tab_first = tab_next
     elseif id and id:match("^tab_") then
         app.show(id:sub(5))
     else screens[screen].act(action) end

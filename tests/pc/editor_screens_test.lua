@@ -2012,6 +2012,77 @@ check("45. the game's numbers: typed, out of their bounds, taken out, and by due
     ui.touch = 0
 end)
 
+check("45b. a window too narrow for the tabs has More for the next ones, and back to the first", function()
+    start()
+    create_mod("My Mod 2!")
+    assert(has("Cards") and has("Mod") and not has("More"), "all in a wide one")
+    local function narrow() texts = {} draw(480, 720) end
+    narrow()
+    assert(has("Cards") and has("More") and not has("Mod"), "those that fit")
+    local seen = {}
+    for page = 1, 5 do
+        local here = 0
+        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Values", "Mod"}) do
+            local tab = has(title)
+            if tab and tab.middle < 100 then
+                seen[title], here = true, here + 1
+                assert(tab.x + 8 * #title <= 480, title .. " is whole")
+            end
+        end
+        assert(here > 0, "page " .. page .. " has tabs")
+        local more = has("More")
+        event({type = "down", x = more.x, y = more.middle, button = 1})
+        event({type = "up", x = more.x, y = more.middle, button = 1})
+        narrow()
+    end
+    local count = 0
+    for _ in pairs(seen) do count = count + 1 end
+    assert(count == 10, "each is in one of the pages: " .. count)
+end)
+
+check("46. starter decks and pools: made, filled, weighed, copied and removed", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        press("Starter")
+        assert(has("A new game deals the disc's starter deck") and not project_unsaved(), touch .. ": none")
+        press("New deck")
+        assert(has_part("0 of 40 cards") and has("not dealt"), touch .. ": an empty one")
+        press("Add a card")
+        type("Kuriboh")
+        key("enter")
+        type("37")
+        assert(has("37"), touch .. ": its copies as they are typed")
+        if touch > 0 then assert(not has("Name"), "the line typed in is the first") end
+        key("enter")
+        press("Add a card")
+        type("Card 2")
+        press("002  Card 2")
+        type("3")
+        key("enter")
+        assert(has("deck") and has_part("Kuriboh: Build Deck takes"), touch .. ": forty, and the warning")
+        press("Save")
+        local deck = saved[1].members.starter[1]
+        assert(deck.Kuriboh == 37 and deck["Card 2"] == 3 and deck.name == "Deck 1", touch .. ": saved")
+        press("New pool")
+        press_beside("Draws")
+        type("12")
+        key("enter")
+        press("Add a card")
+        type("Kuriboh")
+        key("enter")
+        type("5")
+        key("enter")
+        assert(has_part("The pools draw 12 of 40") and has("draws 12"), touch .. ": the pools' sum")
+        press("Copy")
+        press("Remove pool")
+        press("Save")
+        assert(#saved[2].members.starter_pools == 1 and saved[2].members.starter_pools[1].cards.Kuriboh == 5, touch .. ": the copy removed")
+    end
+    ui.touch = 0
+end)
+
 for _, c in ipairs(checks) do
     local ok, why = pcall(c.f)
     if not ok then error(c.name .. ": " .. tostring(why), 0) end

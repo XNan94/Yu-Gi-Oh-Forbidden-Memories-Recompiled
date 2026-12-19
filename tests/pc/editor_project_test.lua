@@ -333,6 +333,48 @@ do
     assert(q:equip_bonus(1) == 900, "an equip with none of its own")
 end
 
+-- What a new game begins with: the written decks and the pools.
+do
+    local Starters = dofile((project_path:gsub("project%.lua$", "starters.lua")))
+    local function ordered(order, t) return setmetatable(t, {__order = order, __null = {}}) end
+    local deck = ordered({"name", "weight", "Kuriboh", "mod:x", "2", "nobody", "Tiny"},
+                         {name = "One", weight = 3, Kuriboh = 10, ["mod:x"] = 5, ["2"] = 1, nobody = 9, Tiny = 24})
+    local p = project({starter = deck})
+    local cards, total = Starters.cards(p, "deck", deck)
+    assert(#cards == 3 and cards[1].id == 2 and cards[1].count == 11, "one named twice is one card")
+    assert(cards[2].id == nil and cards[2].name == "mod:x" and total == 40, "another mod's counts, and nobody does not")
+    assert(Starters.problem(p, "deck", deck) == nil and Starters.warning(p, "deck", deck), "dealt, with a warning")
+    assert(Starters.name("deck", deck, 1) == "One" and Starters.number("deck", deck) == 3, "its name and weight")
+    Starters.set_card(p, "deck", 1, 2, 3)
+    local now = p:member("starter")
+    assert(now.Kuriboh == 3 and now["2"] == nil and now["mod:x"] == 5 and now.nobody == 9, "set once, the rest kept")
+    assert(deck.Kuriboh == 10 and p:unsaved(), "the file's own not written over")
+    assert(getmetatable(now).__order[3] == "Kuriboh" and not getmetatable(now).__list, "in its place, and a lone deck still")
+    assert(Starters.problem(p, "deck", now):find("32 of 40"), "left out")
+    Starters.set_card(p, "deck", 1, 2, 0)
+    assert(p:member("starter").Kuriboh == nil, "taken out")
+    for _, odd in ipairs({{weight = -1}, {weight = 40000}, {weight = "3"}, 5, setmetatable({}, {__list = true})}) do
+        assert(Starters.problem(p, "deck", odd), "refused")
+    end
+    local second = Starters.add(p, "deck", 1)
+    assert(second == 2 and getmetatable(p:member("starter")).__list and p:member("starter")[2].name == "One copy", "a copy makes a list")
+    Starters.set(p, "deck", 2, "weight", 0)
+    assert(p:member("starter")[2].weight == 0 and p:member("starter")[1].weight == 3, "of that one alone")
+    Starters.remove(p, "deck", 1)
+    assert(#p:member("starter") == 1 and p:member("starter")[1].name == "One copy", "the first removed")
+    Starters.remove(p, "deck", 1)
+    assert(p:member("starter") == nil, "none left")
+    local q = project()
+    assert(Starters.add(q, "pool") == 1 and q:member("starter_pools")[1].draws == 0, "an empty pool")
+    Starters.set(q, "pool", 1, "draws", 16)
+    assert(Starters.problem(q, "pool", q:member("starter_pools")[1]) and Starters.drawn(q) == 0, "which cannot draw")
+    Starters.set_card(q, "pool", 1, 2, 100)
+    local pool = q:member("starter_pools")[1]
+    assert(pool.cards.Kuriboh == 100 and Starters.problem(q, "pool", pool) == nil and Starters.drawn(q) == 16, "with a card it does")
+    assert(not q:member("starter") and #Starters.list(q, "deck") == 0, "no deck by it")
+    for _, odd in ipairs({"x", 5, true}) do assert(#Starters.list(project({starter_pools = odd}), "pool") == 0, "no list") end
+end
+
 -- The list of a monster's effects: kept as the file has it, whatever it holds, and set whole.
 do
     local odd = {{when = "summon", ["do"] = "boost", attack = 5, mine = {1, {a = true}}}, 7, "x"}
