@@ -11,15 +11,19 @@ each opens what the other saved.
 
 - The first screen lists the mods in your own mods folder. Press one to open it, or name a new one and press **Create**
   (or Enter). The folder and id of "My Mod 2!" are `my-mod-2`.
-- **The cards.** The disc's 722 on the left, with a search by name or number; the one chosen on the right: name, ATK,
+- **The cards.** The disc's 722 on the left, with a search by name or number (the card whose number or whole name
+  is what you type comes first; then the names that begin with it; then those with a word that does; then the rest;
+  each group by card number); the one chosen on the right: name, ATK,
   DEF, level, attribute, guardian stars and type. ATK and DEF go in tens, up to 5110, which is what the disc's records
   hold. **As on the disc** takes the mod's changes to that card away.
 - The first mod you open starts on the card the game showed behind the editor, and the bar says so ("Kuriboh is on the
   screen: open or name a mod to change it.").
 - **The drops**, under the Drops button: the opponents on the left, changed ones marked; on the right one of their pools
   (S/A-POW, B/C/D or S/A-TEC) as the mod makes it, its cards by weight with their chance in percent of 2048. A card's
-  weight is typed in the field, **Add a card** searches the disc's 722 for one, **Take out** removes the chosen card and
+  weight is typed in the field, **Add a card** searches the disc's 722 for one (type, Enter takes
+  the first found, then type its weight and Enter again), **Take out** removes the chosen card and
   **As on the disc** puts the pool back as the disc has it.
+  The cards the mod adds, changes or takes out come first and say so; a weight given to one taken out brings it back.
 - **The fusions**, under the Fusions button: the disc's fusion table with the mod's rules over it (this mod's:
   another installed mod's rules are not shown, as on Drops), as one list (card A + card B, and what it makes,
   "never" for a forbidden pair, "mod" for a pair the mod changed), with a search by card name or number. Above it,

@@ -14,6 +14,7 @@ W.__index = W
 W.colors = {
     panel = 0x23272e, button = 0x383d48, hover = 0x464c59, accent = 0x356dd0, text = 0xffffff, muted = 0x9aa3b2,
     selected = 0x2a3f60, field = 0x101216, bar = 0x5d6b82, disabled = 0x2b2f37,
+    background = 0x181b20, -- editor_window.c's
 }
 local colors = W.colors
 
@@ -26,6 +27,7 @@ function W.new(ui)
         row = row_height(ui),
         widgets = {},                           -- what the last draw put on the screen, in order
         states = {},                            -- a list's scroll, a field's caret, by id
+        waiting = {},                           -- keys and text for a field not drawn yet, in order
     }, W)
 end
 
@@ -41,7 +43,7 @@ function W:finish()
     for id in pairs(self.states) do
         if not drawn[id] then self.states[id] = nil end
     end
-    if self.focus_id and not drawn[self.focus_id] then self.focus_id = nil end
+    if self.focus_id and not drawn[self.focus_id] then self.focus_id, self.select = nil, nil end
     if self.keys_list and not drawn[self.keys_list] then self.keys_list = nil end
 end
 
@@ -181,6 +183,10 @@ function W:field(id, x, y, width, text, options)
     if state.text ~= text then -- the screen's value, not what was typed here
         state.text, state.caret, state.all = text, #text + 1, nil
     end
+    if self.select and self.focus_id == id then -- a focus given by W:focus: a number selected whole
+        state.all = options and options.digits and text ~= "" or nil
+        self.select = nil
+    end
     local focused = self.focus_id == id
     local caret = ui.text_width(text:sub(1, state.caret - 1))
     local room = width - 2 * pad
@@ -207,9 +213,10 @@ end
 function W:focused() return self.focus_id end
 
 -- Gives a field the focus (nil: none has it). The one that had it is done: its action.
-function W:focus(id)
+-- A field not drawn yet (the next frame's) takes it then; `select` selects its number whole, as a press does.
+function W:focus(id, select)
     local old = self.focus_id
-    self.focus_id = id
+    self.focus_id, self.select = id, select
     if old and old ~= id and self.states[old] then
         return {id = old, kind = "done", text = self.states[old].text}
     end
@@ -217,7 +224,7 @@ end
 
 -- The focus moved here by a press or Tab: a number is selected whole.
 local function enter(self, g)
-    self.focus_id = g.id
+    self.focus_id, self.select = g.id, nil
     state_of(self, g.id).all = g.options.digits and state_of(self, g.id).text ~= "" or nil
 end
 
@@ -347,6 +354,11 @@ end
 
 -- What an event did (nil for nothing a screen must know), and whether the screen must be drawn again.
 function W:event(e)
+    -- Typed between a focus given to a field and the draw that puts it there: main.lua gives it back after that draw.
+    if (e.type == "text" or e.type == "key") and self.focus_id and not named(self, self.focus_id) then
+        self.waiting[#self.waiting + 1] = e
+        return nil, true
+    end
     if e.type == "down" then
         if e.button ~= 1 then return nil, false end
         return down(self, e)

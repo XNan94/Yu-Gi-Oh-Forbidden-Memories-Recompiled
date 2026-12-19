@@ -706,15 +706,24 @@ function Project:cards_of(weights)
     return out
 end
 
--- This pool's cards and weights, by card, the heaviest first (the lower id first between equals).
+-- A pool's cards in the list's order, and what the mod does to them, {[card] = "added", "changed" or "taken out"}: those
+-- first, by number, so that none moves while its weight is typed (one taken out stays, to be given a weight again), then
+-- the rest by weight. Adding a card moves every weight a little: that is the game's doing, and marks none.
 function Project:pool_cards(opponent, pool)
-    local out, weights = {}, self:pool(opponent, pool)
-    for card in pairs(weights) do out[#out + 1] = card end
-    table.sort(out, function(a, b)
-        if weights[a] ~= weights[b] then return weights[a] > weights[b] end
-        return a < b
-    end)
-    return out
+    local weights, marks, out = self:pool(opponent, pool), {}, {}
+    if self:pool_changed(opponent, pool) and not self:pool_read_only(opponent, pool) then
+        local disc = self:disc_pool_capped(opponent, pool)
+        for card in pairs(self:touched_cards(opponent, pool)) do
+            local now, was = (weights[card] or 0) > 0, (disc[card] or 0) > 0
+            marks[card] = now and (was and "changed" or "added") or was and "taken out" or nil
+        end
+    end
+    for card in pairs(marks) do out[#out + 1] = card end
+    table.sort(out)
+    for _, card in ipairs(self:cards_of(weights)) do
+        if not marks[card] then out[#out + 1] = card end
+    end
+    return out, marks
 end
 
 -- A card's chance in a pool, in percent of 2048, as a text: "1.9%".
@@ -723,16 +732,37 @@ function Project:chance(opponent, pool, card)
     return string.format("%.1f%%", weight * 100 / 2048)
 end
 
--- The cards whose name or number has `wanted` in it (all 722 when it is empty).
-function Project:search(wanted)
-    wanted = wanted:lower()
-    local out = {}
-    for id = 1, self.game.count do
-        if wanted == "" or self:disc(id).name:lower():find(wanted, 1, true) or tostring(id) == wanted then
-            out[#out + 1] = id
-        end
+-- How near a name is to a search (`wanted` in lower case): 1 when it is it, 2 when it begins with it, 3 when one of its
+-- words does, 4 when it has it elsewhere, nil when it has it not. No word begins after an apostrophe or inside an accented letter.
+local function rank(name, wanted)
+    local best, at = nil, 1
+    while true do
+        local from = name:find(wanted, at, true)
+        if not from then return best end
+        if from == 1 then return name == wanted and 1 or 2 end
+        if not name:find("^[%w'\x80-\xFF]", from - 1) then return 3 end
+        best, at = 4, from + 1
     end
+end
+
+-- The ids, 1 to `count`, whose name (name_of(id)) or number a search finds, the nearest first: the one of that number
+-- or name, the names that begin with it, then a word of theirs, then the rest; by number in each, all when it is empty.
+-- Groups and no sort: some screens search at every draw.
+function Project:ranked(count, name_of, wanted)
+    wanted = wanted:lower()
+    local groups = {{}, {}, {}, {}}
+    for id = 1, count do
+        local group = groups[(wanted == "" or tostring(id) == wanted) and 1 or rank(name_of(id):lower(), wanted)]
+        if group then group[#group + 1] = id end
+    end
+    local out = groups[1]
+    for i = 2, 4 do table.move(groups[i], 1, #groups[i], #out + 1, out) end
     return out
+end
+
+-- The disc's cards a search finds.
+function Project:search(wanted)
+    return self:ranked(self.game.count, function(id) return self:disc(id).name end, wanted)
 end
 
 -- --- fusions --------------------------------------------------------------

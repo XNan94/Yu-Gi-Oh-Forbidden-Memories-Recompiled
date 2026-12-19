@@ -31,6 +31,19 @@ return function(app, kind)
 
     local function weight_of(card) return app.project:pool(opponent, pool)[card] or 0 end
 
+    -- The chosen card in sight: its first edit takes it up among the mod's.
+    local function show_chosen()
+        for i, card in ipairs((app.project:pool_cards(opponent, pool))) do
+            if card == chosen then w:scroll_to("drops", i) end
+        end
+    end
+
+    -- Gives a field the focus, and does what the field it leaves has to do (its done is not lost).
+    local function focus(id, select)
+        local done = w:focus(id, select)
+        if done then screen.act(done) end
+    end
+
     -- The lines of the right side, each a function drawing itself at y: while a finger's keyboard covers the lower
     -- half, the line being typed in comes first, as cards.lua does.
     local function draw_lines(x, y, room, height, gap)
@@ -97,7 +110,7 @@ return function(app, kind)
                 if adding then return end
                 local button = (room - 2 * gap) // 3
                 w:button("add", x, y, button, "Add a card")
-                w:button("take_out", x + button + gap, y, button, "Take out", {disabled = chosen == nil})
+                w:button("take_out", x + button + gap, y, button, "Take out", {disabled = chosen == nil or weight_of(chosen) == 0})
                 w:button("reset_pool", x + 2 * (button + gap), y, button, "As on the disc",
                          {disabled = not app.project:pool_changed(opponent, pool)})
             end)
@@ -109,7 +122,7 @@ return function(app, kind)
                     return string.format("%03d  %s", found[i], app.project:disc(found[i]).name)
                 end, #found > 0 and 1 or nil)
             else
-                local cards = app.project:pool_cards(opponent, pool)
+                local cards, marks = app.project:pool_cards(opponent, pool)
                 local at = {}
                 for i, card in ipairs(cards) do at[card] = i end
                 w:list("drops", x, y, room, list_height, #cards, function(i)
@@ -117,6 +130,7 @@ return function(app, kind)
                     local weight = weight_of(card)
                     -- A fixed deck's counts are copies of the whole deck: no chance of a draw is weighed there.
                     local right = decks and app.project:fixed_used(opponent) and tostring(weight) or string.format("%d  %.1f%%", weight, weight * 100 / 2048)
+                    if marks[card] then right = weight > 0 and marks[card] .. "  " .. right or marks[card] end
                     return string.format("%03d  %s", card, app.project:disc(card).name), right
                 end, chosen and at[chosen])
             end
@@ -162,24 +176,32 @@ return function(app, kind)
                 local weight = math.min(math.tointeger(tonumber(action.text)) or 0, 65535)
                 app.project:set_weight(opponent, pool, chosen, weight)
                 typed.weight = action.text
+                show_chosen()
             elseif action.kind == "done" then
                 typed = {}
             end
         elseif key == "add" then
             adding, search = true, ""
             filter()
+            focus("search")
         elseif key == "cancel_add" then
             adding = false
+            focus(nil)
         elseif key == "search" then
             if action.kind == "change" then
                 search = action.text
                 filter()
+            elseif action.kind == "done" and action.enter then
+                -- Enter takes the first card found; with none, the search goes on.
+                if found[1] then screen.act({id = "found", kind = "row", row = 1}) else focus("search") end
             end
         elseif key == "found" and action.row then
             local card = found[action.row]
             if card then
                 app.project:set_weight(opponent, pool, card, weight_of(card) > 0 and weight_of(card) or 1)
                 chosen, typed, adding = card, {}, false
+                focus("weight", true)
+                show_chosen()
             end
         elseif key == "take_out" and chosen then
             app.project:take_out(opponent, pool, chosen)

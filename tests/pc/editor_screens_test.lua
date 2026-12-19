@@ -16,7 +16,10 @@ local on_screen = nil   -- the card the game shows, yfm.cards.on_screen
 
 local ui = {unit = 1, touch = 0}
 function ui.text_width(text) return 8 * (utf8.len(text) or 0) end
-function ui.fill(x, y, w, h, color) fills[#fills + 1] = {x = x, y = y, w = w, h = h, color = color} end
+function ui.fill(x, y, w, h, color)
+    if x == 0 and y == 0 and w == 960 and h == 720 then texts, fills = {}, {} return end -- the whole window: nothing is left
+    fills[#fills + 1] = {x = x, y = y, w = w, h = h, color = color}
+end
 function ui.clip() end
 function ui.text(x, middle, text) texts[#texts + 1] = {x = x, middle = middle, text = text} end
 function ui.close() closed = true end
@@ -837,6 +840,53 @@ check("8r. the Duelists tab lists the mod's entries, renames one and saves it", 
     assert(button_of("Remove").color == colors.disabled, "Remove is off: an entry after it renumbers")
 end)
 
+-- The searches that look for one name list in project.lua ranked()'s order: the names that begin with
+-- what was typed first, then those with a word that begins with it, then the rest, each group by number.
+-- The row pressed is the card shown on it, as the list and the click's row are the same order.
+check("8y. the Cards screen lists a search in ranked()'s order, and a row is its card", function()
+    local disc = cards.disc
+    local named = {[1] = "The Bewitching Phantom Thief", [2] = "Witch's Apprentice", [3] = "Dark Witch"}
+    cards.disc = function(id) local card = disc(id) if named[id] then card.name = named[id] end return card end
+    start()
+    create_mod("My Mod 2!")
+    press("Search a name or number")
+    type("witch")
+    -- Old order: 1, 2, 3 (by number, matching anywhere).
+    local at = {}
+    for i, t in ipairs(texts) do at[t.text] = i end
+    assert(at["002  Witch's Apprentice"] and at["003  Dark Witch"] and at["001  The Bewitching Phantom Thief"],
+           "the three are listed")
+    assert(at["002  Witch's Apprentice"] < at["003  Dark Witch"] and
+           at["003  Dark Witch"] < at["001  The Bewitching Phantom Thief"],
+           "a name that begins with it, then a word, then inside a word")
+    -- The click's row and the list come from the same order: pressing a row shows that card.
+    press("003  Dark Witch")
+    assert(after("Name") == "Dark Witch", "the row pressed is the card shown: " .. tostring(after("Name")))
+    cards.disc = disc
+end)
+
+check("8z. the duelist picker lists a search in ranked()'s order, and a row picks its duelist", function()
+    local names = pools.names
+    pools.names = {[1] = "The Bewitching Phantom Thief", [2] = "Witch's Apprentice"}
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old"}}})
+    press("Old")
+    press("Duelists")
+    press("Add a duelist...")
+    press("A stock duelist's name")
+    type("witch")
+    local at = {}
+    for i, t in ipairs(texts) do at[t.text] = i end
+    assert(at["002  Witch's Apprentice"] and at["001  The Bewitching Phantom Thief"], "both are listed")
+    assert(at["002  Witch's Apprentice"] < at["001  The Bewitching Phantom Thief"],
+           "a name that begins with it before one with it inside a word")
+    press("002  Witch's Apprentice")
+    press("An id")
+    type("mine")
+    press("Add")
+    assert(has("mine  Witch's Apprentice"), "the row picked is the duelist added: " .. tostring(has("mine  Witch's Apprentice")))
+    pools.names = names
+end)
+
 local Pools = dofile(folder .. "pools.lua")
 
 check("8r. a name the C refuses (32 bytes) is refused by the screen, with a note", function()
@@ -1003,14 +1053,43 @@ check("8t. the Duelists screen draws whole at 960 and at 640", function()
     end
 end)
 
--- Enters a card into the pool shown with `weight`: "Add a card", its name searched, then the weight.
+-- Enters a card into the pool shown with `weight`: "Add a card", its name searched, then the weight -- which a
+-- pick puts the focus in, its number whole, so it is typed straight.
 local function give(id, weight)
     press("Add a card")
     press("A name or number")
     type("card " .. id)
     press(string.format("%03d  Card %d", id, id))
-    press("1")
     type(tostring(weight))
+    key("enter")
+end
+
+-- The field with the focus: the text drawn over the accent box (widgets.lua's field), or nil. A field is drawn
+-- as an accent box with a darker one inside, then its text (a placeholder while it is empty).
+local function focused_field()
+    local at
+    for i, f in ipairs(fills) do
+        if f.color == dofile(folder .. "widgets.lua").colors.accent and fills[i + 1] and fills[i + 1].h < f.h then
+            at = f
+        end
+    end
+    if not at then return nil end
+    for _, t in ipairs(texts) do
+        if t.middle > at.y and t.middle < at.y + at.h and t.x >= at.x and t.x < at.x + at.w then return t.text end
+    end
+    return ""
+end
+
+-- The focused field is in sight: its box is inside the screen (a touch screen draws it first).
+local function focused_in_sight()
+    local at
+    for i, f in ipairs(fills) do
+        if f.color == dofile(folder .. "widgets.lua").colors.accent and fills[i + 1] and fills[i + 1].h < f.h then
+            at = f
+        end
+    end
+    assert(at, "a field has the focus")
+    return at.y >= 0 and at.y + at.h <= 720
 end
 
 -- The proof: from a new mod, drop-missing-cards' drops for Simon Muran entered through the Drops screen.
@@ -1142,6 +1221,217 @@ check("14. the Decks screen draws at 960 and at 640 wide without clipping", func
         assert(not has("S/A-POW"), width .. ": the drops' pool buttons are not here")
         assert(has("Weight"), width .. ": the deck's weight field is")
     end
+end)
+
+-- --- adding a card: the focus goes from the search to the weight --------------------------------
+
+-- The Drops screen of a new mod, the first pool shown.
+local function drops()
+    start()
+    create_mod("My Mod 2!")
+    press("Drops")
+end
+
+check("15. Add a card puts the focus in Search, touch or not", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        drops()
+        press("Add a card")
+        assert(focused_field() == "A name or number", touch .. ": the search has the focus")
+        if touch > 0 then assert(focused_in_sight(), touch .. ": and is in sight") end
+        type("20")
+        assert(has_part("020  Card 20"), touch .. ": typed at once")
+    end
+    ui.touch = 0
+end)
+
+check("16. Enter in Search picks the first card found, touch or not", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        drops()
+        press("Add a card")
+        type("card 2")
+        key("enter")
+        assert(not has("Cancel"), touch .. ": the search is closed")
+        assert(focused_field() == "1024", touch .. ": the weight has the focus: " .. tostring(focused_field()))
+        if touch > 0 then assert(focused_in_sight(), touch .. ": and is in sight") end
+        type("7")
+        key("enter")
+        assert(has_part("002  Card 2"), touch .. ": the first card found is in the pool")
+    end
+    ui.touch = 0
+end)
+
+check("17. Enter in Search with nothing found does nothing: the search stays, with the focus", function()
+    drops()
+    press("Add a card")
+    type("no card has this")
+    key("enter")
+    assert(has("Cancel"), "the search is still open")
+    assert(focused_field() == "no card has this", "with its text and the focus: " .. tostring(focused_field()))
+    type("!")
+    assert(focused_field() == "no card has this!", "typing goes on in it")
+end)
+
+check("18. a pick puts the focus in Weight with its number whole, a card already in the pool too", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        drops()
+        press("Add a card")
+        type("")
+        press("001  Card 1")   -- in the pool already: 1024
+        assert(focused_field() == "1024", touch .. ": the weight has the focus: " .. tostring(focused_field()))
+        if touch > 0 then assert(focused_in_sight(), touch .. ": and is in sight") end
+        type("5")
+        key("enter")
+        press("Save")
+        local edit = saved[1].drops[1].pow
+        local applied = Pools.apply(disc_pools[1].pow, edit, edit.replace)
+        assert(applied and applied[1] == 5, touch .. ": the whole number replaced: " .. tostring(applied and applied[1]))
+    end
+    ui.touch = 0
+end)
+
+check("19. Enter in Weight ends the edit: what is typed next changes nothing", function()
+    drops()
+    press("Add a card")
+    type("card 20")
+    key("enter")
+    type("20")
+    key("enter")
+    assert(focused_field() == nil, "the weight is left")
+    type("9")
+    press("Save")
+    local edit = saved[1].drops[1].pow
+    assert(Pools.apply(disc_pools[1].pow, edit, edit.replace)[20] == 20, "the weight stays as it was entered")
+end)
+
+check("20. choosing a card of the list already there does not take the focus to Weight", function()
+    drops()
+    press("001  Card 1")
+    assert(focused_field() == nil, "no focus in Weight")
+    press("001  Card 1")
+    assert(focused_field() == nil, "nor does another press: on a phone the keyboard would open")
+    key("down")
+    press("Take out")
+    press("Save")
+    local edit = saved[1].drops[1].pow
+    assert((edit[2] or 0) == 0 and edit[1] ~= 0, "the keys go on moving: card 2 was the one chosen")
+end)
+
+check("21. one entry, from the first key to the pool: Add, a name, Enter, 20, Enter", function()
+    drops()
+    press("Add a card")
+    type("card 20")
+    key("enter")
+    type("20")
+    key("enter")
+    press("Save")
+    assert(saved[1] and saved[1].drops[1] and saved[1].drops[1].pow, "the pool is written")
+    local edit = saved[1].drops[1].pow
+    local applied = Pools.apply(disc_pools[1].pow, edit, edit.replace)
+    assert(applied and applied[20] == 20, "the card is in the pool at 20: " .. tostring(applied and applied[20]))
+end)
+
+check("22. two entries in a row", function()
+    drops()
+    local function entry(id, weight)
+        press("Add a card")
+        type("card " .. id)
+        key("enter")
+        type(tostring(weight))
+        key("enter")
+    end
+    entry(20, 20)
+    entry(21, 30)
+    press("Save")
+    local edit = saved[1].drops[1].pow
+    local applied = Pools.apply(disc_pools[1].pow, edit, edit.replace)
+    assert(applied and applied[20] == 20 and applied[21] == 30,
+           "both: " .. tostring(applied and applied[20]) .. " " .. tostring(applied and applied[21]))
+end)
+
+check("23. Escape or Cancel in Search leaves no focus behind, and the done of the field is not lost", function()
+    drops()
+    press("Add a card")
+    type("20")
+    key("escape")
+    assert(focused_field() == nil and has("Cancel"), "Escape leaves the field first")
+    key("escape")
+    assert(focused_field() == nil and not has("Cancel"), "then the search")
+    press("Add a card")
+    type("20")
+    press("Cancel")
+    assert(focused_field() == nil, "no focus after Cancel")
+    assert(not has("Cancel"), "and the search is gone")
+end)
+
+check("24. a locked pool offers no add, so nothing there takes the focus", function()
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", duelists = {{id = "a", copy = "Simon Muran", name = "Dark Simon"}},
+                               drops = {["Dark Simon"] = {pow = {["20"] = 2048}}}}}})
+    press("Old")
+    press("Drops")
+    press("Add a card")
+    press("Dark Simon")
+    assert(not has("Add a card") and not has("Cancel"), "no add on a pool only shown")
+    assert(focused_field() == nil, "and no focus")
+end)
+
+check("25. what is typed before the next draw goes to the field the focus was given to, in order", function()
+    drops()
+    local add = has("Add a card")
+    for _, e in ipairs({{type = "down", x = add.x, y = add.middle, button = 1}, {type = "up", x = add.x, y = add.middle, button = 1},
+                        {type = "leave", x = 0, y = 0}, {type = "text", text = "card "}, {type = "text", text = "20"},
+                        {type = "key", key = "enter"}, {type = "text", text = "3"}, {type = "text", text = "0"},
+                        {type = "key", key = "enter"}}) do event(e) end
+    show()
+    assert(focused_field() == nil and not has("Cancel"), "the entry is done")
+    press("Save")
+    local edit = saved[1].drops[1].pow
+    assert(edit[20] == 30 and not saved[1].drops[2], "card 20 at 30, of the duelist it was typed for")
+end)
+
+check("25b. Escape typed ahead comes after what was typed before it", function()
+    drops()
+    local add = has("Add a card")
+    for _, e in ipairs({{type = "down", x = add.x, y = add.middle, button = 1}, {type = "up", x = add.x, y = add.middle, button = 1},
+                        {type = "text", text = "card 20"}, {type = "key", key = "enter"}, {type = "text", text = "30"},
+                        {type = "key", key = "escape"}}) do event(e) end
+    show()
+    assert(focused_field() == nil and has("Add a card"), "Escape left the weight, not the screen")
+    press("Save")
+    assert(saved[1].drops[1].pow[20] == 30, "and the card has the weight typed before it")
+end)
+
+check("25c. and so does a press", function()
+    drops()
+    local add = has("Add a card")
+    local function tap(x, y) event({type = "down", x = x, y = y, button = 1}) event({type = "up", x = x, y = y, button = 1}) end
+    tap(add.x, add.middle)
+    for _, e in ipairs({{type = "text", text = "card 20"}, {type = "key", key = "enter"}, {type = "text", text = "30"}}) do event(e) end
+    tap(has("Teana").x, has("Teana").middle)
+    show()
+    press("Save")
+    assert(saved[1].drops[1].pow[20] == 30 and not saved[1].drops[2], "the weight went to the duelist it was typed for")
+end)
+
+check("26. the cards the mod changes come first in the drops, marked, and one taken out can come back", function()
+    drops()
+    give(20, 20)
+    assert(has("020  Card 20").middle < has("001  Card 1").middle, "the light card added is above the heavy ones")
+    assert(has("added  20  1.0%") and not has_part("changed  1"), "marked, and the others, only scaled, are not")
+    press("001  Card 1")
+    press("Take out")
+    assert(has("taken out"), "a card of the disc taken out stays, and says so")
+    press("001  Card 1")
+    press("0")
+    type("50")
+    key("enter")
+    assert(has("changed  50  2.4%") and not has("taken out"), "a weight brings it back")
+    press("Save")
+    local edit = saved[1].drops[1].pow
+    assert(edit[1] == 50 and edit[20] == 20 and edit[2] == nil, "and what is saved are the two")
 end)
 
 for _, c in ipairs(checks) do

@@ -307,6 +307,8 @@ int Panel_Key(const MenuEvent *event, int control_key, int repeat, int modifiers
         return 1;
     }
     if (shown == PANEL_EDITOR) {
+        if (repeat && event->type == MENU_EVENT_KEY_DOWN && event->key == MENU_KEY_ENTER)
+            return 0; /* held, it would go on through the field the first one led to */
         if (EditorWindow_Event(event))
             Panel_Close();
         return 1;
