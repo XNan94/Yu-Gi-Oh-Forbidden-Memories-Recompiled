@@ -332,25 +332,6 @@ CASES = [
 ]
 
 
-# A click on the card itself: (name, settings, where, whether the editor opens). The card is 2 to 141 across the picture
-# and 24 to 219 down; a 16:9 picture has 53 more columns at its left.
-ON, OFF, WIDE = {"card_click_edit": 1}, {"card_click_edit": 0}, {"card_click_edit": 1, "aspect": 2}
-CLICKS = [
-    ("click-card", ON, ON_CARD, True),
-    ("click-corner", ON, (280, 464), True),
-    ("click-right-of", ON, (286, 246), False),
-    ("click-below", ON, (144, 468), False),
-    ("click-beside", ON, BESIDE, False),
-    ("click-option-off", OFF, ON_CARD, False),
-    ("click-wide", WIDE, (376, 246), True),
-    ("click-wide-left-of", WIDE, (60, 246), False),
-    ("click-mod-off", dict(ON, **{f"mod.{POINTER_MOD}": 0}), ON_CARD, True),
-    ("click-mod-on", dict(ON, **{f"mod.{POINTER_MOD}": 1}), ON_CARD, False),
-    # The Game menu open over the picture: the click on the card closes it, and is no click on the card.
-    ("click-on-menu", ON, ON_CARD, False, lambda frame: f"{frame}:click:200:13,+300:click:144:246,+300:shot"),
-]
-
-
 # --- one case ---------------------------------------------------------------
 
 def log_card(folder):
@@ -378,8 +359,24 @@ def pointer_mod():
     return folder.parent
 
 
-def click_card(executable, label, options, place, opens, script=None):
-    """A click at `place` of the window with the card viewer open, under `options`: the card the editor opens
+def viewer_open(game):
+    """Build Deck's card viewer with its card in its place, and that card."""
+    card = build_deck(game)
+    game.step(60)
+    if game.u8("gDuel_bEffectHandlerFlags") & 0x30 != 0x20:   # shown, and not closing (cards_on_screen.c)
+        raise ScreenNotReached("the viewer's card is not in its place")
+    return card
+
+
+def library_open(game):
+    """The Library's big card, still (LibraryMotionState.card_view_phase 5), and that card."""
+    card = library(game, big=True)
+    game.wait_until(lambda g: library_state(g)[1] & 0x1F == 5, 1200, what="the Library's card in its place")
+    return card
+
+
+def click_card(executable, label, options, place, opens, script=None, screen=viewer_open):
+    """A click at `place` of the window with `screen`'s big card shown, under `options`: the card the editor opens
     on (None: it does not), and what it should be."""
     folder = OUT / label
     settings = dict(SETTINGS, scale=2, **options)
@@ -396,10 +393,7 @@ def click_card(executable, label, options, place, opens, script=None):
             env["MEMORIES_SDL_SCRIPT"] = script(frame) if script else f"{frame}:click:{place[0]}:{place[1]},+300:shot"
         game = Game(executable, out=out, settings=settings, env=env, headless=False, mods_dir=mods)
         try:
-            expected = build_deck(game)
-            game.step(60)
-            if game.u8("gDuel_bEffectHandlerFlags") & 0x30 != 0x20:   # shown, and not closing (cards_on_screen.c)
-                raise ScreenNotReached("the viewer's card is not in its place")
+            expected = screen(game)
             frame = frame or game.frame
             if run == "play":
                 if game.frame > frame:
@@ -480,6 +474,30 @@ def open_editor(executable, label, prepare, modes):
             game.process.kill()
             game.process.wait()
         game.close()
+
+
+# A click on the card itself: (name, settings, where, whether the editor opens). The card is 2 to 141 across the picture
+# and 24 to 219 down; a 16:9 picture has 53 more columns at its left.
+ON, OFF, WIDE = {"card_click_edit": 1}, {"card_click_edit": 0}, {"card_click_edit": 1, "aspect": 2}
+CLICKS = [
+    ("click-card", ON, ON_CARD, True),
+    ("click-corner", ON, (280, 464), True),
+    ("click-right-of", ON, (286, 246), False),
+    ("click-below", ON, (144, 468), False),
+    ("click-beside", ON, BESIDE, False),
+    ("click-option-off", OFF, ON_CARD, False),
+    ("click-wide", WIDE, (376, 246), True),
+    ("click-wide-left-of", WIDE, (60, 246), False),
+    ("click-mod-off", dict(ON, **{f"mod.{POINTER_MOD}": 0}), ON_CARD, True),
+    ("click-mod-on", dict(ON, **{f"mod.{POINTER_MOD}": 1}), ON_CARD, False),
+    # The Game menu open over the picture: the click on the card closes it, and is no click on the card.
+    ("click-on-menu", ON, ON_CARD, False, lambda frame: f"{frame}:click:200:13,+300:click:144:246,+300:shot"),
+    # The Library's card is twenty rows higher, 4 to 199: below it is still the viewer's card, and its top is above it.
+    ("click-library", ON, ON_CARD, True, None, library_open),
+    ("click-library-top", ON, (144, 36), True, None, library_open),
+    ("click-library-below", ON, (144, 436), False, None, library_open),
+    ("click-library-off", OFF, ON_CARD, False, None, library_open),
+]
 
 
 def main():

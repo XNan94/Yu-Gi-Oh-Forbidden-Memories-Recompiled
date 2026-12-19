@@ -129,15 +129,40 @@ int Cards_OnScreen(void)
 #define BIG_CARD_W 140
 #define BIG_CARD_H 196
 
+/* The card viewer's card, while it is in its place. Open, and not asked for only or done: gDuel_pCardViewerCard is not
+ * cleared when the viewer goes, so its object must be the one the viewer's resource slot has now. */
+static const DisplayObject *viewer_object(void)
+{
+    const int state = DUEL_EFFECT_STATE_INDEX_MASK | DUEL_EFFECT_STATE_FLAG_INITIALIZED | DUEL_EFFECT_STATE_FLAG_COMPLETE;
+    const DisplayObject *card = gDuel_pCardViewerCard;
+    if ((gDuel_bEffectState & state) != (DUEL_EFFECT_STATE_CARD_VIEWER | DUEL_EFFECT_STATE_FLAG_INITIALIZED)) return 0;
+    if ((gDuel_bEffectHandlerFlags & (VIEWER_SHOWN | VIEWER_CLOSING)) != VIEWER_SHOWN) return 0;
+    return card == gCardPreview_Resources[VIEWER_SLOT].primary_object ? card : 0;
+}
+
+/* The Library's big card, while it is still: it grows and turns on its way in and out (Library_UpdateCardView), and
+ * phase 5 is the one that waits for a button with the card in its place, at its whole size. */
+#define LIBRARY_CARD_VIEW 2
+#define LIBRARY_VIEW_BEGUN 0x80 /* Library_UpdateCardView's first frame sets it */
+#define LIBRARY_CARD_STILL 5
+#define LIBRARY_SLOT 0
+static const DisplayObject *library_object(void)
+{
+    const LibraryMotionState *motion = &gLibrary_State.motion;
+    const int mode = MAIN_MODE_STATE_MODE_MASK | MAIN_MODE_STATE_STARTED | MAIN_MODE_STATE_RUNTIME_RESET;
+    /* The screen and its card view begun, not only asked for: a jump leaves the last visit's state, and its object's
+     * place in the pool, as they were until the Library sets them again. */
+    if ((gMain_bActiveModeState & mode) != (MAIN_MODE_LIBRARY | MAIN_MODE_STATE_STARTED | MAIN_MODE_STATE_RUNTIME_RESET))
+        return 0;
+    if ((motion->state & (LIBRARY_VIEW_BEGUN | 0xF)) != (LIBRARY_VIEW_BEGUN | LIBRARY_CARD_VIEW) || (motion->card_view_phase & 0x1F) != LIBRARY_CARD_STILL) return 0;
+    return gCardPreview_Resources[LIBRARY_SLOT].primary_object;
+}
+
 int Cards_OnScreenAt(int x, int y)
 {
-    const DisplayObject *card = gDuel_pCardViewerCard;
-    const int state = DUEL_EFFECT_STATE_INDEX_MASK | DUEL_EFFECT_STATE_FLAG_INITIALIZED | DUEL_EFFECT_STATE_FLAG_COMPLETE;
-    /* Open, and not asked for only or done: gDuel_pCardViewerCard is not cleared when the viewer goes, so its object
-     * must be the one the viewer's resource slot has now. */
-    if ((gDuel_bEffectState & state) != (DUEL_EFFECT_STATE_CARD_VIEWER | DUEL_EFFECT_STATE_FLAG_INITIALIZED)) return 0;
-    if (!card || card != gCardPreview_Resources[VIEWER_SLOT].primary_object) return 0;
-    if ((gDuel_bEffectHandlerFlags & (VIEWER_SHOWN | VIEWER_CLOSING)) != VIEWER_SHOWN) return 0;
+    const DisplayObject *card = viewer_object();
+    if (!card) card = library_object();
+    if (!card) return 0;
     x -= card->xy.s.x;
     y -= card->xy.s.y;
     return x >= 0 && x < BIG_CARD_W && y >= 0 && y < BIG_CARD_H ? Cards_OnScreen() : 0;
