@@ -30,7 +30,7 @@ local function is_object(value)
 end
 
 -- Whether a JSON value is true to the game: true, or a number but 0 (json.c Json_Bool).
-local function is_true(value) return value == true or (math.type(value) == "integer" and value ~= 0) end
+local function is_true(value) return value == true or (type(value) == "number" and value ~= 0) end
 
 -- The whole number a JSON value is to the game, or nil: a text that is one counts, in decimals or with a "0x", and
 -- nothing else is in it but spaces (json.c Json_Number: "50.0" and "5e1" are none).
@@ -114,7 +114,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
-                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, trap_points = {}, trap_table = {}, bonus_edits = {}, effect_lists = {}, file_members = {}, member_edits = {},
+                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, card_art = {}, trap_points = {}, trap_table = {}, bonus_edits = {}, effect_lists = {}, file_members = {}, member_edits = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
                                password_file = {}, password_of = {}, password_own = {}, password_written = {}, password_lock = false,
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
@@ -228,6 +228,10 @@ end
 -- The modder's own words on a card, which the game does not read: of several entries all, a line between (cards.c add_notes).
 function Project:notes(id) return self.card_notes[id] or "" end
 
+-- Its pictures as the entries have them (not to be changed): {big = , small = , big_see_through = , small_see_through = }.
+-- A card of no entry has none.
+function Project:art(id) return self.card_art[id] or {} end
+
 -- What the mod makes a monster do, a list of the entry's objects ({} takes an earlier mod's away), or nil when it says
 -- nothing. Not to be changed: set gives another list.
 function Project:monster_effects(id) return self.effect_lists[id] end
@@ -278,7 +282,17 @@ function Project:read_entry(id, entry)
     -- (cards.c notes_only).
     local only_notes = entry.notes ~= nil
     for key in pairs(entry) do only_notes = only_notes and (key == "replace" or key == "notes" or key == "id") end
-    if not only_notes then self.password_own[id] = entry end
+    if not only_notes then
+        self.password_own[id] = entry
+        -- Its pictures, the last such entry's alone: one that names none gives the card the disc's back (cards.c
+        -- art_handles). "art" is the big one and the small, "thumbnail" the small over it.
+        local art, clear = {}, is_true(entry.art_transparent)
+        if is_text(entry.art) and entry.art ~= "" then
+            art.big, art.big_see_through, art.small, art.small_see_through = entry.art, clear, entry.art, clear
+        end
+        if is_text(entry.thumbnail) and entry.thumbnail ~= "" then art.small, art.small_see_through = entry.thumbnail, clear end
+        self.card_art[id] = art
+    end
     self.changed[id] = self:differs(card, disc) or nil
 end
 

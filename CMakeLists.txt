@@ -838,6 +838,20 @@ if(BUILD_TESTING)
     add_test(NAME pc_editor_save COMMAND memories_editor_save_test editor/ WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(pc_editor_save PROPERTIES
         ENVIRONMENT "MEMORIES_USER_DIR=${CMAKE_BINARY_DIR}/editor-save-user")
+    # yfm.ui (editor_ui.c) on a canvas of its own: the menu, the disc and the card art stubbed.
+    add_executable(memories_editor_ui_test tests/pc/editor_ui_test.c src/pc/platform/editor_ui.c
+        src/pc/cards/card_picture.c src/pc/platform/paths.c ${MEMORIES_LUA_LIBRARY})
+    target_include_directories(memories_editor_ui_test PRIVATE src)
+    target_compile_definitions(memories_editor_ui_test PRIVATE _POSIX_C_SOURCE=200809L)
+    target_link_libraries(memories_editor_ui_test PRIVATE m)
+    if(WIN32)
+        target_link_libraries(memories_editor_ui_test PRIVATE memories_pc_fs)
+    endif()
+    if(NOT MSVC)
+        target_compile_options(memories_editor_ui_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_editor_ui COMMAND memories_editor_ui_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(pc_editor_ui PROPERTIES ENVIRONMENT "MEMORIES_USER_DIR=${CMAKE_BINARY_DIR}/editor-ui-user")
     # The Drops and Decks tabs of stock opponents, end to end: a random script (300 seeded mod.json files,
     # edited, saved through the real writer, read back) on the same stand-in game.
     add_executable(memories_editor_pools_save_test tests/pc/editor_pools_save_test.c src/pc/platform/editor_data.c
@@ -988,6 +1002,20 @@ if(BUILD_TESTING)
         target_compile_options(memories_disc_map_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_disc_map COMMAND memories_disc_map_test)
+    # A card's own art record on the disc (src/pc/cards/disc_card.c), read from fixture bytes.
+    add_executable(memories_disc_card_test tests/pc/disc_card_test.c src/pc/cards/disc_card.c)
+    target_include_directories(memories_disc_card_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_disc_card_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_disc_card COMMAND memories_disc_card_test)
+    # A card's art record as pixels (src/pc/cards/card_picture.c), from a record made in the test.
+    add_executable(memories_card_picture_test tests/pc/card_picture_test.c src/pc/cards/card_picture.c)
+    target_include_directories(memories_card_picture_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_card_picture_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_card_picture COMMAND memories_card_picture_test)
     # The disc's ritual table (src/pc/cards/disc_rituals.c), read from fixture bytes.
     add_executable(memories_disc_rituals_test tests/pc/disc_rituals_test.c src/pc/cards/disc_rituals.c)
     target_include_directories(memories_disc_rituals_test PRIVATE src)
