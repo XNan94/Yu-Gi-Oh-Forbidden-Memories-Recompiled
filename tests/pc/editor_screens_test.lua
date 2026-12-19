@@ -837,6 +837,53 @@ check("8r. the Duelists tab lists the mod's entries, renames one and saves it", 
     assert(button_of("Remove").color == colors.disabled, "Remove is off: an entry after it renumbers")
 end)
 
+-- The searches that look for one name list in project.lua ranked()'s order: the names that begin with
+-- what was typed first, then those with a word that begins with it, then the rest, each group by number.
+-- The row pressed is the card shown on it, as the list and the click's row are the same order.
+check("8y. the Cards screen lists a search in ranked()'s order, and a row is its card", function()
+    local disc = cards.disc
+    local named = {[1] = "The Bewitching Phantom Thief", [2] = "Witch's Apprentice", [3] = "Dark Witch"}
+    cards.disc = function(id) local card = disc(id) if named[id] then card.name = named[id] end return card end
+    start()
+    create_mod("My Mod 2!")
+    press("Search a name or number")
+    type("witch")
+    -- Old order: 1, 2, 3 (by number, matching anywhere).
+    local at = {}
+    for i, t in ipairs(texts) do at[t.text] = i end
+    assert(at["002  Witch's Apprentice"] and at["003  Dark Witch"] and at["001  The Bewitching Phantom Thief"],
+           "the three are listed")
+    assert(at["002  Witch's Apprentice"] < at["003  Dark Witch"] and
+           at["003  Dark Witch"] < at["001  The Bewitching Phantom Thief"],
+           "a name that begins with it, then a word, then inside a word")
+    -- The click's row and the list come from the same order: pressing a row shows that card.
+    press("003  Dark Witch")
+    assert(after("Name") == "Dark Witch", "the row pressed is the card shown: " .. tostring(after("Name")))
+    cards.disc = disc
+end)
+
+check("8z. the duelist picker lists a search in ranked()'s order, and a row picks its duelist", function()
+    local names = pools.names
+    pools.names = {[1] = "The Bewitching Phantom Thief", [2] = "Witch's Apprentice"}
+    start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old"}}})
+    press("Old")
+    press("Duelists")
+    press("Add a duelist...")
+    press("A stock duelist's name")
+    type("witch")
+    local at = {}
+    for i, t in ipairs(texts) do at[t.text] = i end
+    assert(at["002  Witch's Apprentice"] and at["001  The Bewitching Phantom Thief"], "both are listed")
+    assert(at["002  Witch's Apprentice"] < at["001  The Bewitching Phantom Thief"],
+           "a name that begins with it before one with it inside a word")
+    press("002  Witch's Apprentice")
+    press("An id")
+    type("mine")
+    press("Add")
+    assert(has("mine  Witch's Apprentice"), "the row picked is the duelist added: " .. tostring(has("mine  Witch's Apprentice")))
+    pools.names = names
+end)
+
 local Pools = dofile(folder .. "pools.lua")
 
 check("8r. a name the C refuses (32 bytes) is refused by the screen, with a note", function()

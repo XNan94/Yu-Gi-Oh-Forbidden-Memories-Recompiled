@@ -11,7 +11,9 @@ each opens what the other saved.
 
 - The first screen lists the mods in your own mods folder. Press one to open it, or name a new one and press **Create**
   (or Enter). The folder and id of "My Mod 2!" are `my-mod-2`.
-- **The cards.** The disc's 722 on the left, with a search by name or number; the one chosen on the right: name, ATK,
+- **The cards.** The disc's 722 on the left, with a search by name or number (the card whose number is
+  exactly what you type, and the names that begin with it, come first; then the names with a word that
+  begins with it; then the rest; each group by card number); the one chosen on the right: name, ATK,
   DEF, level, attribute, guardian stars and type. ATK and DEF go in tens, up to 5110, which is what the disc's records
   hold. **As on the disc** takes the mod's changes to that card away.
 - The first mod you open starts on the card the game showed behind the editor, and the bar says so ("Kuriboh is on the

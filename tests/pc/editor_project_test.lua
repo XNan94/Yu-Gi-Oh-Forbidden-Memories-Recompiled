@@ -370,6 +370,61 @@ local function names_tests()
     assert(p:number_of("time:wizard") == nil, "a name with a colon is a mod's card, never the disc's")
 end
 
+-- --- searching -------------------------------------------------------------
+--
+-- A search lists the card whose number is exactly the text and the names that begin with it first,
+-- then the names with a word that begins with it, then the rest, each group by card number: a name is
+-- ranked by project.lua ranked().
+local SEARCH_CARDS = {
+    "The Bewitching Phantom Thief",  -- 1: "witch" inside a word
+    "Witch's Apprentice",            -- 2: a word (not after the apostrophe)
+    "Dark Witch",                    -- 3: a word
+    "Witch of the Black Forest",      -- 4: begins with it
+    "Kuwagata \u{e9}l\u{e9}ment",     -- 5: an accented name
+    "Sand Witch",                    -- 6: a word
+    "Kuriboh",                       -- 7: no match
+}
+local function searched()
+    local cards = {count = #SEARCH_CARDS, disc = function(id) return {name = SEARCH_CARDS[id], type = 0} end}
+    return Project.new(cards, Names, "mods/x", "x")
+end
+local function listed(p, wanted) return table.concat(p:search(wanted), ",") end
+
+-- How near a name is to a search, read off its place among names of each kind: 1, 2, 3 or nil.
+local function near(p, name, wanted)
+    local names = {"q" .. wanted, name, "q " .. wanted, wanted}
+    for place, id in ipairs(p:ranked(4, function(i) return names[i] end, wanted)) do
+        if id == 2 then return place == 4 and 3 or place end
+    end
+end
+
+local function search_tests()
+    local p = searched()
+    -- The names that begin with it (2, 4, by number), then a word's start (3, 6), then inside a word (1).
+    assert(listed(p, "witch") == "2,4,3,6,1", "the search's order: " .. listed(p, "witch"))
+    assert(listed(p, "WITCH") == "2,4,3,6,1", "in any case")
+    assert(listed(p, "phant") == "1", "inside a word: " .. listed(p, "phant"))
+    -- An apostrophe starts no word: "s" in "Witch's" is inside one, but "Sand" begins with it.
+    assert(near(p, "Witch's Apprentice", "s") == 3, "an apostrophe starts no word")
+    assert(near(p, "Sand Witch", "s") == 1, "a space does")
+    -- Two names of one group, by number.
+    assert(listed(p, "witch") :find("3,6") == 5, "a group by number: " .. listed(p, "witch"))
+    -- Empty: everything, by number.
+    assert(listed(p, "") == "1,2,3,4,5,6,7", "an empty search lists all: " .. listed(p, ""))
+    -- An accented name: the bytes of 0x80 and more are letters, so a letter after one is inside a word...
+    assert(near(p, SEARCH_CARDS[5], "l") == 3, "a letter after an accented one is no word start")
+    -- ... while the name is found all the same.
+    assert(listed(p, "ment") == "5", "an accented name is found: " .. listed(p, "ment"))
+    assert(listed(p, "zzz") == "", "no match: " .. listed(p, "zzz"))
+    -- The number exactly typed comes first, whatever its name's rank.
+    local numbers = Project.new({count = 2, disc = function(id) return {name = id == 2 and "Bewitch" or "Witch"} end},
+                                Names, "mods/x", "x")
+    assert(listed(numbers, "2") == "2", "the exact number first: " .. listed(numbers, "2"))
+    assert(listed(numbers, "witch") == "1,2", "and the names by rank: " .. listed(numbers, "witch"))
+    -- Every occurrence counts: the first is inside a word, a later one begins a word.
+    assert(near(numbers, "Bewitch Witch", "witch") == 2, "a later occurrence begins a word")
+end
+
 -- --- fusions --------------------------------------------------------------
 --
 -- The disc's table is the reader's list, rows {low, high, result}, each card named by
@@ -2339,6 +2394,7 @@ end
 
 for _, test in ipairs({test1, test2, test3, test4, test5, test6, test7, test8, test9}) do test() end
 names_tests()
+search_tests()
 if pools_path then drops_tests() decks_tests() duelist_pools_tests() end
 if fusion_path then fusion_tests() ritual_tests() ritual_merge_tests() ritual_effect_tests() ritual_unread_tests() ritual_retype_tests() end
 -- The Rituals tab against the game's reading, over random mods (tests/pc/editor_ritual_random_test.lua).

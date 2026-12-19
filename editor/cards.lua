@@ -15,15 +15,9 @@ return function(app)
     local LIMITS = {attack = 5110, defense = 5110, level = 12}
 
     local function filter()
-        local wanted = search:lower()
         local chosen = rows[row]
-        rows, row = {}, 1
-        for id = 1, yfm.cards.count do
-            if wanted == "" or app.project:card(id).name:lower():find(wanted, 1, true) or tostring(id) == wanted then
-                rows[#rows + 1] = id
-                if id == chosen then row = #rows end
-            end
-        end
+        rows, row = app.project:ranked(yfm.cards.count, function(id) return app.project:card(id).name end, search), 1
+        for i, id in ipairs(rows) do if id == chosen then row = i end end
         w:scroll_to("cards", row)
     end
 

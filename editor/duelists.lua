@@ -47,12 +47,7 @@ return function(app)
 
     -- The stock duelists the search finds: their ids.
     local function found_stock()
-        local out, wanted = {}, add_search:lower()
-        for id = 1, app.project:stock_count() do
-            local name = app.project:stock_name(id)
-            if wanted == "" or name:lower():find(wanted, 1, true) or tostring(id) == wanted then out[#out + 1] = id end
-        end
-        return out
+        return app.project:ranked(app.project:stock_count(), function(id) return app.project:stock_name(id) end, add_search)
     end
 
     local function draw_add(x, y, room, height, gap)

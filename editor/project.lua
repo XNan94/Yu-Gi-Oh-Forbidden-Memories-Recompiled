@@ -723,16 +723,36 @@ function Project:chance(opponent, pool, card)
     return string.format("%.1f%%", weight * 100 / 2048)
 end
 
--- The cards whose name or number has `wanted` in it (all 722 when it is empty).
-function Project:search(wanted)
-    wanted = wanted:lower()
-    local out = {}
-    for id = 1, self.game.count do
-        if wanted == "" or self:disc(id).name:lower():find(wanted, 1, true) or tostring(id) == wanted then
-            out[#out + 1] = id
-        end
+-- How near a name is to a search (`wanted` in lower case): 1 when it begins with it, 2 when one of its words does,
+-- 3 when it has it elsewhere, nil when it has it not. No word begins after an apostrophe or inside an accented letter.
+local function rank(name, wanted)
+    local best, at = nil, 1
+    while true do
+        local from = name:find(wanted, at, true)
+        if not from or from == 1 then return from or best end
+        if not name:find("^[%w'\x80-\xFF]", from - 1) then return 2 end
+        best, at = 3, from + 1
     end
+end
+
+-- The ids, 1 to `count`, whose name (name_of(id)) or number a search finds, the nearest first: the one of that number
+-- and the names that begin with it, then a word of theirs, then the rest; by number in each, and all when it is empty.
+-- Groups and no sort: some screens search at every draw.
+function Project:ranked(count, name_of, wanted)
+    wanted = wanted:lower()
+    local groups = {{}, {}, {}}
+    for id = 1, count do
+        local group = groups[(wanted == "" or tostring(id) == wanted) and 1 or rank(name_of(id):lower(), wanted)]
+        if group then group[#group + 1] = id end
+    end
+    local out = groups[1]
+    for i = 2, 3 do table.move(groups[i], 1, #groups[i], #out + 1, out) end
     return out
+end
+
+-- The disc's cards a search finds.
+function Project:search(wanted)
+    return self:ranked(self.game.count, function(id) return self:disc(id).name end, wanted)
 end
 
 -- --- fusions --------------------------------------------------------------
