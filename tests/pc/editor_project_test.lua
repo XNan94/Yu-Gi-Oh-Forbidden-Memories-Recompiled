@@ -171,13 +171,17 @@ local function art_tests()
 
     local clear = art_of({{replace = 1, art = "a.png", art_transparent = true}})
     assert(clear.big_see_through == true and clear.small_see_through == true, "\"art_transparent\": true counts for both")
-    local per_entry = art_of({{replace = 1, art = "a.png", art_transparent = true}, {replace = 1, thumbnail = "t.png"}})
-    assert(per_entry.big == "a.png" and per_entry.big_see_through == true, "for the pictures of that entry only")
-    assert(per_entry.small == "t.png" and per_entry.small_see_through == false, "the next entry's are not see-through")
-    assert(art_of({{replace = 1, art = "a.png", art_transparent = 1}}).big_see_through == false, "only true counts")
+    assert(art_of({{replace = 1, art = "a.png", art_transparent = 1}}).big_see_through == true, "a number but 0 is true (Json_Bool)")
+    assert(art_of({{replace = 1, art = "a.png", art_transparent = 0}}).big_see_through == false, "0 is not")
+    assert(art_of({{replace = 1, art = "a.png", art_transparent = "yes"}}).big_see_through == false, "nor is a text")
 
-    local later = art_of({{replace = 1, art = "a.png"}, {replace = 1, thumbnail = "t.png"}})
-    assert(later.big == "a.png" and later.small == "t.png", "a later entry goes over an earlier one, part by part")
+    -- cards.c: art_handles[id] = parts ? art_handle : ... : 0, for each entry that is not of notes alone.
+    local later = art_of({{replace = 1, art = "a.png", art_transparent = true}, {replace = 1, thumbnail = "t.png"}})
+    assert(later.big == nil and later.small == "t.png", "a later entry's pictures are all the card has: the big one is the disc's")
+    assert(later.small_see_through == false, "and not see-through by the earlier one's word")
+    assert(next(art_of({{replace = 1, art = "a.png"}, {replace = 1, attack = 5}})) == nil, "a later entry of none takes it away")
+    local noted = art_of({{replace = 1, art = "a.png"}, {replace = 1, notes = "mine"}})
+    assert(noted.big == "a.png" and noted.small == "a.png", "one of notes alone does not")
     local back = art_of({{replace = 1, thumbnail = "t.png"}, {replace = 1, art = "a.png"}})
     assert(back.big == "a.png" and back.small == "a.png", "and its \"art\" is the small one too")
 

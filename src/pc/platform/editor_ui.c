@@ -90,7 +90,7 @@ static void read_picture(EditorUi *ui, EditorUiPicture *slot)
 {
     unsigned char record[CARD_ART_RECORD];
     const char *source = slot->source;
-    char path[1200];
+    char path[sizeof(ui->folder) + sizeof(slot->source) + 1];
     int card = *source != '\0' && strlen(source) < 6; /* no more digits than an int holds */
     for (const char *at = source; *at; at++)
         if (*at < '0' || *at > '9') card = 0;

@@ -257,16 +257,6 @@ function Project:read_entry(id, entry)
         card.star2 = index_of(self.names.stars, entry.stars[2] or 0, card.star2, all_letters)
     end
     if is_text(entry.notes) then self.card_notes[id] = (self.card_notes[id] and self.card_notes[id] .. "\n" or "") .. entry.notes end
-    -- Its pictures (cards.c, where it reads "art"): "art" is the big one and the small, "thumbnail" the small over it, and
-    -- "art_transparent" says the game draws them see-through. A later entry goes over an earlier one, part by part.
-    local art = self.card_art[id] or {}
-    self.card_art[id] = art
-    local clear = entry.art_transparent == true
-    if is_text(entry.art) and entry.art ~= "" then
-        art.big, art.big_see_through = entry.art, clear
-        art.small, art.small_see_through = entry.art, clear
-    end
-    if is_text(entry.thumbnail) and entry.thumbnail ~= "" then art.small, art.small_see_through = entry.thumbnail, clear end
     -- "monster_effects" (monster_effects.c MonsterEffects_ReadEx): a list, or a null for none; what is neither leaves the
     -- earlier entry's. Each effect is kept as the file has it, one the game refuses too.
     local list = entry.monster_effects
@@ -292,7 +282,17 @@ function Project:read_entry(id, entry)
     -- (cards.c notes_only).
     local only_notes = entry.notes ~= nil
     for key in pairs(entry) do only_notes = only_notes and (key == "replace" or key == "notes" or key == "id") end
-    if not only_notes then self.password_own[id] = entry end
+    if not only_notes then
+        self.password_own[id] = entry
+        -- Its pictures, the last such entry's alone: one that names none gives the card the disc's back (cards.c
+        -- art_handles). "art" is the big one and the small, "thumbnail" the small over it.
+        local art, clear = {}, is_true(entry.art_transparent)
+        if is_text(entry.art) and entry.art ~= "" then
+            art.big, art.big_see_through, art.small, art.small_see_through = entry.art, clear, entry.art, clear
+        end
+        if is_text(entry.thumbnail) and entry.thumbnail ~= "" then art.small, art.small_see_through = entry.thumbnail, clear end
+        self.card_art[id] = art
+    end
     self.changed[id] = self:differs(card, disc) or nil
 end
 

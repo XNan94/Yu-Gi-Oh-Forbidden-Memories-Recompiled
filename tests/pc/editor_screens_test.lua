@@ -25,10 +25,10 @@ function ui.text(x, middle, text, color) texts[#texts + 1] = {x = x, middle = mi
 local pictures = {}     -- every ui.picture call: {x = , y = , w = , h = , source = , small = , see_through = , why = }
 local picture_fails = {} -- the source whose picture cannot be read, with its why
 local folders = {}      -- every ui.folder call
-local order = {}        -- "folder" and "picture", in the order they were called
+local order = {}        -- "folder" ("none" for no mod) and "picture", in the order they were called
 function ui.folder(name)
     folders[#folders + 1] = name
-    order[#order + 1] = "folder"
+    order[#order + 1] = name and "folder" or "none"
     return name
 end
 function ui.picture(x, y, w, h, source, small, see_through)
@@ -1890,7 +1890,8 @@ local function picture_tests()
         assert(pictures[2].source == "a.png" and pictures[2].small and pictures[2].see_through == true, "the small one")
         assert(pictures[2].w < pictures[1].w, "the small one narrower")
         assert(#folders == 1 and folders[1] == "old", "the project's folder is given: " .. tostring(folders[1]))
-        assert(order[1] == "folder" and order[2] == "picture" and order[3] == "picture", "before the pictures")
+        assert(table.concat(order, " ") == "none folder picture picture",
+               "what was kept is let go, then the folder, then the pictures: " .. table.concat(order, " "))
         assert(has("Battle and Library: a.png, from the mod"), "the big one's place and whose")
         assert(has("Hand and field: a.png, from the mod"), "the small one's")
     end)

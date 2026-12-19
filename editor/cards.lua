@@ -355,6 +355,7 @@ return function(app)
             w:focus("notes")
         elseif key == "picture" then
             choosing = "picture"
+            ui.folder() -- the PNGs are read again: one may have been painted over since
         elseif key == "picture_done" then
             choosing, typed = "more", {}
         elseif key == "notes" then
