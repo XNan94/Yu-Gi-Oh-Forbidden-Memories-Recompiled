@@ -1659,9 +1659,11 @@ check("34. a card's password and price are typed in the pane beside its text, an
         assert(has("10000001") and has("10"), touch .. ": the disc's")
         press("10000001")
         type("42")
-        assert(has("42") and has("42").middle + 22 < 720 * 45 // 100, touch .. ": as it is typed, above a finger's keyboard")
+        assert(has("42"), touch .. ": as it is typed")
+        assert((has("42").middle == has("Search a name or number").middle) == (touch > 0),
+               touch .. ": in the first line while a finger's keyboard is up")
         key("enter")
-        assert(has("00000042"), touch .. ": its zeros when it is done")
+        assert(has("00000042") and has("Done"), touch .. ": its zeros when it is done, and the pane whole again")
         press("10")
         type("1234567")
         key("enter")

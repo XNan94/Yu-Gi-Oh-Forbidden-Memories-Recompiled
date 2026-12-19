@@ -79,15 +79,18 @@ return function(app)
         w:area("description", x, y, width, math.min(height, (Text.LINES + 1) * 20 * u + 8 * u), card.description, Text.lines)
     end
 
-    -- What a card has beside its first page: the password and the price of the Password screen, and its text. Three lines
-    -- at the top, above a finger's keyboard.
+    -- What a card has beside its first page: the password and the price of the Password screen, and its text. While a
+    -- finger's keyboard is up, the line typed in comes first, as on the card.
     local function draw_more(x, y, width, id, card)
         local u, project = ui.unit, app.project
         local gap, button = math.max(6 * u, 2), ui.text_width("Done") + 24 * u
         local half, tag = (width - 2 * gap) // 2, ui.text_width("Password") + 8 * u
-        w:label(x, y, width - button - gap, card.name)
-        w:button("more_done", x + width - button, y, button, "Done")
-        y = y + w.row + gap
+        local focused = w:focused()
+        if ui.touch == 0 or focused ~= "password" and focused ~= "price" then
+            w:label(x, y, width - button - gap, card.name)
+            w:button("more_done", x + width - button, y, button, "Done")
+            y = y + w.row + gap
+        end
         if project:password_locked() then
             w:label(x, y, width, "Passwords: the mod.json has them in a way only a text editor can change", app.colors.muted)
         else
