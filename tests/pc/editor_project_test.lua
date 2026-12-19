@@ -172,6 +172,7 @@ local function art_tests()
     local clear = art_of({{replace = 1, art = "a.png", art_transparent = true}})
     assert(clear.big_see_through == true and clear.small_see_through == true, "\"art_transparent\": true counts for both")
     assert(art_of({{replace = 1, art = "a.png", art_transparent = 1}}).big_see_through == true, "a number but 0 is true (Json_Bool)")
+    assert(art_of({{replace = 1, art = "a.png", art_transparent = 0.5}}).big_see_through == true, "a fraction too")
     assert(art_of({{replace = 1, art = "a.png", art_transparent = 0}}).big_see_through == false, "0 is not")
     assert(art_of({{replace = 1, art = "a.png", art_transparent = "yes"}}).big_see_through == false, "nor is a text")
 

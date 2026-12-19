@@ -30,7 +30,7 @@ local function is_object(value)
 end
 
 -- Whether a JSON value is true to the game: true, or a number but 0 (json.c Json_Bool).
-local function is_true(value) return value == true or (math.type(value) == "integer" and value ~= 0) end
+local function is_true(value) return value == true or (type(value) == "number" and value ~= 0) end
 
 -- The whole number a JSON value is to the game, or nil: a text that is one counts, in decimals or with a "0x", and
 -- nothing else is in it but spaces (json.c Json_Number: "50.0" and "5e1" are none).
