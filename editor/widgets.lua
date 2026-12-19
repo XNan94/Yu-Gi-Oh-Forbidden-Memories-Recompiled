@@ -211,7 +211,7 @@ function W:field(id, x, y, width, text, options)
 end
 
 -- A field of several lines, `height` tall: `lines(text)` gives them ({first = , last = }, bytes of the text, every place in
--- one). Enter breaks a line there; Escape, Tab or a press elsewhere finishes it.
+-- one). Enter, or a break in what is pasted, breaks a line there; Escape or a press elsewhere finishes it.
 local LINE = 20 -- a line's height, in ui units
 function W:area(id, x, y, width, height, text, lines)
     local ui, pad, state = self.ui, 8 * self.ui.unit, state_of(self, id)
@@ -336,7 +336,7 @@ end
 
 local function type_text(self, g, new)
     local state, options = state_of(self, g.id), g.options
-    new = new:gsub("%c", "")
+    if g.rows then new = new:gsub("\r\n?", "\n"):gsub("[^\n%C]", "") else new = new:gsub("%c", "") end
     if options.digits then new = new:gsub("%D", "") end
     if not utf8.len(new) then return nil, false end
     local kept = state.all and 0 or utf8.len(state.text)

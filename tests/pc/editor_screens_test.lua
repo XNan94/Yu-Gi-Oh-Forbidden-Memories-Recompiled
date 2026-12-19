@@ -1443,16 +1443,22 @@ end)
 
 -- --- the card's text ------------------------------------------------------------
 
+-- The card's Text button, which has as much of the text as fits.
+local function open_text()
+    local t = assert(starts("Text of card 1"), "the card's text")
+    press(t.text)
+end
+
 check("27. a card's text is written in its own pane, in the game's lines, and only a changed one is saved", function()
     for _, touch in ipairs({0, 44}) do
         ui.touch = touch
         start()
         create_mod("My Mod 2!")
-        press("Text of card 1 in two lines.")
+        open_text()
         assert(has("Text: 2 of 8 lines") and has("Text of card 1") and has("in two lines."), touch .. ": the disc's, as it stands")
         press("Done")
         assert(has("Save") and not project_unsaved(), touch .. ": looking at it changes nothing")
-        press("Text of card 1 in two lines.")
+        open_text()
         type(" More words that go past")
         assert(has("Text: 3 of 8 lines") and has("in two lines. More ") and has("words that go past"), touch .. ": broken as the game breaks it")
         key("enter")
@@ -1469,7 +1475,7 @@ end)
 check("28. an emptied text is the disc's again, and Escape leaves the field, then the pane", function()
     start()
     create_mod("My Mod 2!")
-    press("Text of card 1 in two lines.")
+    open_text()
     for _ = 1, 40 do key("backspace") end
     assert(has("Text: 1 of 8 lines"), "empty while it is typed")
     key("escape")
@@ -1479,10 +1485,19 @@ check("28. an emptied text is the disc's again, and Escape leaves the field, the
     assert(not project_unsaved(), "and nothing is changed")
 end)
 
+check("28b. a mod's empty text is the disc's, and its card is not changed", function()
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {name = "Old", cards = {{replace = "Card 1", description = ""}, {replace = "Card 2", description = "Mine"}}}}})
+    press("Old")
+    assert(starts("Text of card 1"), "the disc's is shown")
+    press("002  Card 2")
+    assert(has("Mine") and has("changed"), "and a text of the mod's is its own")
+end)
+
 check("29. more lines than the card shows are said", function()
     start()
     create_mod("My Mod 2!")
-    press("Text of card 1 in two lines.")
+    open_text()
     for _ = 1, 7 do key("enter") type("x") end
     assert(has("Text: 9 of 8 lines, the card shows 8"), "nine")
 end)

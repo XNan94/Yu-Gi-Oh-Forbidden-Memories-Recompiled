@@ -189,7 +189,8 @@ function Project:read_entry(id, entry)
         card.star1 = index_of(self.names.stars, entry.stars[1] or 0, card.star1, all_letters)
         card.star2 = index_of(self.names.stars, entry.stars[2] or 0, card.star2, all_letters)
     end
-    if type(entry.description) == "string" then card.description = entry.description end
+    -- An empty one is none: the game shows the disc's.
+    if is_text(entry.description) and entry.description ~= "" then card.description = entry.description end
     self.changed[id] = self:differs(card, disc) or nil
 end
 

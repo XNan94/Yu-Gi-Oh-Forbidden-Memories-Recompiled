@@ -118,10 +118,11 @@ return function(app)
                 choice(1, "star2", "Star 2")
             end)
         end
-        line({}, function() choice(0, "type", "Type") end)
-        line({}, function()
-            w:label(x, y, tag, "Text", app.colors.muted)
-            w:button("text", x + tag, y, width - tag, (card.description:gsub("%s+", " ")))
+        line({}, function() -- one line: a phone has no room under it
+            local at = x + half + 2 * gap
+            choice(0, "type", "Type")
+            w:label(at, y, tag, "Text", app.colors.muted)
+            w:button("text", at + tag, y, half - tag, (card.description:gsub("%s+", " ")))
         end)
         for i = first, #lines do
             lines[i]()

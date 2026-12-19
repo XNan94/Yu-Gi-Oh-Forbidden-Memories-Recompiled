@@ -2636,7 +2636,8 @@ int Cards_DiscNameUtf8(int id, char *out, size_t size)
     return 1;
 }
 
-/* Its text as a mod's "description" has it: "\n" where the disc breaks a line, and a code as text_code() reads it. */
+/* Its text as a mod's "description" has it: "\n" where the disc breaks a line, and a code as text_code() reads it. One
+ * it does not read ends the text (none of the disc's 722 has any). */
 int Cards_DiscDescriptionUtf8(int id, char *out, size_t size)
 {
     const unsigned short *offsets = (const unsigned short *)(uintptr_t)RETAIL_TEXT_OFFSETS;
@@ -2647,11 +2648,13 @@ int Cards_DiscDescriptionUtf8(int id, char *out, size_t size)
         char piece[16];
         if (*at == 0xFE) {
             strcpy(piece, "\n");
-        } else if (*at == 0xF8) {
+        } else if (*at == 0xF8 && (at[1] == 0x0A || at[1] == 0x0B)) {
             snprintf(piece, sizeof(piece), "{f8 %02X %02X}", at[1], at[2]);
             at += 2;
+        } else if (*at >= 0xF6) {
+            break;
         } else {
-            const int wide = *at >= 0xF0 && *at < 0xF6; /* two bytes */
+            const int wide = *at >= 0xF0; /* two bytes */
             const unsigned char glyph[3] = {at[0], wide ? at[1] : 0xFF, 0xFF};
             const int code = wide ? ((at[0] - 0xF0) << 8) | at[1] : at[0];
             if (code == 0 || Glyphs_Character(code)) codes_to_utf8(glyph, piece, sizeof(piece));
