@@ -102,15 +102,15 @@ int Cards_BaseId(int id) { return id; }
 int Cards_EffectId(int id) { return id; }
 
 /* No disc table this test uses: no fusion, no equip, no ritual. */
-/* The campaign map (disc_map.c) is read from the image itself: this test has none. */
-int Memories_DiscOriginalFileInfo(const char *path, int *lba, unsigned *size) { (void)path; (void)lba; (void)size; return -1; }
-int Memories_DiscReadOriginal(int lba, int sectors, void *out) { (void)lba; (void)sectors; (void)out; return 0; }
-int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
+/* The editor reads the disc itself, never through the mods of the run: these would be a defect. */
+int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size) { (void)path; (void)lba; (void)size; abort(); }
+int Memories_DiscReadSectors(int lba, int sectors, void *out) { (void)lba; (void)sectors; (void)out; abort(); }
+int Memories_DiscOriginalFileInfo(const char *path, int *lba, unsigned *size)
 {
     (void)path, (void)lba, (void)size;
     return -1;
 }
-int Memories_DiscReadSectors(int lba, int sectors, void *out)
+int Memories_DiscReadOriginal(int lba, int sectors, void *out)
 {
     (void)lba, (void)sectors, (void)out;
     return 0;
@@ -124,7 +124,7 @@ int Memories_DiscReadSectorsUntracked(int lba, int sectors, void *out)
  * 256 (a deck sixteen of 128), so each adds up to 2048, but opponent 3's to 2000; and the deck has the
  * fourteen different cards the game deals one from. */
 #define DISC_CARDS 722
-const unsigned short *DiscPools_Row(int duelist, int pool)
+const unsigned short *DiscPools_OriginalRow(int duelist, int pool)
 {
     static unsigned short rows[DUELISTS + 1][DISC_POOL_COUNT][DISC_CARDS];
     static int made;

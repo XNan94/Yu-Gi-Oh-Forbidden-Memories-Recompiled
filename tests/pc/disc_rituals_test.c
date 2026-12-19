@@ -20,7 +20,7 @@
 static unsigned char block[DISC_RITUAL_SECTORS * 2048];
 static int disc_ok = 1, reads;
 
-int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
+int Memories_DiscOriginalFileInfo(const char *path, int *lba, unsigned *size)
 {
     assert(strcmp(path, DISC_RITUAL_WA_PATH) == 0);
     if (!disc_ok) return -1;
@@ -29,7 +29,7 @@ int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
     return 0;
 }
 
-int Memories_DiscReadSectors(int lba, int sectors, void *out)
+int Memories_DiscReadOriginal(int lba, int sectors, void *out)
 {
     assert(lba == FAKE_LBA + DISC_RITUAL_SECTOR && sectors == DISC_RITUAL_SECTORS);
     memcpy(out, block, sizeof(block));

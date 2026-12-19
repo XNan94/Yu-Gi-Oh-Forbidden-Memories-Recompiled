@@ -48,10 +48,10 @@ static int read_rituals(void)
     unsigned size;
     if (read_state) return read_state > 0;
     read_state = -1;
-    if (Memories_DiscFileInfo(DISC_RITUAL_WA_PATH, &lba, &size) != 0 || lba < 0 ||
+    if (Memories_DiscOriginalFileInfo(DISC_RITUAL_WA_PATH, &lba, &size) != 0 || lba < 0 ||
         size < (unsigned)(DISC_RITUAL_SECTOR + DISC_RITUAL_SECTORS) * 2048u)
         return 0;
-    if (Memories_DiscReadSectors(lba + DISC_RITUAL_SECTOR, DISC_RITUAL_SECTORS, block) != DISC_RITUAL_SECTORS)
+    if (Memories_DiscReadOriginal(lba + DISC_RITUAL_SECTOR, DISC_RITUAL_SECTORS, block) != DISC_RITUAL_SECTORS)
         return 0;
     for (at = 0; at + DISC_RITUAL_WORDS * 2 <= (int)sizeof(block); at += DISC_RITUAL_WORDS * 2) {
         int record[DISC_RITUAL_WORDS], word;

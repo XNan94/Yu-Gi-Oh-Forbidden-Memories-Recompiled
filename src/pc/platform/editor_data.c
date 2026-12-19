@@ -116,7 +116,7 @@ static int pools_disc(lua_State *L)
 {
     int duelist = (int)luaL_checkinteger(L, 1);
     int pool = pool_of(luaL_checkstring(L, 2));
-    const unsigned short *row = pool < 0 ? NULL : DiscPools_Row(duelist, pool);
+    const unsigned short *row = pool < 0 ? NULL : DiscPools_OriginalRow(duelist, pool);
     if (!row) {
         lua_pushnil(L);
         return 1;

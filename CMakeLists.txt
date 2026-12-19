@@ -974,6 +974,13 @@ if(BUILD_TESTING)
         target_link_options(memories_ai_guard_test PRIVATE -Wl,--gc-sections)
     endif()
     add_test(NAME pc_ai_guard COMMAND memories_ai_guard_test)
+    # The pools of the disc's opponents (src/pc/cards/disc_pools.c), as played and as the disc has them.
+    add_executable(memories_disc_pools_test tests/pc/disc_pools_test.c src/pc/cards/disc_pools.c)
+    target_include_directories(memories_disc_pools_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_disc_pools_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_disc_pools COMMAND memories_disc_pools_test)
     # The disc's campaign map (src/pc/cards/disc_map.c), read from fixture bytes.
     add_executable(memories_disc_map_test tests/pc/disc_map_test.c src/pc/cards/disc_map.c)
     target_include_directories(memories_disc_map_test PRIVATE src)
