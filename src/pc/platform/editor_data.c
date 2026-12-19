@@ -7,6 +7,7 @@
 #include "pc/cards/disc_equips.h"
 #include "pc/cards/disc_fusions.h"
 #include "pc/cards/disc_rituals.h"
+#include "pc/cards/disc_map.h"
 #include "pc/cards/disc_pools.h"
 #include "pc/cards/passwords.h"
 #include "pc/cards/tables.h"
@@ -213,6 +214,23 @@ static int rituals_disc(lua_State *L)
             }
             lua_rawseti(L, -2, i + 1);
         }
+    }
+    return 1;
+}
+
+/* The disc's campaign map: {before = the table's bytes, after = the same}, or
+ * nil when the disc cannot be read or is another. */
+static int map_disc(lua_State *L)
+{
+    static const char *const names[DISC_MAP_PACKAGES] = {"before", "after"};
+    if (!DiscMap_Table(0)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, DISC_MAP_PACKAGES);
+    for (int i = 0; i < DISC_MAP_PACKAGES; i++) {
+        lua_pushlstring(L, (const char *)DiscMap_Table(i), DISC_MAP_BYTES);
+        lua_setfield(L, -2, names[i]);
     }
     return 1;
 }
@@ -1418,7 +1436,7 @@ static int install_pools(lua_State *L)
 int EditorData_Install(lua_State *L)
 {
     static const luaL_Reg cards[] = {{"disc", cards_disc}, {"fusions", fusions_disc}, {"equips", equips_disc},
-                                    {"rituals", rituals_disc}, {NULL, NULL}};
+                                    {"rituals", rituals_disc}, {"map", map_disc}, {NULL, NULL}};
     static const luaL_Reg project[] = {
         {"id_used", project_id_used}, {"list", project_list}, {"play", project_play}, {"read", project_read}, {"save", project_save}, {NULL, NULL}
     };
