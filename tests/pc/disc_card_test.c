@@ -1,0 +1,49 @@
+/* Tests for a card's own record from the disc (src/pc/cards/disc_card.c), from
+ * fixture bytes: each sector holds its own number, so the sectors asked for are
+ * seen in what is given. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "pc/cards/disc_card.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#define FAKE_LBA 1000
+static int disc_ok = 1, short_read;
+static unsigned file_size = (722 + 722 * 7) * 2048u;
+
+int Memories_DiscOriginalFileInfo(const char *path, int *lba, unsigned *size)
+{
+    assert(strcmp(path, DISC_CARD_WA_PATH) == 0);
+    *lba = FAKE_LBA;
+    *size = file_size;
+    return disc_ok ? 0 : -1;
+}
+
+int Memories_DiscReadOriginal(int lba, int sectors, void *out)
+{
+    unsigned char *bytes = out;
+    int i;
+    for (i = 0; i < sectors * 2048; i++) bytes[i] = (unsigned char)((lba - FAKE_LBA + i / 2048) * 3 + (i & 1));
+    return short_read ? sectors - 1 : sectors;
+}
+
+int main(void)
+{
+    static unsigned char record[CARD_ART_RECORD + 1];
+    assert(DISC_CARD_SECTORS == 7);
+    record[CARD_ART_RECORD] = 0xA5;
+    assert(DiscCard_Record(1, record) && record[0] == (unsigned char)(722 * 3)); /* after the 722 thumbnails */
+    assert(record[0x3000] == (unsigned char)((722 + 6) * 3) && record[CARD_ART_RECORD] == 0xA5); /* its last sector, and no byte more */
+    assert(DiscCard_Record(722, record) && record[1] == (unsigned char)((722 + 721 * 7) * 3 + 1));
+    assert(!DiscCard_Record(0, record) && !DiscCard_Record(723, record) && !DiscCard_Record(1, NULL));
+    file_size--; /* the last card's record is not whole */
+    assert(!DiscCard_Record(722, record) && DiscCard_Record(721, record));
+    short_read = 1;
+    assert(!DiscCard_Record(1, record));
+    short_read = disc_ok = 0;
+    assert(!DiscCard_Record(1, record));
+    puts("disc card: passed");
+    return 0;
+}

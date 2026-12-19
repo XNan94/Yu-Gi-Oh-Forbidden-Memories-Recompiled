@@ -1,0 +1,14 @@
+#ifndef MEMORIES_PC_CARDS_DISC_CARD_H
+#define MEMORIES_PC_CARDS_DISC_CARD_H
+/* A card's own art record as the disc has it, whatever the mods and packs of
+ * this run draw over it: what the in-game editor shows as the disc's picture
+ * (card_picture.h makes it pixels). It is where the game reads it
+ * (card_preview.c, CardPreview_RequestResourceTransfer), from the disc image
+ * itself (disc.h, Memories_DiscReadOriginal). */
+#include "art.h"
+#define DISC_CARD_WA_PATH "\\DATA\\WA_MRG.MRG;1"
+#define DISC_CARD_SECTORS ((CARD_ART_RECORD + 2047) / 2048)
+/* Card 1 to 722's record, CARD_ART_RECORD bytes: 1, or 0 when there is no
+ * such card or the disc cannot be read. */
+int DiscCard_Record(int id, unsigned char *record);
+#endif
