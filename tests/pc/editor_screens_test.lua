@@ -2093,7 +2093,17 @@ check("47. Guardian Stars: a new one named, its bonuses, and the card's list by 
         assert(has("Default bonus") and has("Kept") and not project_unsaved(), touch .. ": what goes for all")
         press("Mars")
         assert(has_part("+500   attacked by it -500"), touch .. ": the disc's")
-        press("New star")
+        texts = {}
+        draw(1000, 330) -- a low window, as a phone's: the new one is brought in sight
+        local new = has("New star")
+        event({type = "down", x = new.x, y = new.middle, button = 1})
+        event({type = "up", x = new.x, y = new.middle, button = 1})
+        texts = {}
+        draw(1000, 330)
+        local low
+        for _, t in ipairs(texts) do if t.text == "Star 11" and t.x < 300 and t.middle < 330 then low = t end end
+        assert(low, touch .. ": the new one in sight")
+        show()
         press("Star 11")
         press_beside("Name")
         key("end")

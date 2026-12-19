@@ -77,7 +77,9 @@ return function(app)
         local key, project = action.id, app.project
         local typing, number = action.kind == "change", math.tointeger(tonumber(action.text))
         if key == "stars" then star, against, typed = action.row > 1 and stars()[action.row - 1] or 0, nil, {}
-        elseif key == "star_add" then star, against, typed = Stars.add(project) or star, nil, {}
+        elseif key == "star_add" then
+            star, against, typed = Stars.add(project) or star, nil, {}
+            for i, each in ipairs(stars()) do if each == star then w:scroll_to("stars", i + 1) end end
         elseif key == "star_remove" then
             Stars.remove(project, star)
             star, against, typed = 0, nil, {}
