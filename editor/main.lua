@@ -154,19 +154,27 @@ local function tabs(width, top)
     return row + gap
 end
 
+-- Where a finger's keyboard begins: it covers a little over the lower half of the window.
+function app.above_keyboard(height) return height * 9 // 20 end
+
 function draw(width, height)
+    -- A field of several lines needs the room above the keyboard: the tabs give way while it is written in.
+    local writing = ui.touch > 0 and app.w:writing()
+    app.writing = writing -- for the screens, which ask while the last draw is already gone
     app.w:begin()
     local top = app.w.row + 16 * ui.unit
-    top = top + tabs(width, top)
+    if not writing then top = top + tabs(width, top) end
     screens[screen].draw(top, width, height)
     if app.asking then app.w:shut() end
     bar(width)
     app.w:finish()
     local waiting = app.w.waiting
-    if #waiting > 0 then -- one at a time: it may give the focus to another field not drawn yet
-        app.w.waiting = {}
-        event(table.remove(waiting, 1))
-        table.move(waiting, 1, #waiting, #app.w.waiting + 1, app.w.waiting)
+    if #waiting > 0 or writing ~= (ui.touch > 0 and app.w:writing()) then
+        if #waiting > 0 then -- one at a time: it may give the focus to another field not drawn yet
+            app.w.waiting = {}
+            event(table.remove(waiting, 1))
+            table.move(waiting, 1, #waiting, #app.w.waiting + 1, app.w.waiting)
+        end
         ui.fill(0, 0, width, height, app.colors.background) -- over this draw, the window being cleared once
         draw(width, height)
     end

@@ -74,6 +74,8 @@ local function named(self, id)
     end
 end
 
+function W:drawn(id) return named(self, id) end
+
 -- What was drawn so far does not answer, under a question drawn after it.
 function W:shut()
     for _, g in ipairs(self.widgets) do g.shut = true end
@@ -236,6 +238,12 @@ function W:area(id, x, y, width, height, text, lines)
         end
     end
     ui.clip()
+end
+
+-- Whether a field of several lines has the focus, as last drawn.
+function W:writing()
+    local g = self.focus_id and self:drawn(self.focus_id)
+    return g ~= nil and g.rows ~= nil
 end
 
 -- The line a place of the text is in: the last that begins at it or before.

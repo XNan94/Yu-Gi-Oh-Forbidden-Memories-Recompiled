@@ -1449,21 +1449,53 @@ local function open_text()
     press(t.text)
 end
 
+-- The lines the text takes, as the pane says it: beside the field while a finger's keyboard is up.
+local function says_lines(count)
+    return has(count .. " of 8") or starts("Text: " .. count .. " of 8 lines")
+end
+
+-- The field of several lines, its box, and whether the screen's tabs are there.
+local function writing_box()
+    local field = dofile(folder .. "widgets.lua").colors.field
+    local best
+    for _, f in ipairs(fills) do if f.color == field and (not best or f.h > best.h) then best = f end end
+    return best, has("Drops") ~= nil
+end
+
+check("26b. on a phone the text is written above the keyboard, the tabs giving way to it", function()
+    ui.touch = 44
+    start()
+    create_mod("My Mod 2!")
+    open_text()
+    local box, tabs = writing_box()
+    assert(box.y + box.h <= 720 * 45 // 100 + 1, "the whole field is above it: " .. box.y + box.h)
+    assert(box.h >= 4 * 20, "with room for some lines: " .. box.h)
+    assert(not tabs and has("Done") and has("2 of 8"), "the tabs are gone, the button and the count beside it")
+    key("escape")
+    box, tabs = writing_box()
+    assert(tabs and has("Text: 2 of 8 lines"), "they are back when the field is left")
+    ui.touch = 0
+    start()
+    create_mod("My Mod 2!")
+    open_text()
+    assert(has("Drops") and has("Text: 2 of 8 lines"), "with no finger all stays")
+end)
+
 check("27. a card's text is written in its own pane, in the game's lines, and only a changed one is saved", function()
     for _, touch in ipairs({0, 44}) do
         ui.touch = touch
         start()
         create_mod("My Mod 2!")
         open_text()
-        assert(has("Text: 2 of 8 lines") and has("Text of card 1") and has("in two lines."), touch .. ": the disc's, as it stands")
+        assert(says_lines(2) and has("Text of card 1") and has("in two lines."), touch .. ": the disc's, as it stands")
         press("Done")
         assert(has("Save") and not project_unsaved(), touch .. ": looking at it changes nothing")
         open_text()
         type(" More words that go past")
-        assert(has("Text: 3 of 8 lines") and has("in two lines. More ") and has("words that go past"), touch .. ": broken as the game breaks it")
+        assert(says_lines(3) and has("in two lines. More ") and has("words that go past"), touch .. ": broken as the game breaks it")
         key("enter")
         type("Last")
-        assert(has("Text: 4 of 8 lines") and has("Last"), touch .. ": Enter breaks a line")
+        assert(says_lines(4) and has("Last"), touch .. ": Enter breaks a line")
         press("Done")
         press("Save")
         assert(saved[1].cards[1].description == "Text of card 1\nin two lines. More words that go past\nLast",
