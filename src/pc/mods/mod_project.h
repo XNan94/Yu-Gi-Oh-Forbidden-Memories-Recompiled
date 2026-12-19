@@ -44,6 +44,11 @@ typedef struct ModProjectEquip { int card; int present; const char *body; int ow
  * old list. */
 typedef struct ModProjectEquipStep { int at, card, change, points, attack, defense; } ModProjectEquipStep;
 
+/* A member of mod.json the editor writes whole ("limits"): `name` is one of ModProject_Members, `json` its value's text, NULL
+ * to take it out. It goes where the file has the first member of that name, else at the end. */
+typedef struct ModProjectMember { const char *name, *json; } ModProjectMember;
+extern const char *const ModProject_Members[];  /* NULL ends it */
+
 /* One ritual rule the editor set, as the game reads a "rituals" entry (tables.c read_rituals): `card` the
  * ritual card, `body` the entry's other members as JSON object text (what tributes it takes, from where, and
  * what it summons), which is written as it is -- every key the entry had, none left out. A `card` of 0 is
@@ -102,6 +107,8 @@ typedef struct ModProject {
     int ritual_count;
     const ModProjectDuelist *duelists; /* no place twice; may be NULL when duelist_count is 0 */
     int duelist_count;
+    const ModProjectMember *members; /* no name twice; may be NULL when member_count is 0 */
+    int member_count;
     const ModProjectPassword *passwords; /* no card twice; may be NULL when password_count is 0 */
     int password_count;
 } ModProject;

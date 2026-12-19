@@ -85,7 +85,7 @@ function project.read(name)
     if manifest then return manifest end
     return nil, "cannot read " .. name
 end
-function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info, passwords)
+function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info, passwords, members)
     if save_fails then return nil, "disk full" end
     -- The pool edits are a list (project.lua pool_edits); the checks here ask for one by its opponent and pool.
     local by_opponent = {}
@@ -94,7 +94,7 @@ function project.save(name, title, changed, drops, fusions, equips, rituals, due
         by_opponent[edit.opponent][edit.pool] = edit.body
     end
     saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = by_opponent, list = drops, fusions = fusions,
-                        equips = equips, rituals = rituals, duelists = duelists, passwords = passwords, info = info}
+                        equips = equips, rituals = rituals, duelists = duelists, passwords = passwords, info = info, members = members}
     return true
 end
 function project.play(name)
@@ -1968,6 +1968,48 @@ check("44. the conditions of an effect, Escape through the panes, and none whate
     assert(has("Add") and has("Change"), "in again")
     press("002  Card 2")
     assert(has("Type") and not has("Add"), "another card shuts it")
+end)
+
+check("45. the game's numbers: typed, out of their bounds, taken out, and by duelist", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        press("Values")
+        assert(has("Starting LP") and has("8000  (not the mod's)") and has("Not set  (not the mod's)"), touch .. ": the game's")
+        press("Starting LP")
+        assert(has("8000") and has_part("1 to 65535"), touch .. ": its bounds")
+        type("12000")
+        key("enter")
+        press("Done")
+        assert(has("12000") and has_part("12000  (not"), touch .. ": the mod's, and what goes by it")
+        press("Starting LP")
+        type("70000")
+        key("enter")
+        assert(has("12000"), touch .. ": past the most is not taken")
+        press("Done")
+        press("Save")
+        assert(saved[1].members.limits.life_points == 12000, touch .. ": saved")
+        press("LP by duelist")
+        press("Every duelist: its LP")
+        type("500")
+        key("enter")
+        key("escape")
+        press("Simon Muran: its LP")
+        type("9000")
+        key("enter")
+        press("Done")
+        press("Save")
+        local life = saved[2].members.limits.life_points
+        assert(life.start == 12000 and life.duelists.all == 500 and life.duelists["Simon Muran"] == 9000, touch .. ": by duelist")
+        press("Duel")
+        press("Starting LP")
+        press("As the game has it")
+        press("Done")
+        press("Save")
+        assert(saved[3].members.limits.life_points.start == nil and saved[3].members.limits.life_points.duelists.all == 500, touch .. ": taken out")
+    end
+    ui.touch = 0
 end)
 
 for _, c in ipairs(checks) do

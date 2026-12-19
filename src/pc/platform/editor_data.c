@@ -38,7 +38,7 @@
 #define DUELIST_EDITS_MAX 256
 /* The arguments project_save takes from the script: folder, name, cards, drops, fusions, equips,
  * rituals, duelists. */
-#define SAVE_ARGS 10
+#define SAVE_ARGS 10 /* and the members, which may be left out */
 /* duelists.c's DUELIST_NAME_MAX: the bytes the game keeps of a name, its end included. */
 #define DUELIST_NAME_BYTES 32
 /* The ritual rules one Save writes: one per ritual card the editor changed. */
@@ -1178,6 +1178,34 @@ static int collect_passwords(lua_State *L)
     return 0;
 }
 
+/* The members of mod.json written whole: {name = its value, false to take it out}. */
+#define MEMBERS_MAX 16
+typedef struct { ModProjectMember edits[MEMBERS_MAX]; JsonText texts[MEMBERS_MAX]; int count; } SaveMembers;
+static int collect_members(lua_State *L)
+{
+    SaveMembers *list = lua_touserdata(L, 1);
+    int known = 0, i;
+    luaL_checktype(L, 2, LUA_TTABLE);
+    for (i = 0; ModProject_Members[i]; i++) {
+        ModProjectMember *edit = &list->edits[list->count];
+        JsonText *text = &list->texts[list->count];
+        if (lua_getfield(L, 2, ModProject_Members[i]) != LUA_TNIL) {
+            if (list->count == MEMBERS_MAX) return luaL_error(L, "too many members of mod.json");
+            list->count++;
+            known++;
+            edit->name = ModProject_Members[i];
+            if (lua_toboolean(L, -1)) {
+                add_value(L, text, -1, edit->name);
+                if (text->failed) return luaL_error(L, "not enough memory");
+            }
+            edit->json = text->text;
+        }
+        lua_pop(L, 1);
+    }
+    for (lua_pushnil(L); lua_next(L, 2); lua_pop(L, 1)) known--;
+    return known ? luaL_error(L, "a member of mod.json the editor does not write") : 0;
+}
+
 static int project_save(lua_State *L)
 {
     const char *folder = luaL_checkstring(L, 1), *name = luaL_optstring(L, 2, NULL);
@@ -1200,6 +1228,7 @@ static int project_save(lua_State *L)
     static ModProjectPassword password_edits[CARD_COUNT];
     static const char *password_keys[CARD_COUNT][PASSWORD_KEYS_MAX + 1];
     SavePasswords passwords = {password_edits, password_keys, 0};
+    SaveMembers members = {0};
     SaveRequest request = {cards, fields, 0, CARD_COUNT};
     SavePools drops = {edits, bodies, pool_keys, 0, POOL_EDITS_MAX};
     SaveFusions fusions = {fusion_edits, 0, FUSION_EDITS_MAX, fusion_removed, 0, FUSION_EDITS_MAX};
@@ -1218,10 +1247,10 @@ static int project_save(lua_State *L)
     if (!manifest_path(L, path, folder)) return 2;
     /* The script's arguments, one by one: folder, name, cards, drops, fusions, equips, rituals,
      * duelists, the mod's own texts. A count off by one is how the rituals were once cut, so it is refused outright. */
-    if (lua_gettop(L) != SAVE_ARGS)
+    if (lua_gettop(L) != SAVE_ARGS && lua_gettop(L) != SAVE_ARGS + 1)
         return luaL_error(L, "save takes %d arguments (folder, name, cards, drops, fusions, equips, rituals, duelists, info, passwords), not %d",
                           SAVE_ARGS, lua_gettop(L));
-    lua_settop(L, SAVE_ARGS);
+    lua_settop(L, SAVE_ARGS + 1);
     lua_pushcfunction(L, collect_cards);
     lua_pushlightuserdata(L, &request);
     lua_pushvalue(L, 3);
@@ -1255,6 +1284,14 @@ static int project_save(lua_State *L)
         lua_pushlightuserdata(L, &duelists_written);
         lua_pushvalue(L, 8);
         status = lua_pcall(L, 2, 0, 0);
+    }
+    if (status == LUA_OK && !lua_isnoneornil(L, 11)) {
+        lua_pushcfunction(L, collect_members);
+        lua_pushlightuserdata(L, &members);
+        lua_pushvalue(L, 11);
+        status = lua_pcall(L, 2, 0, 0);
+        project.members = members.edits;
+        project.member_count = members.count;
     }
     if (status == LUA_OK && !lua_isnil(L, 10)) {
         lua_pushcfunction(L, collect_passwords);
@@ -1305,6 +1342,7 @@ static int project_save(lua_State *L)
     for (int i = 0; i < drops.count; i++) free(pool_keys[i]);
     for (int i = 0; i <= equips.count; i++) JsonText_Free(&equip_entries[i].body);
     free(equips.steps);
+    for (int i = 0; i < members.count; i++) JsonText_Free(&members.texts[i]);
     for (int i = 0; i <= rituals.count; i++) JsonText_Free(&ritual_bodies[i]);
     for (int i = 0; i <= duelists_written.count; i++) JsonText_Free(&duelist_texts[i]);
     JsonText_Free(&out);

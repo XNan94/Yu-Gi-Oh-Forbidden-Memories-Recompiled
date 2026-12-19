@@ -652,6 +652,30 @@ int main(void)
         if (ModProject_Merge(NULL, &project, &out, why, sizeof why)) { printf("FAIL a bonus of no card is taken\n"); failures++; }
         JsonText_Free(&out);
     }
+    {
+        static const ModProjectMember edits[] = { { "limits", "{\"stats\": 5}" }, { "chest_overflow", NULL }, { "trap_thresholds", "{\"681\": 1}" } };
+        static const ModProjectMember wrong[] = { { "cards", "[]" } }, twice[] = { { "limits", "1" }, { "limits", "2" } }, bad[] = { { "limits", "{" } };
+        const struct { const ModProjectMember *members; int count; } refused[] = { { wrong, 1 }, { twice, 2 }, { bad, 1 } };
+        const char *want = "{\n    \"id\": \"m\",\n    \"limits\": {\n        \"stats\": 5\n    },\n"
+            "    \"limits\": {\n        \"b\": 2\n    },\n    \"trap_thresholds\": {\n        \"681\": 1\n    }\n}\n";
+        ModProject project = { .id = "m", .members = edits, .member_count = 3 };
+        JsonText out = {0};
+        char why[256] = "";
+        size_t i;
+        if (!ModProject_Merge("{\"id\": \"m\", \"limits\": {\"a\": 1}, \"chest_overflow\": {\"limit\": 3}, \"limits\": {\"b\": 2}, \"chest_overflow\": 5}",
+                              &project, &out, why, sizeof why) || strcmp(out.text, want)) {
+            printf("FAIL members written whole: %s\n--- got ---\n%s--- want ---\n%s", why, out.text ? out.text : "(null)", want);
+            failures++;
+        }
+        JsonText_Free(&out);
+        for (i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+            memset(&out, 0, sizeof out);
+            project.members = refused[i].members;
+            project.member_count = refused[i].count;
+            if (ModProject_Merge(NULL, &project, &out, why, sizeof why)) { printf("FAIL member %d is taken\n", (int)i); failures++; }
+            JsonText_Free(&out);
+        }
+    }
     check("replace by number text", "{\"cards\": [{\"replace\": \"7\", \"name\": \"x\"}]}", seven, 1, NULL,
           "{\n"
           "    \"cards\": [{\"replace\": \"7\", \"level\": 4}]\n"

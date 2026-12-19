@@ -26,6 +26,7 @@ local screens = {
     equips = ui.include("equips.lua")(app),
     rituals = ui.include("rituals.lua")(app),
     duelists = ui.include("duelists.lua")(app),
+    values = ui.include("values.lua")(app),
     info = ui.include("info.lua")(app),
 }
 local screen = "mods"
@@ -34,7 +35,7 @@ local screen = "mods"
 local TABS = {{name = "cards", title = "Cards"}, {name = "drops", title = "Drops"}, {name = "decks", title = "Decks"},
               {name = "fusions", title = "Fusions"}, {name = "equips", title = "Equips"},
               {name = "rituals", title = "Rituals"}, {name = "duelists", title = "Duelists"},
-              {name = "info", title = "Mod"}}
+              {name = "values", title = "Values"}, {name = "info", title = "Mod"}}
 
 -- The pools the editor works with: the game's disc and names, the editor's own arithmetic (pools.lua).
 local Pools = ui.include("pools.lua")
@@ -147,9 +148,12 @@ end
 local function tabs(width, top)
     if not app.project then return 0 end
     local w, u, gap = app.w, ui.unit, 8 * ui.unit
-    local x, row = 2 * gap, w.row
+    local x, row, room = 2 * gap, w.row, width - 4 * gap
+    for _, tab in ipairs(TABS) do room = room - ui.text_width(tab.title) end
+    if room < #TABS * 24 * u + (#TABS - 1) * gap then gap = 4 * u end -- a narrow window has them closer
+    local pad = math.max(4 * u, math.min(24 * u, (room - (#TABS - 1) * gap) // #TABS))
     for _, tab in ipairs(TABS) do
-        local tab_width = ui.text_width(tab.title) + 24 * u
+        local tab_width = ui.text_width(tab.title) + pad
         w:button("tab_" .. tab.name, x, top, tab_width, tab.title, {accent = screen == tab.name})
         x = x + tab_width + gap
     end
