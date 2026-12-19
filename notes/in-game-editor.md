@@ -317,13 +317,14 @@ lists, fields) is to be offered to script mods once it has settled here.
 ## A click on the card
 
 Game > Edit a card by clicking it (off by default, so that a tap meant for nothing opens nothing) makes the left button
-or a finger, down and up on the big card of the card viewer or of the Library or on a card of the player's hand, open the editor as Game > Editor... does. `card_click` in
-`src/pc/platform/sdl.c` is the last to see the event: the menu, a panel, the touch controls and a mod that has the
+or a finger, down and up on the big card of the card viewer or of the Library, or on a card of the player's hand or of
+the field in a duel, open the editor as Game > Editor... does. `card_click` in `src/pc/platform/sdl.c` is the last to see the event: the menu, a panel, the touch controls and a mod that has the
 mouse take theirs first, and it does nothing while a mod asks where the pointer is (`host->pointer`) or a replay plays.
 `Cards_OnScreenAt` (`src/pc/cards/cards_on_screen.c`) says which card is there, from the place its object has in the
 game's picture, once it is still and until it closes: the Library's grows and turns on its way in and out.
 The hand's count while it is up and waits for the player, and the editor opens on the one clicked, not on the one under
-the game's cursor (`Cards_SetClicked`).
+the game's cursor (`Cards_SetClicked`). The field's count, of both sides, while it is seen from above and its cursor is
+free; a face-down card of the other side does not, as the player cannot know it.
 
 ## How it is built
 
