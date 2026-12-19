@@ -185,22 +185,30 @@ function Tower.set_reward_starchips(project, at, value)
     if not is_object(entry) then return end
     put_reward(project, at, entry, with(reward_of(entry), "starchips", whole(value, 0, Tower.STAR_MAX)))
 end
--- A card given or not: it stays where the reward has it, the first of its copies.
+-- A card given or not, whichever of "card" and "cards" has it: once given it stays where it is, its first copy alone.
 function Tower.set_reward_card(project, at, id, on)
     local entry = Tower.floors(project)[at]
     if not is_object(entry) or math.type(id) ~= "integer" or not project:disc(id) then return end
-    local reward = reward_of(entry)
-    local key = reward.cards == nil and reward.card ~= nil and "card" or "cards"
-    local out, had = {}, false
-    for _, name in ipairs(as_list(reward[key])) do
-        if project:number_of(name) == id then
-            if on and not had then out[#out + 1] = name end
-            had = true
-        else out[#out + 1] = name end
+    local reward, had = reward_of(entry), false
+    for _, key in ipairs({"card", "cards"}) do -- in the game's order (read_reward)
+        local out, all = {}, as_list(reward[key])
+        for _, name in ipairs(all) do
+            local this = project:number_of(name) == id
+            if not this or on and not had then out[#out + 1] = name end
+            had = had or this
+        end
+        if #out < #all then
+            local one = type(reward[key]) ~= "table"
+            reward = with(reward, key, #out > 0 and (one and out[1] or listed(out)) or nil)
+        end
     end
-    local disc = project:disc(id)
-    if on and not had then out[#out + 1] = project:number_of(disc.name) == id and disc.name or tostring(id) end
-    put_reward(project, at, entry, with(reward, key, #out > 0 and listed(out) or nil))
+    if on and not had then
+        local disc, key = project:disc(id), reward.cards == nil and reward.card ~= nil and "card" or "cards"
+        local out = {table.unpack(as_list(reward[key]))}
+        out[#out + 1] = project:number_of(disc.name) == id and disc.name or tostring(id)
+        reward = with(reward, key, listed(out))
+    end
+    put_reward(project, at, entry, reward)
 end
 -- A new floor at the end, a copy of another or empty; its place.
 function Tower.add(project, from)

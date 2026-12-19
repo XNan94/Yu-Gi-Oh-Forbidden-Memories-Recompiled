@@ -180,7 +180,8 @@ return function(app)
         if deck_open then return draw_deck(x, top, room, height, gap) end
         if chips_open then return draw_chips(x, top, room, gap) end
         if cards_open then return draw_cards(x, top, room, height, gap) end
-        local problem = at > 0 and Tower.problem(app.project, floor()) or Tower.tower_problem(app.project)
+        local problem
+        if at > 0 then problem = Tower.problem(app.project, floor()) else problem = Tower.tower_problem(app.project) end
         if not problem then problem = Tower.warning(app.project, at > 0 and floor() or nil) end
         if problem then
             ui.clip(x, top, room, 20 * ui.unit)
@@ -334,7 +335,7 @@ return function(app)
                     local has = false
                     for _, card in ipairs((Tower.deck(project, floor()))) do has = has or card.id == id end
                     if not has then Tower.set_copies(project, at, id, 1) end
-                    chosen = id
+                    chosen, typed = id, nil
                 else Tower.set_reward_card(project, at, id, true) end
                 adding = nil
                 if deck_open then

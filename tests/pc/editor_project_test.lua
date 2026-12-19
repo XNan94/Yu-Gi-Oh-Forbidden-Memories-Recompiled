@@ -587,6 +587,13 @@ do
     Tower.set_reward_card(q, 1, 2, true)
     Tower.set_reward_card(q, 1, 2, true)
     assert(#select(2, Tower.reward(q, qf())) == 2 and qf().reward.cards[1] == "Tiny", "a reward card given once more is not written twice")
+    -- A card in "card" and others in "cards": the game gives them all.
+    local both = climbed({tower = {floors = list({duelist = 1, reward = {card = "Kuriboh", cards = list("Tiny"), starchips = 5}})}})
+    local function given() return both:member("tower").floors[1].reward end
+    Tower.set_reward_card(both, 1, 2, true)
+    assert(given().card == "Kuriboh" and #given().cards == 1, "one that \"card\" gives is not given again in \"cards\"")
+    Tower.set_reward_card(both, 1, 2, false)
+    assert(given().card == nil and given().cards[1] == "Tiny" and given().starchips == 5, "taken out of \"card\", the rest kept")
     local a = climbed({tower = {floors = list({duelist = 1}, {duelist = 2}, {duelist = 3})}})
     assert(Tower.add(a) == 4 and Tower.add(a, 1) == 5 and Tower.floors(a)[5].duelist == 1, "add, and a copy of a floor")
     assert(Tower.add(a, 9) == 6 and Tower.floors(a)[6].duelist == nil, "a copy of none is an empty floor")
