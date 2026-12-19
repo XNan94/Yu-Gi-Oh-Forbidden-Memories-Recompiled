@@ -231,7 +231,7 @@ static int rituals_disc(lua_State *L)
 static void push_json(lua_State *L, const JsonValue *value)
 {
     const JsonValue *child;
-    lua_Integer at = 0, named = 0;
+    lua_Integer at = 0;
     luaL_checkstack(L, 8, "mod.json is nested too deep");
     switch (Json_TypeOf(value)) {
     case JSON_STRING: lua_pushstring(L, Json_String(value, "")); return;
@@ -254,7 +254,6 @@ static void push_json(lua_State *L, const JsonValue *value)
                 lua_pop(L, 1);
                 push_json(L, child);
                 lua_setfield(L, -2, Json_Name(child));
-                named++;
             } else {
                 lua_pop(L, 1);
             }
@@ -275,7 +274,7 @@ static void push_json(lua_State *L, const JsonValue *value)
         }
         lua_setfield(L, -2, "__null");
         lua_setmetatable(L, -2);
-    } else if (named > 0) {
+    } else { /* an empty one too: with no metatable it would be written back as a list */
         lua_newtable(L); /* the metatable */
         lua_newtable(L); /* __order: the names, in the file's order, a repeated one too */
         at = 0;

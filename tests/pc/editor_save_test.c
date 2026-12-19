@@ -558,7 +558,7 @@ int main(int argc, char **argv)
 {
     char path[4096], mods[4096], folder[4096], script[8192], fusion_script[8192], nulls_script[8192];
     char ritual_script[8192], own_script[8192], gate_script[8192], after_script[16384], strict_script[16384];
-    char strict2_script[16384], duplicate_script[16384], password_script[16384];
+    char strict2_script[16384], duplicate_script[16384], password_script[24576];
     char gate_folder[4096], gate_path[4096];
     char password_folder[4096], password_path[4096];
     char fusion_folder[4096], fusion_path[4096];
@@ -2765,7 +2765,17 @@ int main(int argc, char **argv)
              "assert(eq(g:monster_effects(5), list), 'the same')\n"
              "assert(table.concat(getmetatable(g:monster_effects(5)[1]).__order, ' ') == 'attack conditions do when', 'by their names')\n"
              "local one = setmetatable({when = 'draw', ['do'] = 'heal', amount = 5, zz = 1, kept = false, no = false},\n"
-             "    {__order = {'when', 'do', 'gone', 'when', 'kept', 'amount'}, __null = {kept = true}})\n"
+             "    {__order = {'when', 'do', 'gone', 'when', 'kept', 'amount'}, __null = {kept = true}})\n");
+    snprintf(password_script + strlen(password_script), sizeof password_script - strlen(password_script), "%s",
+             "-- An empty object and an empty list are two things, through a Save of something else.\n"
+             "local empty = setmetatable({}, {__order = {}})\n"
+             "g:set(5, 'monster_effects', {{each = empty, list = setmetatable({}, {__list = true})}})\n"
+             "save(g)\n"
+             "local again = fx()\n"
+             "again:set(5, 'attack', 20)\n"
+             "save(again)\n"
+             "local e5 = fx():monster_effects(5)[1]\n"
+             "assert(getmetatable(e5.each).__order and not getmetatable(e5.each).__list and getmetatable(e5.list).__list, 'empty ones')\n"
              "-- A name written twice: both values, each in its place.\n"
              "local twice = setmetatable({a = 1, b = 2}, {__order = {'a', 'b', 'a', 'a'}, __null = {}, __again = {[3] = 7, [4] = {x = 8}}})\n"
              "g:set(5, 'monster_effects', {twice})\n"
