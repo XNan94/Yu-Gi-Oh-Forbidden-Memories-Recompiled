@@ -524,6 +524,111 @@ do
     assert(two:member("packs") == nil, "none")
 end
 
+-- The tower: what it and each floor say, their opponent, deck and reward, and what the game leaves out.
+do
+    local function list(...) return setmetatable({...}, {__list = true}) end
+    local function ordered(order, t) return setmetatable(t, {__order = order, __null = {}}) end
+    local Tower = dofile((project_path:gsub("project%.lua$", "tower_rules.lua")))
+    local pools = {count = 3, names = {[0] = "Unused", [1] = "Simon Muran", [2] = "Teana", [3] = "Jono"}}
+    local function climbed(manifest) return Project.new(game, Names, "mods/x", "x", manifest, pools) end
+    local function field(fields, key) for _, f in ipairs(fields) do if f.key == key then return f end end end
+    local tower = ordered({"name", "music", "unlock", "floors", "zzz"},
+        {name = "My Tower", music = 12, unlock = {wins = 3}, zzz = "unknown",
+         floors = list(ordered({"duelist", "life_points"}, {duelist = 1, life_points = ordered({"opponent"}, {opponent = 4000})}),
+                       ordered({"duelist"}, {duelist = "Teana"}))})
+    local p = climbed({tower = tower})
+    local function top() return p:member("tower") end
+    local function one(at) return top().floors[at] end
+    assert(Tower.get(top(), field(Tower.FIELDS, "name")) == "My Tower", "the tower's name as written")
+    assert(Tower.get(top(), field(Tower.FIELDS, "label")) == "TOWER", "a field the file lacks is the game's")
+    Tower.set(p, 0, "name", "Other")
+    assert(top().name == "Other" and top().music == 12 and top().zzz == "unknown" and top().unlock.wins == 3,
+           "a set keeps the rest: music, unlock, an unknown key")
+    assert(tower.name == "My Tower" and #top().floors == 2, "and the file's own table is not changed")
+    Tower.set(p, 0, "music", nil)
+    assert(top().music == nil and top().name == "Other", "a value taken out")
+    assert(Tower.get(one(1), field(Tower.FLOOR_FIELDS, "life_points.opponent")) == 4000, "a side of an object")
+    assert(Tower.get(one(1), field(Tower.FLOOR_FIELDS, "life_points.player")) == 8000, "a side it does not give")
+    Tower.set(p, 1, "field", "Forest")
+    assert(one(1).field == "Forest" and one(1).duelist == 1, "a floor's field set, its duelist kept")
+    Tower.set(p, 5, "field", "Sea")
+    assert(#top().floors == 2, "no floor there: nothing is written")
+    local function lp(value)
+        local q = climbed({tower = {floors = list({duelist = 1, life_points = value})}})
+        local function floor() return q:member("tower").floors[1] end
+        Tower.set(q, 1, "life_points.player", 5000)
+        local got = floor().life_points
+        return got
+    end
+    assert(same(lp(3000), {player = 5000, opponent = 3000}), "one number: a side set makes an object, the other side kept")
+    assert(same(lp(ordered({"player", "opponent"}, {player = 1000, opponent = 2000})), {player = 5000, opponent = 2000}),
+           "one side set, the other kept")
+    assert(same(lp(ordered({"player"}, {player = 1000})), {player = 5000}), "a side the file lacks is not added")
+    assert(lp(ordered({"player", "opponent"}, {player = 5000, opponent = 5000})) == 5000, "both the same: one number")
+    local floor = {duelist = 1, deck = ordered({"Kuriboh", "2", "Dark Hole", "Nobody"}, {Kuriboh = 20, ["2"] = 19, ["Dark Hole"] = 1, Nobody = 3}), reward = {cards = list("Tiny")}}
+    local q = climbed({tower = {floors = list(floor)}})
+    local function qf() return q:member("tower").floors[1] end
+    local rows, total, broken = Tower.deck(q, qf())
+    assert(total == 40 and #rows == 2 and rows[1].id == 2 and rows[1].copies == 39, "the deck by copies, a card by number and name as one")
+    assert(broken == "Nobody", "a card that is none is the first line that is wrong: " .. tostring(broken))
+    Tower.set_copies(q, 1, 2, 5)
+    assert(qf().deck.Kuriboh == 5 and qf().deck["2"] == nil and qf().deck.Nobody == 3, "a card's copies set, its two spellings as one")
+    Tower.set_copies(q, 1, 2, nil)
+    assert(qf().deck.Kuriboh == nil and qf().deck.Nobody == 3, "and taken out")
+    local as_list = climbed({tower = {floors = list({duelist = 1, deck = list(1, 1, 2)})}})
+    Tower.set_copies(as_list, 1, 1, 5)
+    assert(#as_list:member("tower").floors[1].deck == 3, "a deck written as a list of cards is left alone")
+    local reward = {starchips = 50, card = "Kuriboh", cards = list("Tiny", "Kuriboh")}
+    local chips, cards = Tower.reward(q, {reward = reward})
+    assert(chips == 50 and #cards == 3 and cards[1].name == "Kuriboh" and cards[3].name == "Kuriboh", "the reward's starchips and cards, of \"card\" and \"cards\"")
+    assert(Tower.reward(q, {reward = {starchips = "50"}}) == nil, "starchips not a number is none")
+    Tower.set_reward_card(q, 1, 2, true)
+    Tower.set_reward_card(q, 1, 2, true)
+    assert(#select(2, Tower.reward(q, qf())) == 2 and qf().reward.cards[1] == "Tiny", "a reward card given once more is not written twice")
+    local a = climbed({tower = {floors = list({duelist = 1}, {duelist = 2}, {duelist = 3})}})
+    assert(Tower.add(a) == 4 and Tower.add(a, 1) == 5 and Tower.floors(a)[5].duelist == 1, "add, and a copy of a floor")
+    assert(Tower.add(a, 9) == 6 and Tower.floors(a)[6].duelist == nil, "a copy of none is an empty floor")
+    assert(Tower.move(a, 1, 1) == 2 and Tower.floors(a)[2].duelist == 1 and Tower.floors(a)[1].duelist == 2, "move")
+    assert(Tower.move(a, 1, -1) == 1 and Tower.move(a, #Tower.floors(a), 1) == #Tower.floors(a), "not past the first or the last")
+    Tower.remove(a, 1)
+    assert(#Tower.floors(a) == 5 and Tower.floors(a)[1].duelist == 1, "remove")
+    assert(Tower.problem(p, 5) == "It is no floor: the game leaves it out", "a floor that is a number")
+    assert(Tower.problem(p, {}) == "It has no duelist: the game leaves it out", "no duelist")
+    assert(Tower.problem(p, {duelist = "Nobody"}):find("Nobody"), "nobody")
+    assert(Tower.problem(p, {duelist = "other:1"}) == nil and Tower.warning(p, {duelist = "other:1"}), "another mod's identity: no problem, a warning")
+    assert(Tower.tower_problem(climbed()) == nil, "no tower: no problem")
+    assert(Tower.tower_problem(climbed({tower = {floors = 5}})), "\"floors\" that is a number")
+    assert(Tower.tower_problem(climbed({tower = {floors = list({})}})), "no floor that can be fought")
+    local many = climbed({tower = {floors = list()}})
+    for _ = 1, 100 do many:set_member("tower", setmetatable({floors = list(table.unpack(Tower.floors(many), 1, 99))}, {__order = {"floors"}})) end
+    local hundred = climbed({tower = {floors = list(table.unpack((function() local t = {} for i = 1, 100 do t[i] = {duelist = 1} end return t end)()))}})
+    assert(Tower.tower_problem(hundred) == nil and Tower.warning(hundred), "100 floors: no problem, a warning")
+    local function warned(value)
+        local q = climbed({tower = {name = value.name, label = value.label, drops = value.drops, cheats = value.cheats,
+                                    unlock = value.unlock, floors = list({duelist = 1})}})
+        return Tower.warning(q)
+    end
+    assert(warned({}) == nil, "a right tower")
+    assert(warned({name = string.rep("n", 64)}) and warned({name = string.rep("n", 63)}) == nil, "the name over 63 bytes")
+    assert(warned({name = true}), "a name that is no text: the game uses the mod's id")
+    assert(warned({label = string.rep("l", 32)}) and warned({label = string.rep("l", 31)}) == nil, "\"label\" over 31")
+    assert(warned({drops = 0}) and warned({drops = "player"}) == nil, "\"drops\" of 0, and \"player\"")
+    assert(warned({cheats = 41}) and warned({cheats = true}) == nil, "\"cheats\" of 41")
+    assert(warned({unlock = {wins = 65536}}) and warned({unlock = {wins = 65535}}) == nil, "an unlock with wins 65536")
+    assert(warned({unlock = {beat = "Nobody"}}) and warned({unlock = {beat = "other:1"}}) == nil, "an unlock with a duelist who is nobody")
+    assert(warned({unlock = "Always"}) == nil and warned({unlock = "never"}), "with \"Always\", in any case")
+    local function floor_warned(f)
+        local q = climbed({tower = {floors = list(f)}})
+        return Tower.warning(q, q:member("tower").floors[1])
+    end
+    assert(floor_warned({duelist = 1, field = "Mars"}), "a floor's field \"Mars\"")
+    assert(floor_warned({duelist = 1, life_points = 0}), "life points 0")
+    local short = {}
+    for i = 1, 39 do short[i] = 1 end
+    assert(floor_warned({duelist = 1, deck = list(table.unpack(short))}), "a deck of 39")
+end
+
+
 -- The list of a monster's effects: kept as the file has it, whatever it holds, and set whole.
 do
     local odd = {{when = "summon", ["do"] = "boost", attack = 5, mine = {1, {a = true}}}, 7, "x"}

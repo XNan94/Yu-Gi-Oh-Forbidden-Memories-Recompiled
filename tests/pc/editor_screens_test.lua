@@ -2022,7 +2022,7 @@ check("45b. a window too narrow for the tabs has More for the next ones, and bac
     local seen = {}
     for page = 1, 5 do
         local here = 0
-        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Packs", "Stars", "Values", "Mod"}) do
+        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Packs", "Tower", "Stars", "Values", "Mod"}) do
             local tab = has(title)
             if tab and tab.middle < 100 then
                 seen[title], here = true, here + 1
@@ -2037,7 +2037,7 @@ check("45b. a window too narrow for the tabs has More for the next ones, and bac
     end
     local count = 0
     for _ in pairs(seen) do count = count + 1 end
-    assert(count == 12, "each is in one of the pages: " .. count)
+    assert(count == 13, "each is in one of the pages: " .. count)
 end)
 
 check("46. starter decks and pools: made, filled, weighed, copied and removed", function()
