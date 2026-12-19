@@ -988,6 +988,13 @@ if(BUILD_TESTING)
         target_compile_options(memories_disc_map_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_disc_map COMMAND memories_disc_map_test)
+    # A card's art record as pixels (src/pc/cards/card_picture.c), from a record made in the test.
+    add_executable(memories_card_picture_test tests/pc/card_picture_test.c src/pc/cards/card_picture.c)
+    target_include_directories(memories_card_picture_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_card_picture_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_card_picture COMMAND memories_card_picture_test)
     # The disc's ritual table (src/pc/cards/disc_rituals.c), read from fixture bytes.
     add_executable(memories_disc_rituals_test tests/pc/disc_rituals_test.c src/pc/cards/disc_rituals.c)
     target_include_directories(memories_disc_rituals_test PRIVATE src)
