@@ -15,7 +15,7 @@ const char *const ModProject_Fields[] = {
 };
 
 const char *const ModProject_Members[] = {
-    "limits", "chest_overflow", "equip_bonus_default", "trap_thresholds", NULL
+    "limits", "chest_overflow", "equip_bonus_default", "trap_thresholds", "starter", "starter_pools", NULL
 };
 
 /* The edit of the top-level member `name`, or -1. */
