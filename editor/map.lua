@@ -80,7 +80,7 @@ return function(app)
         out[#out + 1] = {kind = "buttons"}
         out[#out + 1] = {kind = "when"}
         if Map.condition(e.condition) ~= "always" then
-            out[#out + 1] = {kind = "flag", title = "Story flag", low = 0, high = 2047}
+            out[#out + 1] = {kind = "flag", title = "Story flag", low = 1, high = 2047} -- 0 is "always"
         end
         out[#out + 1] = {kind = "picture"}
         out[#out + 1] = {kind = "number", key = "x", title = "Arrow x", low = 0, high = 319}
@@ -149,7 +149,9 @@ return function(app)
         elseif line.kind == "picture" then
             set_exit("arrow", (e.arrow + 1) % #Map.ARROWS)
         else
-            open = {n = arrow, key = line.key, title = line.title, low = line.low, high = line.high, value = e[line.key]}
+            local _, flag = Map.condition(e.condition)
+            open = {n = arrow, key = line.key, title = line.title, low = line.low, high = line.high,
+                    value = line.key and e[line.key] or flag}
             typed = nil
             w:focus("map_value", true)
         end
@@ -234,7 +236,9 @@ return function(app)
             w:scroll_to(arrow and "map_exit" or "map_lines", arrow and erow or row)
         elseif key == "map_value" and open then
             if number and number >= open.low and number <= open.high then
-                if open.n then set_exit(open.key, number) else set_place(open.key, number) end
+                if not open.n then set_place(open.key, number)
+                elseif open.key then set_exit(open.key, number)
+                else set_exit("condition", Map.condition_value((Map.condition(place().exits[open.n].condition)), number)) end
                 open.value = number
             end
             typed = typing and action.text or nil
