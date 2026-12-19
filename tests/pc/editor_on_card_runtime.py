@@ -411,6 +411,58 @@ def hand_hidden(game):
     return card
 
 
+MINE, THEIRS = 5, 20   # the first monster's record on the field, of each side
+
+
+def field_card(game, index):
+    """A field card's id and flags, and whether it is drawn flat over a place of the window (two pixels a dot, the
+    menu's bar of 26 above): as it stands, and turned a quarter as in defence."""
+    data = game.peek("gDuel_aCardRecords", RECORD_SIZE, index * RECORD_SIZE)
+    x, y, card = struct.unpack_from("<hhh", data, 8)
+    flags = struct.unpack_from("<H", data, 0x16)[0]
+
+    def over(place, turned):
+        dx, dy = place[0] // 2 - x, (place[1] - 26) // 2 - y
+        return flags & 0x8400 == 0x8400 and (-4 <= dx < 56 and 4 <= dy < 56 if turned else 0 <= dx < 52 and 0 <= dy < 60)
+    return card, flags, over
+
+
+def field_open(place, index=MINE, defence=False, hidden=False, aiming=False, upright=True, turned=True):
+    """The field from above with the free cursor, and the card of `index`. `upright` and `turned` say whether `place`
+    is on the card as each of the two stands: the case is of no use when it is not so."""
+    def screen(game):
+        duel(game)
+        game.play_card(0, face_up=True)
+        game.step(60)
+        if index == THEIRS or aiming:
+            game.end_turn()
+            game.wait_turn(("hand",))
+            game.play_card(0, face_up=True)
+            game.step(60)
+        if defence:
+            game.press("l1", hold=4, after=40)
+        if index == THEIRS and not aiming:   # the attack takes the view there by itself
+            for _ in range(3):
+                game.press("up", hold=4, after=40)
+        if hidden:
+            at = index * RECORD_SIZE + 0x16
+            game.poke("gDuel_aCardRecords", struct.pack("<H", field_card(game, index)[1] | FACE_DOWN), at)
+            game.step(2)
+        if aiming:
+            game.press("cross", hold=4, after=60)
+        card, flags, over = field_card(game, index)
+        phase, step = game.u16("gDuel_wSceneStateFlags") & 0x400F, game.u8("gDuel_bSceneSubStep") & 0x8F
+        if phase != 5 or (step == 0x83) == aiming:
+            raise ScreenNotReached(f"phase {phase:#x}, step {step:#x}")
+        if flags & 0x8400 != 0x8400 or bool(flags & 0x800) != defence or bool(flags & FACE_DOWN) != hidden:
+            raise ScreenNotReached(f"the card's flags are {flags:#x}")
+        if over(place, False) != upright or over(place, True) != turned:
+            raise ScreenNotReached(f"the click is not where the case has it: card {card}, flags {flags:#x}, at "
+                                   f"{struct.unpack('<hh', game.peek('gDuel_aCardRecords', 4, index * RECORD_SIZE + 8))}")
+        return card
+    return screen
+
+
 def viewer_still(game, card):
     game.step(60)
     if game.u8("gDuel_bEffectHandlerFlags") & 0x30 != 0x20:   # shown, and not closing (cards_on_screen.c)
@@ -555,6 +607,18 @@ CLICKS = [
     ("click-hand-off", OFF, (320, 378), False, None, hand_open(2)),
     ("click-hand-covered", ON, (320, 378), False, None, hand_covered),
     ("click-hand-hidden", ON, (320, 378), False, None, hand_hidden),
+    # The field: my first monster stands at 8, 54 of the picture, theirs at 259, 114 once the cursor is on their side.
+    # In defence a card is turned about its middle: it is wider than it stood by 4 on each side, and lower.
+    ("click-field", ON, (68, 194), True, None, field_open((68, 194))),
+    ("click-field-corner", ON, (118, 252), True, None, field_open((118, 252), turned=False)),
+    ("click-field-beside", ON, (124, 194), False, None, field_open((124, 194), upright=False)),
+    ("click-field-defence", ON, (124, 194), True, None, field_open((124, 194), defence=True, upright=False)),
+    ("click-field-defence-below", ON, (68, 250), False, None, field_open((68, 250), defence=True, turned=False)),
+    ("click-field-empty", ON, (200, 194), False, None, field_open((200, 194), upright=False, turned=False)),
+    ("click-field-theirs", ON, (570, 314), True, None, field_open((570, 314), index=THEIRS)),
+    ("click-field-theirs-hidden", ON, (570, 314), False, None, field_open((570, 314), index=THEIRS, hidden=True)),
+    ("click-field-aiming", ON, (570, 198), False, None, field_open((570, 198), index=THEIRS, aiming=True)),
+    ("click-field-off", OFF, (68, 194), False, None, field_open((68, 194))),
     # The Library's card is twenty rows higher, 4 to 199: below it is still the viewer's card, and its top is above it.
     ("click-library", ON, ON_CARD, True, None, library_open),
     ("click-library-top", ON, (144, 36), True, None, library_open),

@@ -164,14 +164,17 @@ static const DisplayObject *library_object(void)
     return gCardPreview_Resources[LIBRARY_SLOT].primary_object;
 }
 
-/* Whether the player's hand is in sight and waits for them: the duel running (not its chest before, its way in or its
- * fade after), no effect, dialog or camera move, and the hand's phase in its step 1, the one that reads the pad. In the
- * phase's other steps and in the top-down view (0x4000) a panel lies over the hand, whose objects stay as they were
- * (DuelScene_UpdateHandActions). The selector is -1 for a side a person plays. */
+/* Whether the duel is in a step that reads the pad and waits for the player: the duel running (not its chest before, its
+ * way in or its fade after), no effect, dialog or camera move, and the scene in that step of that phase. The hand's is
+ * step 1: in the phase's other steps and in the top-down view (0x4000) a panel lies over the hand, whose objects stay
+ * as they were (DuelScene_UpdateHandActions). The field's is step 3, the free cursor: in the others a card is being
+ * lifted or aimed (DuelScene_UpdateFieldActions). The selector is -1 for a side a person plays. */
 #define HAND_PHASE 4
 #define HAND_WAITS 1
+#define FIELD_PHASE 5
+#define FIELD_WAITS 3
 #define TOP_DOWN_VIEW 0x4000
-static int hand_waits(void)
+static int duel_waits(int phase, int step)
 {
     const int mode = MAIN_MODE_STATE_MODE_MASK | MAIN_MODE_STATE_STARTED | MAIN_MODE_STATE_RUNTIME_RESET;
     return (gMain_bActiveModeState & mode) == (MAIN_MODE_DUEL | MAIN_MODE_STATE_STARTED | MAIN_MODE_STATE_RUNTIME_RESET) &&
@@ -180,8 +183,8 @@ static int hand_waits(void)
            !(gDuel_bEffectRequestStatus & DUEL_EFFECT_REQUEST_STATUS_BLOCKING) && !gDuel_bQuitDialogState &&
            !gDuel_wDisplayTransitionFlags &&
            (gDuel_wSceneStateFlags & (DUEL_SCENE_FLAG_INITIALIZED | TOP_DOWN_VIEW | DUEL_SCENE_PHASE_MASK)) ==
-               (DUEL_SCENE_FLAG_INITIALIZED | HAND_PHASE) &&
-           (gDuel_bSceneSubStep & (DUEL_SCENE_SUBSTEP_STARTED | 0xF)) == (DUEL_SCENE_SUBSTEP_STARTED | HAND_WAITS) &&
+               (DUEL_SCENE_FLAG_INITIALIZED | phase) &&
+           (gDuel_bSceneSubStep & (DUEL_SCENE_SUBSTEP_STARTED | 0xF)) == (DUEL_SCENE_SUBSTEP_STARTED | step) &&
            players_side(gDuel_bActiveSide) && gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0;
 }
 
@@ -193,7 +196,7 @@ static int hand_waits(void)
 static int hand_card_at(int x, int y)
 {
     int slot;
-    if (!hand_waits()) return 0;
+    if (!duel_waits(HAND_PHASE, HAND_WAITS)) return 0;
     for (slot = 0; slot < HAND_SIZE; slot++) {
         const DisplayObject *card = gDuelHand_aSlots[slot].object;
         const int index = gDuel_abHandCardRecordIndices[slot + gDuel_bActiveSide * HAND_SIZE];
@@ -207,11 +210,37 @@ static int hand_card_at(int x, int y)
     return 0;
 }
 
+/* The card of either side at a place of the field seen from above. Each is drawn flat, as big as the hand's, where its
+ * record says (Duel_DrawProjectedFieldCardFrame writes it at every frame, also while the view slides from one side to
+ * the other); one in defence is turned a quarter about its middle. The bar at the bottom is over the field. */
+#define FIELD_DRAWN_FLAT 0x400
+#define FIELD_BAR_Y 174
+static int field_card_at(int x, int y)
+{
+    int index;
+    if (y >= FIELD_BAR_Y || !duel_waits(FIELD_PHASE, FIELD_WAITS)) return 0;
+    for (index = 0; index < DUEL_CARD_RECORD_COUNT; index++) {
+        const DuelCardRecord *card = &gDuel_aCardRecords[index];
+        const int flags = card->status.f.flags;
+        const int turned = flags & DUEL_CARD_FLAG_DEFENSE_POSITION ? (HAND_CARD_H - HAND_CARD_W) / 2 : 0;
+        if (index % DUEL_CARD_SIDE_RECORD_COUNT < HAND_SIZE || !card->object) continue; /* a side's first are its hand */
+        if (!(flags & DUEL_CARD_FLAG_OCCUPIED) || !(flags & FIELD_DRAWN_FLAT)) continue;
+        if (x < card->screen_x - turned || x >= card->screen_x + HAND_CARD_W + turned ||
+            y < card->screen_y + turned || y >= card->screen_y + HAND_CARD_H - turned)
+            continue;
+        return flags & DUEL_CARD_FLAG_DISPLAY_MARKER ? 0 : record_card(index);
+    }
+    return 0;
+}
+
 int Cards_OnScreenAt(int x, int y)
 {
     const DisplayObject *card = viewer_object();
     if (!card) card = library_object();
-    if (!card) return hand_card_at(x, y);
+    if (!card) {
+        const int hand = hand_card_at(x, y);
+        return hand ? hand : field_card_at(x, y);
+    }
     x -= card->xy.s.x;
     y -= card->xy.s.y;
     return x >= 0 && x < BIG_CARD_W && y >= 0 && y < BIG_CARD_H ? Cards_OnScreen() : 0;
