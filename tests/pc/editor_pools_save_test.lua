@@ -304,14 +304,14 @@ local function own_alone(file, opponent, pool)
     return applied(game_pool(file, opponent, pool, true), own[1], false, deck) and own[1]
 end
 
--- The own edit and the screen's as one, nil when the pool has no other card left or they ask for all of it.
+-- The own edit and the screen's as one; nil when they are all the pool has and ask for less than it.
 local function joined(base, own, set)
     local both, given, rest = {}, 0, false
     for card, weight in pairs(own) do both[card] = weight end
     for card, weight in pairs(set) do both[card] = weight end
     for _, weight in pairs(both) do given = given + weight end
     for card in pairs(base) do rest = rest or both[card] == nil end
-    return rest and given < 2048 and both or nil
+    return (rest or given >= 2048) and both or nil
 end
 
 -- --- random files -----------------------------------------------------------
