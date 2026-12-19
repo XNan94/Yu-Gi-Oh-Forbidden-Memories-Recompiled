@@ -189,6 +189,10 @@ do
         local p = project({cards = {{replace = 2, effect = text}}})
         p:set(2, "attack", 10)
         assert(p:fields(2).effect == text, "kept as written: " .. tostring(p:fields(2).effect))
+        p = project({cards = {{replace = 2, effect = text}}})
+        assert(p:is_changed(2) and not p:unsaved(), "the mod's: " .. tostring(text))
+        p:reset(2)
+        assert(next(p:fields(2)) == nil and p:unsaved(), "and taken away: " .. tostring(text))
     end
     for _, odd in ipairs({false, true, {4}, "", 4.5}) do
         local none = project({cards = {{replace = 2, effect = odd}}})

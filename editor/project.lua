@@ -408,7 +408,7 @@ function Project:reset(id)
 end
 
 function Project:is_changed(id)
-    return self.changed[id] == true or self.card_effects[id] ~= nil or self.trap_points[id] ~= nil or
+    return self.changed[id] == true or self.card_effects[id] ~= nil or self.effect_text[id] ~= nil or self.trap_points[id] ~= nil or
         self:password_changed(id)
 end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.info_edits) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or

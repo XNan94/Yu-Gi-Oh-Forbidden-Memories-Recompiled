@@ -615,6 +615,12 @@ int main(void)
               "    ]\n"
               "}\n");
     }
+    check("a frame, tags and an effect taken away go from every entry of the card",
+          "{\"cards\": [{\"replace\": 1, \"frame\": \"Gold\", \"tags\": [\"god\"], \"effect\": 4, \"art\": \"x\"}, "
+          "{\"replace\": 1, \"attack\": 500}]}", one, 1, NULL,
+          "{\n"
+          "    \"cards\": [{\"replace\": 1, \"art\": \"x\"}, {\"replace\": 1, \"name\": \"new\"}]\n"
+          "}\n");
     check("replace by number text", "{\"cards\": [{\"replace\": \"7\", \"name\": \"x\"}]}", seven, 1, NULL,
           "{\n"
           "    \"cards\": [{\"replace\": \"7\", \"level\": 4}]\n"
