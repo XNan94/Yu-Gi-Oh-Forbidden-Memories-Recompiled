@@ -150,6 +150,39 @@ local function test9()
     assert(type(written) == "table" and size(written) == 0, "a manifest read and saved untouched writes no card")
 end
 
+-- A card's frame and tags, as cards.c reads them, and what a Save keeps of them when another field is changed.
+do
+    local function card(entry)
+        entry.replace = 1
+        local p = project({cards = {entry}})
+        return p:card(1), p
+    end
+    for value, frame in pairs({Purple = 5, gold = 1, Monster = 1, BLUE = 4, Type = 7, ["3"] = 4, [0] = 1, [6] = 7, [7] = 0, [-1] = 0,
+                               [false] = 0, Rainbow = "Rainbow"}) do
+        local got = card({frame = value}).frame
+        assert(got == frame, "frame " .. tostring(value) .. ": " .. tostring(got))
+    end
+    assert(card({}).frame == 0 and card({}).tags == false, "left out")
+    for _, entry in ipairs({{frame = "Orange", tags = {"god", "", 5, "hero"}}, {frame = "Type", tags = {}}, {frame = "Rainbow"}, {tags = "god"}}) do
+        local now, p = card(entry)
+        assert(not p:unsaved() and p:is_changed(1), "read, and the mod's")
+        p:set(1, "attack", 10)
+        local out = p:fields(1)
+        assert(out.frame == entry.frame, "the frame stays: " .. tostring(out.frame))
+        assert(same(out.tags, entry.tags and (entry.tags[1] == "god" and {"god", "hero"} or {}) or nil), "and the tags")
+        assert(now.attack == 10, "beside the change")
+    end
+    local p = project()
+    p:set(1, "tags", "  god ,, a hero,god")
+    assert(same(p:card(1).tags, {"god", "a hero"}) and Project.tags_text(p:card(1).tags) == "god, a hero", "words, each once")
+    p:set(1, "tags", "[ ]")
+    assert(same(p:fields(1).tags, {}) and Project.tags_text(p:card(1).tags) == "[]", "cleared")
+    p:set(1, "tags", " , ")
+    assert(p:card(1).tags == false and not p:unsaved() and not p:is_changed(1), "no words: left out again")
+    p:set(1, "tags", string.rep("\u{e9}", 20))
+    assert(p:card(1).tags[1] == string.rep("\u{e9}", 15), "31 bytes at most, no letter cut in two")
+end
+
 -- --- drops ----------------------------------------------------------------
 
 -- The disc's decks have the 16 cards a deck test needs to stay over the game's 14, but Jono's has 10 only.

@@ -597,6 +597,13 @@ int main(void)
           "{\n"
           "    \"cards\": [{\"replace\": \"Blue-Eyes\", \"attack\": 3000}]\n"
           "}\n");
+    {
+        static const ModProjectCard framed[] = { { 3, "{\"level\": 4, \"frame\": \"Purple\", \"tags\": [\"god\", \"hero\"]}" } };
+        check("a frame and tags", "{\"cards\": [{\"replace\": 3, \"frame\": \"Gold\", \"frame_style\": \"x\", \"tags\": []}]}", framed, 1, NULL,
+              "{\n"
+              "    \"cards\": [{\"replace\": 3, \"level\": 4, \"frame\": \"Purple\", \"tags\": [\"god\", \"hero\"], \"frame_style\": \"x\"}]\n"
+              "}\n");
+    }
     check("replace by number text", "{\"cards\": [{\"replace\": \"7\", \"name\": \"x\"}]}", seven, 1, NULL,
           "{\n"
           "    \"cards\": [{\"replace\": \"7\", \"level\": 4}]\n"

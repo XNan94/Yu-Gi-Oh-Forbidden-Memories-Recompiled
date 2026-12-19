@@ -10,7 +10,7 @@
 #include <ctype.h>
 
 const char *const ModProject_Fields[] = {
-    "name", "description", "attack", "defense", "type", "attribute", "level", "stars", NULL
+    "name", "description", "attack", "defense", "type", "attribute", "level", "stars", "frame", "tags", NULL
 };
 
 /* One entry of "cards" as it is merged: an old one, or a new one when value is NULL. */

@@ -154,6 +154,7 @@ function Project:disc(id)
     local card = self.disc_cards[id]
     if not card then
         card = self.game.disc(id)
+        if card then card.frame, card.tags = 0, false end -- left out of the entry, as every disc card's
         self.disc_cards[id] = card
     end
     return card
@@ -179,6 +180,32 @@ function Project:number_of(value)
     return self.by_name[letters(value)]
 end
 
+-- A "frame" as names.frames counts them, 0 for none: by its word, its color or its number from 0 (cards.c choice). One
+-- the game does not know stays as written.
+local function read_frame(names, value)
+    local number = math.tointeger(tonumber(value))
+    if number then return number >= 0 and number < #names.frame_words and number + 1 or 0 end
+    for _, words in ipairs({names.frame_words, names.frame_colors}) do
+        for i, word in ipairs(words) do if letters(word) == letters(value) then return i end end
+    end
+    return is_text(value) and value or 0
+end
+
+-- "tags" as the screen writes them, words with commas between: "" for none, "[]" for an entry that clears them.
+function Project.tags_text(tags) return not tags and "" or #tags == 0 and "[]" or table.concat(tags, ", ") end
+
+local TAG_MAX = 31 -- bytes of a tag (cards.c MAX_TAG_LENGTH); a longer one the game leaves out
+function Project.read_tags(text)
+    if text:match("^%s*%[%s*%]%s*$") then return {} end
+    local out, seen = {}, {}
+    for word in text:gmatch("[^,]+") do
+        word = word:match("^%s*(.-)%s*$")
+        while #word > TAG_MAX do word = word:sub(1, utf8.offset(word, -1) - 1) end
+        if word ~= "" and not seen[word] then seen[word], out[#out + 1] = true, word end
+    end
+    return #out > 0 and out
+end
+
 function Project:read_entry(id, entry)
     local card, disc = self:edit(id), self:disc(id)
     if is_text(entry.name) then card.name = entry.name end
@@ -197,6 +224,13 @@ function Project:read_entry(id, entry)
     if type(entry.stars) == "table" then
         card.star1 = index_of(self.names.stars, entry.stars[1] or 0, card.star1, all_letters)
         card.star2 = index_of(self.names.stars, entry.stars[2] or 0, card.star2, all_letters)
+    end
+    if entry.frame ~= nil then card.frame = read_frame(self.names, entry.frame) end
+    if entry.tags ~= nil then -- what is no list of words clears them, as the game reads it
+        card.tags = {}
+        for _, tag in ipairs(type(entry.tags) == "table" and entry.tags or {}) do
+            if is_text(tag) then card.tags[#card.tags + 1] = tag end
+        end
     end
     -- An empty one is none: the game shows the disc's.
     if is_text(entry.description) and entry.description ~= "" then card.description = entry.description end
@@ -286,6 +320,7 @@ function Project:set(id, key, value)
     if key == "effect" then return false end
     -- The password and the price are under "passwords" (set_password).
     if key == "password" or key == "price" then return self:set_password(id, key, value) end
+    if key == "tags" then value = Project.read_tags(value) end
     if self:card(id)[key] == value then return end
     self:touch(id, function() self:edit(id)[key] = value end, EQUIP_FIELDS[key] == true)
 end
@@ -334,8 +369,7 @@ function Project:fields(id)
     if card.name ~= disc.name then out.name = card.name end
     if card.description ~= disc.description then out.description = card.description end
     for _, key in ipairs(NUMBERS) do
-        -- A card's password and price are not its fields: they go in "passwords" (password_edits).
-        if key ~= "password" and key ~= "price" and card[key] ~= disc[key] then out[key] = card[key] end
+        if card[key] ~= disc[key] then out[key] = card[key] end
     end
     if card.type ~= disc.type then out.type = named(self.names.types, card.type) end
     if card.attribute ~= disc.attribute then out.attribute = named(self.names.attributes, card.attribute) end
@@ -344,6 +378,8 @@ function Project:fields(id)
     if made or card.star1 ~= disc.star1 or card.star2 ~= disc.star2 then
         out.stars = {star(self.names.stars, card.star1), star(self.names.stars, card.star2)}
     end
+    if card.frame ~= 0 then out.frame = self.names.frame_words[card.frame] or card.frame end
+    if card.tags then out.tags = card.tags end
     return out
 end
 
