@@ -6,6 +6,8 @@
 
 /* The most a picture may be: 32 MiB. */
 #define PICTURE_IMPORT_BYTES (32u * 1024u * 1024u)
+/* And the most pixels a side. */
+#define PICTURE_IMPORT_SIDE 4096
 
 /* Bytes given, 0 at the end, -1 on an error. */
 typedef long (*PictureImportRead)(void *context, void *out, size_t size);

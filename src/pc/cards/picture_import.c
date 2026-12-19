@@ -5,6 +5,7 @@
 #include "pc/compat/fs.h"
 #include "pc/compat/posix.h" /* fsync */
 #include "pc/platform/paths.h"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -18,10 +19,11 @@ static void say(char *why, size_t why_size, const char *text)
     if (why && why_size) snprintf(why, why_size, "%s", text);
 }
 
+/* Only a name the system says no file has is free: one that cannot be asked about is not. */
 static int exists(const char *path)
 {
     struct stat info;
-    return !stat(path, &info);
+    return !stat(path, &info) || errno != ENOENT;
 }
 
 /* The relative name of a card's `number`th picture and its path under `mod_directory`: 0 when one does not fit. */
@@ -87,12 +89,12 @@ static int check_source(const char *path, char *why, size_t why_size)
         say(why, why_size, "not a PNG: choose a .png file");
         return 0;
     }
-    if (width > 8192 || height > 8192 || (long long)width * height > 16777216) {
+    if (width > PICTURE_IMPORT_SIDE || height > PICTURE_IMPORT_SIDE) {
         say(why, why_size, "the picture is too large: at most 4096 x 4096");
         return 0;
     }
     if (!CardArt_FromImage(path, record, art_why, sizeof(art_why))) {
-        say(why, why_size, "the PNG is damaged");
+        say(why, why_size, "the PNG is damaged, or too big for the memory left");
         return 0;
     }
     return 1;
@@ -104,7 +106,7 @@ int PictureImport_Copy(const char *mod_directory, int card, PictureImportRead re
     char folder[PATH_SIZE], temporary[PATH_SIZE], path[PATH_SIZE];
     int made_mod, made_folder, number, ok;
     if (relative && relative_size) relative[0] = '\0';
-    if (!mod_directory || !*mod_directory || !read || !relative || card < 1 ||
+    if (!mod_directory || !*mod_directory || !read || !relative || !relative_size || card < 1 ||
         snprintf(temporary, sizeof(temporary), "%s/" IMPORT_FOLDER "/card-%03d.tmp", mod_directory, card) >=
             (int)sizeof(temporary)) {
         say(why, why_size, "the picture could not be copied");
@@ -155,6 +157,7 @@ int PictureImport_CopyFile(const char *mod_directory, int card, const char *from
 {
     FileReader reader;
     int ok;
+    if (relative && relative_size) relative[0] = '\0';
     reader.file = from ? fopen(from, "rb") : NULL;
     if (!reader.file) {
         say(why, why_size, "the picture could not be copied");

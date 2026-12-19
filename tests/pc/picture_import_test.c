@@ -274,24 +274,28 @@ int main(void)
     free(bytes);
     assert(!PictureImport_CopyFile(WORK "/cut", 16, WORK "/cut/half.png", relative, sizeof(relative), why,
                                    sizeof(why)));
-    assert(!strcmp(why, "the PNG is damaged"));
+    assert(!strcmp(why, "the PNG is damaged, or too big for the memory left"));
     assert(!file_exists(WORK "/cut/images/card-016.tmp"));
     assert(!folder_exists(WORK "/cut/images"));
 
-    /* A PNG 8193 pixels wide is too large, before any decoding. */
+    /* A PNG 4097 pixels wide is too large, before any decoding; 4096 is not. */
     fresh(WORK "/wide");
-    write_png(WORK "/wide/wide.png", 8193, 1);
+    write_png(WORK "/wide/wide.png", 4097, 1);
     assert(!PictureImport_CopyFile(WORK "/wide", 17, WORK "/wide/wide.png", relative, sizeof(relative), why,
                                    sizeof(why)));
     assert(!strcmp(why, "the picture is too large: at most 4096 x 4096"));
     assert(!folder_exists(WORK "/wide/images"));
 
-    /* CopyFile from a missing file. */
+    write_png(WORK "/wide/edge.png", 1, 4096);
+    assert(PictureImport_CopyFile(WORK "/wide", 17, WORK "/wide/edge.png", relative, sizeof(relative), why, sizeof(why)));
+
+    /* CopyFile from a missing file: the name the last one gave is gone. */
     fresh(WORK "/missing");
+    assert(relative[0] != '\0');
     assert(!PictureImport_CopyFile(WORK "/missing", 18, WORK "/missing/none.png", relative, sizeof(relative), why,
                                    sizeof(why)));
     assert(!strcmp(why, "the picture could not be copied"));
-    assert(!folder_exists(WORK "/missing/images"));
+    assert(!folder_exists(WORK "/missing/images") && relative[0] == '\0');
 
     /* A mod that was never saved has no folder: it is made with the picture, and goes again when there is none. */
     fresh(WORK "/new");
