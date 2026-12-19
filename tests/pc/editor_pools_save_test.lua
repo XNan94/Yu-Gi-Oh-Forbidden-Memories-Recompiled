@@ -280,6 +280,40 @@ local function game_pool(file, opponent, pool, others)
     return fixed or now, fixed ~= nil
 end
 
+-- The cards of the opponent's own edit of a pool when it is the one thing it has of it, changes it, takes no "replace"
+-- and is the last to change it: an edit on the screen is then joined to it, and the game's rule applied once.
+local function own_alone(file, opponent, pool)
+    local deck, duelists, own = pool == "deck", duelists_of(file), nil
+    local table_ = member(file, deck and "decks" or "drops")
+    for _, entry in ipairs(table_ and table_[2] or {}) do
+        local all = is_all(entry[1])
+        if (all or opponent_named(entry[1], duelists) == opponent) and entry[2][1] == "object" then
+            local bodies = {}
+            if deck then bodies[1] = entry[2]
+            else for _, each in ipairs(entry[2][2]) do if pool_named(each[1]) == pool then bodies[#bodies + 1] = each[2] end end end
+            for _, body in ipairs(bodies) do
+                local edit = read_pool(body)
+                if edit then
+                    if own then return nil end
+                    own = not all and edit or nil
+                end
+            end
+        end
+    end
+    if not own or own[2] then return nil end
+    return applied(game_pool(file, opponent, pool, true), own[1], false, deck) and own[1]
+end
+
+-- The own edit and the screen's as one; nil when they are all the pool has and ask for less than it.
+local function joined(base, own, set)
+    local both, given, rest = {}, 0, false
+    for card, weight in pairs(own) do both[card] = weight end
+    for card, weight in pairs(set) do both[card] = weight end
+    for _, weight in pairs(both) do given = given + weight end
+    for card in pairs(base) do rest = rest or both[card] == nil end
+    return (rest or given >= 2048) and both or nil
+end
+
 -- --- random files -----------------------------------------------------------
 
 local state
@@ -647,13 +681,14 @@ local function run()
             local base = game_pool(file, opponent, pool, true)
             local locked, number = unsure(file, opponent, pool)
             check((p:pool_lock(opponent, pool) ~= nil) == locked, "a pool under a name that is not sure is only shown", where)
-            shown[key] = shown[key] or {from = now, set = {}, opponent = opponent, pool = pool}
+            shown[key] = shown[key] or {from = now, set = {}, opponent = opponent, pool = pool,
+                                        base = base, own = own_alone(file, opponent, pool)}
             local edit = shown[key]
             if edit.over then goto next end
             if chance(20) then
                 log[#log + 1] = where .. ": as on the disc"
                 p:reset_pool(opponent, pool)
-                edit.from, edit.set = yfm.pools.disc(base_of(opponent, duelists_of(file)), pool), {}
+                edit.from, edit.set, edit.own = yfm.pools.disc(base_of(opponent, duelists_of(file)), pool), {}, nil
                 if not Pools.same(base, edit.from) then -- it has to be written, and the game scales what it reads
                     local chosen = {}
                     for card in pairs(edit.from) do chosen[card] = true end
@@ -669,7 +704,9 @@ local function run()
             end
             do
                 local want = edit.from
-                if next(edit.set) then want = applied(edit.from, edit.set, false, pool == "deck") or edit.from end
+                edit.both = edit.own and next(edit.set) and joined(edit.base, edit.own, edit.set)
+                if edit.both then want = applied(edit.base, edit.both, false, pool == "deck") or edit.from
+                elseif next(edit.set) then want = applied(edit.from, edit.set, false, pool == "deck") or edit.from end
                 if fixed or locked then want = now end -- only shown
                 edit.want, edit.locked = want, locked
                 if not number then same_pool(p:pool(opponent, pool), want, "an edit does what the game would", where) end
@@ -692,7 +729,8 @@ local function run()
         local before = {}
         every_pool(file, function(opponent, pool) before[opponent .. pool] = p:pool(opponent, pool) end)
         for key, edit in pairs(shown) do
-            if changes(edit) and before[key] then same_pool(before[key], edit.want, "an edit is still there at the Save", key) end
+            edit.written = changes(edit)
+            if edit.written and before[key] then same_pool(before[key], edit.want, "an edit is still there at the Save", key) end
         end
         log[#log + 1] = "Save"
         local ok, why = p:save(yfm.project.save)
@@ -720,6 +758,12 @@ local function run()
                   "what is said of a fixed deck is the same", where)
             check(p:opponent_name(opponent) == again:opponent_name(opponent), "an opponent has the same name", where)
         end)
+        for key, edit in pairs(shown) do -- what is written names the author's cards and no other
+            local saved = edit.written and edit.both and own_alone(file, edit.opponent, edit.pool)
+            for card in pairs(saved or {}) do
+                check(edit.both[card] ~= nil, "a card nobody edited is not written", key .. " card " .. card)
+            end
+        end
         check(not p:unsaved() and not again:unsaved(), "nothing is unsaved after a Save")
         check_file(was, file, edited)
         local duelists = duelists_of(file)

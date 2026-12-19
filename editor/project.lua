@@ -605,12 +605,28 @@ function Project:unknown_cards(opponent, pool, others)
 end
 
 -- A pool as it is now (pool_states, above).
+-- The opponent's own edit of a pool, when the file has one, with no "replace", and nothing changes the pool after it.
+function Project:own_edit(opponent, pool)
+    local own
+    for _, each in ipairs(self:entries_of(TABLE_OF[pool], opponent)) do
+        for _, edit in ipairs(each.entry.pools[pool] or {}) do
+            if says_something(edit) then
+                if own then return nil end
+                own = each.own and edit or nil
+            end
+        end
+    end
+    return own and not own.replace and own or nil
+end
+
 function Project:pool_state(opponent, pool)
     local key = key_of(opponent, pool)
     local state = self.pool_states[key]
     if not state then
-        local file = self:file_pool(opponent, pool)
+        local file, refused = self:file_pool(opponent, pool)
         state = {file = file, from = file, listed = {}}
+        state.own = not refused and self:own_edit(opponent, pool) or nil
+        state.base = state.own and self:file_pool(opponent, pool, true)
         self.pool_states[key] = state
     end
     return state
@@ -620,6 +636,20 @@ end
 function Project:shown_pool(opponent, pool)
     local state = self:pool_state(opponent, pool)
     if next(state.listed) == nil then return state.from, false end
+    if state.own and state.from == state.file then
+        -- One edit with what the file already has: over the pool it makes, the rest would be scaled and rounded twice,
+        -- and come out as no edit of the author's cards alone makes it. Not where theirs are all the pool has: there is
+        -- no rest to make room, and a weight would not be the one typed.
+        local both, given, rest = {}, 0, false
+        for card, weight in pairs(state.own) do both[card] = weight end
+        for card, weight in pairs(state.listed) do both[card] = weight end
+        for card, weight in pairs(both) do if math.type(card) == "integer" then given = given + capped(weight) end end
+        for card in pairs(state.base) do rest = rest or not both[card] end
+        if rest or given >= 2048 then
+            local now, refused = self:applied(state.base, both, pool)
+            return refused and state.from or now, refused
+        end
+    end
     return self:applied(state.from, state.listed, pool)
 end
 
@@ -3250,11 +3280,27 @@ function Project:add_duelist(base, id, name, replace)
     end)
 end
 
--- What Save writes of a pool: the shortest edit that, applied over its base, deals what the screen shows, or nil when
--- they are the same.
+-- The cards of a pool its author edited, {card = true}: on the screen, and in the opponent's own entries unless the
+-- pool was put back as the disc has it.
+function Project:touched_cards(opponent, pool)
+    local state, out = self:pool_state(opponent, pool), {}
+    if state.from == state.file then
+        for _, each in ipairs(self:entries_of(TABLE_OF[pool], opponent)) do
+            for _, edit in ipairs(each.own and each.entry.pools[pool] or {}) do
+                for card in pairs(edit) do if math.type(card) == "integer" then out[card] = true end end
+            end
+        end
+    end
+    for card in pairs(state.listed) do out[card] = true end
+    return out
+end
+
+-- What Save writes of a pool: the author's own edit, or the shortest one, that, applied over its base, deals what the
+-- screen shows, or nil when they are the same.
 function Project:drop_edit(opponent, pool)
     local base = self:file_pool(opponent, pool, true)
-    local edit, replace = self.pools.edit_for(base, self:shown_pool(opponent, pool), pool == "deck")
+    local edit, replace = self.pools.edit_for(base, self:shown_pool(opponent, pool), pool == "deck",
+                                              self:touched_cards(opponent, pool))
     if edit and replace then edit.replace = true end
     return edit
 end
