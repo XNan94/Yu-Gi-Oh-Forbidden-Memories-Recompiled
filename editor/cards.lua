@@ -59,18 +59,19 @@ return function(app)
     end
 
     -- The card's text, in the lines the game breaks it in. Written in with a finger's keyboard up, it has all the room
-    -- above that, the button and the count beside it.
+    -- above that, the button and the count at its left: at the right edge the phone's own bar may lie over them.
     local function draw_text(x, y, width, height, window, card)
         local u, lines = ui.unit, #Text.lines(card.description)
         local button = ui.text_width("Done") + 24 * u
         local color = lines > Text.LINES and app.colors.text or app.colors.muted
-        w:button("text_done", x + width - button, y, button, "Done")
         if app.writing then
-            w:label(x + width - button, y + w.row + 8 * u, button, lines .. " of " .. Text.LINES, color)
-            w:area("description", x, y, width - button - 8 * u, math.max(app.above_keyboard(window) - y, 28 * u),
-                   card.description, Text.lines)
+            w:button("text_done", x, y, button, "Done")
+            w:label(x, y + w.row + 8 * u, button, lines .. " of " .. Text.LINES, color)
+            w:area("description", x + button + 8 * u, y, width - button - 8 * u,
+                   math.max(app.above_keyboard(window) - y, 28 * u), card.description, Text.lines)
             return
         end
+        w:button("text_done", x + width - button, y, button, "Done")
         local said = string.format("Text: %d of %d lines", lines, Text.LINES)
         if lines > Text.LINES then said = said .. ", the card shows " .. Text.LINES end
         w:label(x, y, width - button, said, color)
