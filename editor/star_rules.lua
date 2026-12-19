@@ -32,14 +32,17 @@ local function put(project, key, value)
     project:set_member("guardian_stars", next(section) ~= nil and section or nil)
 end
 
--- The text of a "name": itself, or the one for the game's English, or the first there is.
-local LANGUAGES = {"en-us", "default", "en-eu", "fr", "de", "it", "es"}
-local function text_of(name)
-    if type(name) == "string" then return name ~= "" and name or nil end
-    if not is_object(name) then return nil end
-    for _, language in ipairs(LANGUAGES) do
-        if type(name[language]) == "string" and name[language] ~= "" then return name[language], language end
+-- The texts of a "name", {{text, language}, ...} in the file's order: one, or one for each language.
+local function texts_of(name)
+    if type(name) == "string" then return {{name}} end
+    local out, meta = {}, getmetatable(name) or {}
+    local order = {table.unpack(meta.__order or {})}
+    if #order == 0 then
+        for language in pairs(name) do if type(language) == "string" then order[#order + 1] = language end end
+        table.sort(order)
     end
+    for _, language in ipairs(order) do if type(name[language]) == "string" then out[#out + 1] = {name[language], language} end end
+    return out
 end
 
 -- The entries of `stars` that declare one, in the file's order.
@@ -53,10 +56,25 @@ end
 
 function Stars.declared(project, star) return star <= Stars.DISC or #entries(Stars.section(project), star) > 0 end
 
+-- A star's names in the mod: its last entry's that has a "name", in place of those of the ones before (stars.c read_name).
+local function names_in(section, star)
+    local out = {}
+    for _, each in ipairs(entries(section, star)) do
+        local name = each.entry.name
+        if type(name) == "string" or is_object(name) then out = texts_of(name) end
+    end
+    return out
+end
+
+-- The one shown: for the game's English, else for every language, else the first there is.
+local function shown(texts)
+    for _, language in ipairs({"en-us", "default", "en"}) do
+        for _, each in ipairs(texts) do if each[2] == language and each[1] ~= "" then return each[1], language end end
+    end
+    if texts[1] and texts[1][1] ~= "" then return texts[1][1], texts[1][2] end
+end
 local function name_in(project, section, star)
-    local name
-    for _, each in ipairs(entries(section, star)) do name = text_of(each.entry.name) or name end
-    return name or star <= Stars.DISC and project.names.stars[star] or "Star " .. star
+    return (shown(names_in(section, star))) or star <= Stars.DISC and project.names.stars[star] or "Star " .. star
 end
 function Stars.name(project, star) return name_in(project, Stars.section(project), star) end
 
@@ -69,20 +87,15 @@ function Stars.names(project)
     return out
 end
 
--- The star a number or a name means (Stars_Find): any name a star has, the disc's too.
+-- The star a number or a name means (Stars_Find): the disc's names first, whatever the mod calls them, then the mod's.
 local function star_of(project, section, value)
+    if type(value) == "string" then value = value:match("^%s*[+-]?%d+$") and math.tointeger(tonumber(value)) or value end
     if math.type(value) == "integer" then return value >= 1 and value <= Stars.MOST and value or nil end
     if type(value) ~= "string" or letters(value) == "" then return nil end
-    for star = 1, Stars.MOST do
-        for _, each in ipairs(entries(section, star)) do
-            local name = each.entry.name
-            if type(name) == "string" then name = {name} end
-            for _, text in pairs(type(name) == "table" and name or {}) do
-                if type(text) == "string" and letters(text) == letters(value) then return star end
-            end
-        end
-    end
     for star = 1, Stars.DISC do if letters(project.names.stars[star]) == letters(value) then return star end end
+    for star = 1, Stars.MOST do
+        for _, each in ipairs(names_in(section, star)) do if letters(each[1]) == letters(value) then return star end end
+    end
 end
 
 -- What the disc gives: each of its two cycles, Mars to Neptune and Mercury to Venus, is strong against the next.
@@ -105,9 +118,10 @@ local function bonuses(project, section)
         out[a] = {}
         for d = 1, Stars.MOST do out[a][d] = is_true(section.replace) and 0 or disc_bonus(a, d, points) end
     end
-    for a = 1, Stars.MOST do
-        for _, each in ipairs(entries(section, a)) do
-            for _, value in ipairs(list_of(each.entry.beats)) do
+    for _, entry in ipairs(list_of(section.stars)) do -- in the list's order: of two that beat each other the later has it
+        local a = is_object(entry) and math.type(entry.id) == "integer" and out[entry.id] and entry.id
+        if a then
+            for _, value in ipairs(list_of(entry.beats)) do
                 local d = star_of(project, section, value)
                 if d then
                     out[a][d] = points
@@ -167,7 +181,7 @@ function Stars.set_name(project, star, text)
     local entry = last and last.entry or setmetatable({id = star}, {__order = {"id", "name"}})
     local name = entry.name
     if is_object(name) then
-        local _, language = text_of(name)
+        local _, language = shown(texts_of(name))
         name = with(name, language or "default", text)
     elseif star <= Stars.DISC and text == project.names.stars[star] then name = nil
     else name = text end

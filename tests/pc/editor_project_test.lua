@@ -401,7 +401,12 @@ do
     gets({stars = stars, default_bonus = 700}, SUN, 11, -700, "by the default")
     gets({stars = stars, matchups = list({attacker = "feu", defender = "Ares", bonus = 1000, mirror = true})}, 11, 1, 1000, "by any name")
     gets({stars = stars, matchups = list({attacker = "feu", defender = "Mars", bonus = 1000, mirror = true})}, 1, 11, -1000, "the mirror")
+    gets({stars = list({id = 11, name = "Mars"}), matchups = list({attacker = "Mars", defender = 3, bonus = 7})}, 1, 3, 7, "the disc's name first")
+    gets({stars = list({id = 11, name = "Old"}, {id = 11, name = "New"}), matchups = list({attacker = "Old", defender = 3, bonus = 7})}, 11, 3, 0,
+         "a later name takes the earlier one's place")
+    gets({matchups = list({attacker = "1", defender = " 3", bonus = 7, mirror = 1})}, 3, 1, -7, "a number as text, and 1 for true")
     gets({matchups = list({attacker = 1, defender = 3}, {attacker = 1, defender = 3, bonus = "x"})}, 1, 3, 500, "no bonus is the default")
+    gets({stars = list({id = 9, beats = list(2)}, {id = 2, beats = list(9)})}, 2, 9, 500, "of two that beat each other, the later in the list")
     gets({stars = list({id = 1, beats = list(1)})}, 1, 1, -500, "one that beats itself, as the game reads it")
     for _, odd in ipairs({"x", 5, list(1), {stars = 5, matchups = "x"}, {stars = list(1, {id = "x"})}}) do gets(odd, MARS, JUPITER, 500, "odd") end
     local p = project({guardian_stars = {stars = stars, mine = 1}})
