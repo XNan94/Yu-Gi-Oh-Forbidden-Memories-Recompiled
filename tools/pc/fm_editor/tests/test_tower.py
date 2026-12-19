@@ -121,6 +121,20 @@ class TowerTest(unittest.TestCase):
                       {(lvl, w) for lvl, w, _ in problems(p, {"unlock": {"after_ending": "yes"},
                                                               "floors": [{"duelist": 1}]})})
 
+    def test_check_floors_no_list(self):
+        """A "floors" that is no list is told of, not stumbled on."""
+        p = project()
+        for floors in (5, True, "Seto", {"duelist": "Seto"}):
+            with self.subTest(floors=floors):
+                self.assertEqual([(lvl, w) for lvl, w, _ in problems(p, {"floors": floors})], [("error", "tower.floors")])
+                self.assertEqual(tower.bust_casts({"floors": floors}, lambda text: True), [])
+
+    def test_check_any_case(self):
+        """The game reads these words in any case (tower_config.c same_word)."""
+        p = project()
+        for unlock, lose in (("Always", "Restart"), ("AFTER_ENDING", "Checkpoint")):
+            self.assertEqual(problems(p, {"unlock": unlock, "on_lose": lose, "floors": [{"duelist": 1}]}), [])
+
     def test_tower_condition_kept(self):
         """A duelist whose only condition is "tower" keeps it through the
         Duelists tab's unlock form, which does not show it."""
