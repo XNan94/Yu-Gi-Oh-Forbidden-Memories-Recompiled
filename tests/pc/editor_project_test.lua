@@ -496,6 +496,19 @@ do
     end
     local two = project({packs = list({name = "One", cards = list(1)}, {name = "one!", cards = list(1)})})
     assert(Packs.problem(two, two:member("packs")[2], 2):find("Another") and not Packs.problem(two, two:member("packs")[1], 1), "the second of one id")
+    two = project({packs = list({name = "One"}, {name = "one!", cards = list(1)})})
+    assert(Packs.problem(two, two:member("packs")[1], 1) and not Packs.problem(two, two:member("packs")[2], 2), "one left out takes no id")
+    for why, odd in pairs({weight = {cards = {["1"] = -1}}, pool = {cards = 5}, tier = {tiers = {a = 5}}, odds = {tiers = {a = {odds = -1, cards = list(1)}}},
+                           sum = {tiers = {a = {odds = 1000000, cards = list(1)}, b = {}}}, never = {tiers = {a = {odds = 0, cards = list(1)}}},
+                           few = {cards = list(1, 2, 2), count = 3, duplicates = "unique_in_pack"}, empty = {cards = list(1), slots = list()},
+                           both_prices = {cards = list(1), price = "x", cost = {starchips = 5}},
+                           slot = {cards = list(1), slots = list("rare")}, mix = {cards = list(1), slots = list({tiers = {rare = 1}})},
+                           nothing = {cards = list(1), slots = list({cards = list()})}}) do
+        assert(Packs.problem(p, odd, 1), "left out: " .. why)
+    end
+    assert(not Packs.problem(p, {tiers = {a = {odds = 0, cards = list(1)}}, slots = list("a", {card = 1})}, 1), "by its slots")
+    assert(not Packs.problem(p, {cards = list(1, 2, 3), count = 3, duplicates = "unique_in_pack"}, 1), "just enough of them")
+    two = project({packs = list({name = "One", cards = list(1)}, {name = "one!", cards = list(1)})})
     assert(Packs.add(two) == 3 and Packs.id(two:member("packs")[3]) == "pack-3", "a new one")
     assert(Packs.add(two, 1) == 4 and Packs.id(two:member("packs")[4]) == "one-copy" and Packs.add(two, 1) == 5 and Packs.id(two:member("packs")[5]) == "one-copy-2", "copies")
     assert(Packs.move(two, 2, -1) == 1 and two:member("packs")[1].name == "one!" and Packs.move(two, 1, -1) == 1, "moved, not past the first")

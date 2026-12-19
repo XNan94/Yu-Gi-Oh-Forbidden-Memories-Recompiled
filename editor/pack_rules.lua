@@ -10,7 +10,7 @@ end
 local function listed(items) return setmetatable(items, {__list = true}) end
 local function with(t, name, value)
     local meta, out, order = getmetatable(t) or {}, {}, {}
-    for _, each in ipairs(meta.__order or {}) do if each ~= name or value ~= nil then order[#order + 1] = each end end
+    for _, each in ipairs(meta.__order or {}) do order[#order + 1] = each end
     for key, each in pairs(t) do out[key] = each end
     if out[name] == nil and value ~= nil then order[#order + 1] = name end
     out[name] = value
@@ -117,31 +117,95 @@ function Packs.cards(project, pool)
     return out, total
 end
 
--- Why the game leaves a pack out, or nil.
-function Packs.problem(project, entry, at)
-    if not is_object(entry) then return "It is no pack the game can read" end
-    if not valid_key(Packs.id(entry)) then return "Its id is 1 to 63 letters, digits, _ or -" end
-    for i, other in ipairs(Packs.list(project)) do
-        if i < at and is_object(other) and Packs.id(other) == Packs.id(entry) then return "Another pack has its id, " .. Packs.id(entry) end
+-- What is wrong with a pool, for which the game leaves the whole pack out.
+local function pool_problem(project, pool)
+    if type(pool) ~= "table" then return "Its cards are a list, or cards and their weights" end
+    if not is_object(pool) then return nil end
+    for _, member in ipairs(project:members_in_order(pool)) do
+        if not whole(member[2], 0, Packs.WEIGHT) then return "A card's weight is 0 to " .. Packs.WEIGHT end
     end
+    if select(2, Packs.cards(project, pool)) > Packs.WEIGHT then return "Its weights add up to more than " .. Packs.WEIGHT end
+end
+
+-- A slot: a tier's name, {"tiers": {tier: weight}}, {"cards": pool} or {"card": X} (packs.c read_slot).
+local function slot_problem(project, entry, slot)
+    local tiers = {}
+    for _, tier in ipairs(Packs.tiers(project, entry)) do tiers[tier.name] = true end
+    if type(slot) == "string" then return not tiers[slot] and "A slot names no tier of it" or nil end
+    if not is_object(slot) then return "A slot is a tier's name, or an object" end
+    if slot.cards ~= nil then return pool_problem(project, slot.cards) end
+    for _, member in ipairs(is_object(slot.tiers) and project:members_in_order(slot.tiers) or {}) do
+        if not tiers[member[1]] then return "A slot names no tier of it" end
+    end
+    if slot.card ~= nil or is_object(slot.tiers) then return nil end
+    return "A slot is a tier's name, or an object"
+end
+
+local function problem_of(project, entry)
     if entry.cards ~= nil and entry.tiers ~= nil then return "It has both cards and tiers" end
     for _, field in ipairs(Packs.FIELDS) do
         if field.kind == "number" and field.key ~= "stock" then
             local value, own = Packs.get(entry, field)
-            if own and not whole(value, field.low, field.high) then return field.title .. ": " .. field.low .. " to " .. field.high end
+            if (own or value ~= nil) and not whole(value, field.low, field.high) or field.key == "price" and entry.price ~= nil and
+               not whole(entry.price, field.low, field.high) then return field.title .. ": " .. field.low .. " to " .. field.high end
         end
     end
-    local tiers, any = Packs.tiers(project, entry), false
-    for _, tier in ipairs(tiers) do
-        local cards, total = Packs.cards(project, tier.cards)
-        any = any or #cards > 0
-        if total > Packs.WEIGHT then return "The weights of " .. tier.name .. " add up to more than " .. Packs.WEIGHT end
-        if not tier.only and not valid_key(tier.name) then return "A tier's name is letters, digits, _ or -" end
+    if entry.cards == nil and not is_object(entry.tiers) then return "It has no cards" end
+    local any, odds, different = false, 0, {}
+    for at, member in ipairs(entry.cards == nil and project:members_in_order(entry.tiers) or {}) do
+        local name, tier = member[1], member[2]
+        if not valid_key(name) then return "A tier's name is letters, digits, _ or -" end
+        if at > Packs.TIERS then return "It has more than " .. Packs.TIERS .. " tiers" end
+        if not is_object(tier) then return "The tier " .. name .. " is no object" end
+        for key, high in pairs({odds = Packs.WEIGHT, color = 15, sound = 65535}) do
+            if tier[key] ~= nil and not whole(tier[key], 0, high) then return name .. ": " .. key .. " is 0 to " .. high end
+        end
+        local wrong = tier.cards ~= nil and pool_problem(project, tier.cards)
+        if wrong then return name .. ": " .. wrong end
     end
-    if #tiers > Packs.TIERS then return "At most " .. Packs.TIERS .. " tiers" end
+    if entry.cards ~= nil then
+        local wrong = pool_problem(project, entry.cards)
+        if wrong then return wrong end
+    end
+    for _, tier in ipairs(Packs.tiers(project, entry)) do
+        for _, card in ipairs((Packs.cards(project, tier.cards))) do any, different[card.id or card.name] = true, true end
+        odds = odds + tier.odds
+    end
     if not any and entry.slots == nil then return "It has no cards" end
+    if odds > Packs.WEIGHT then return "The odds of its tiers add up to more than " .. Packs.WEIGHT end
     local count = Packs.get(entry, Packs.FIELDS[4])
-    if entry.slots ~= nil and (type(entry.slots) ~= "table" or #entry.slots ~= count) then return "Its slots are " .. count .. ", one a card" end
+    if entry.slots == nil and odds == 0 then return "All its tiers have odds of 0" end
+    if entry.slots ~= nil and (type(entry.slots) ~= "table" or is_object(entry.slots) or #entry.slots ~= count) then return "Its slots are " .. count .. ", one a card" end
+    local deals = entry.slots == nil
+    for _, slot in ipairs(entry.slots or {}) do
+        local wrong = slot_problem(project, entry, slot)
+        if wrong then return wrong end
+        if type(slot) == "string" or slot.cards == nil and slot.card == nil then deals = deals or any
+        elseif slot.cards == nil or #Packs.cards(project, slot.cards) > 0 then deals = true end
+        if is_object(slot) then
+            for _, card in ipairs((Packs.cards(project, slot.cards))) do different[card.id or card.name] = true end
+            if slot.card ~= nil and project:number_of(slot.card) then different[project:number_of(slot.card)] = true end
+        end
+    end
+    if not deals then return "It has no cards" end
+    local kinds = 0
+    for _ in pairs(different) do kinds = kinds + 1 end
+    if entry.duplicates == "unique_in_pack" and kinds < count then
+        return string.format("It deals %d different cards and has %d", count, kinds)
+    end
+end
+
+-- Why the game leaves a pack out, or nil. An id is taken by the first pack the game keeps with it.
+function Packs.problem(project, entry, at)
+    if not is_object(entry) then return "It is no pack the game can read" end
+    if not valid_key(Packs.id(entry)) then return "Its id is 1 to 63 letters, digits, _ or -" end
+    for i, other in ipairs(Packs.list(project)) do
+        if i >= at then break end
+        if is_object(other) and Packs.id(other) == Packs.id(entry) and not Packs.problem(project, other, i) then
+            return "Another pack has its id, " .. Packs.id(entry)
+        end
+    end
+    return problem_of(project, entry)
 end
 
 local function put_pool(project, at, tier, pool)
