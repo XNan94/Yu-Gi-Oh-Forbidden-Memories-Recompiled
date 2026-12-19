@@ -22,7 +22,8 @@ return function(names, env)
         for key, value in pairs(t or {}) do out[key] = value end
         return setmetatable(out, type(t) == "table" and getmetatable(t) or nil)
     end
-    local function is_object(t) return type(t) == "table" and t[1] == nil end -- a JSON object, not a list
+    local function marked(t) return type(getmetatable(t)) == "table" and getmetatable(t).__list == true end -- push_json's
+    local function is_object(t) return type(t) == "table" and t[1] == nil and not marked(t) end -- a JSON object, not a list
     local function is_list(t) return type(t) == "table" and (next(t) == nil or t[1] ~= nil) end
     local function str(v) return tostring(v) end
     local function upper(v) return tostring(v):upper() end
@@ -763,9 +764,48 @@ return function(names, env)
         return " (if " .. table.concat(texts, connector) .. ")"
     end
 
-    -- One line in English, as monster_effects.py describe says it.
+    -- An effect or a condition with its names as the game spells them ("Face Up" is "face_up"), its types and attributes by
+    -- name and its card by number: what the words are made of, whatever way the file has them.
+    local VOCS = {when = WHEN, ["do"] = DO, target = TARGET, reset = RESET, condition_mode = COND_MODE, whose = EACH, stat = STATS,
+                  op = OPS, mode = TYPE_MODE, scope = SCOPE}
+    local function spelled(t, voc_of)
+        local out = {}
+        for key, value in pairs(t) do
+            local voc, last = voc_of[key] or VOCS[key], type(key) == "string" and key:match("([a-z]+)$")
+            if voc then value = name_of(voc, value) or value
+            elseif key == "card" then value = card_value(value) or value
+            elseif last == "type" and key ~= "type" or key == "type" and not voc_of.condition then
+                value = names.types and names.types[type_value(value)] or value
+            elseif last == "attribute" then value = names.attributes and names.attributes[attribute_value(value)] or value
+            elseif last == "stat" or last == "op" then value = name_of(last == "op" and OPS or STATS, value) or value end
+            out[key] = value
+        end
+        return out
+    end
+    local function spelled_condition(cond)
+        local kind = name_of(COND, cond.type)
+        return spelled(cond, {condition = true, type = COND, presence = kind == "field_spell" and FIELD_STATUS or PRESENCE,
+                              field = kind == "field_spell" and FIELD or nil})
+    end
+    local function spelled_effect(effect)
+        local out = spelled(effect, {modifier = name_of(DO, effect["do"]) == "piercing" and PIERCING_MOD or BATTLE_MOD})
+        if is_object(out.for_each) then out.for_each = spelled(out.for_each, {}) end
+        if is_list(out.conditions) then
+            local conds = {}
+            for i, cond in ipairs(out.conditions) do conds[i] = is_object(cond) and spelled_condition(cond) or cond end
+            out.conditions = conds
+        end
+        return out
+    end
+
+    -- One line in English, as monster_effects.py describe says it. Of one the game leaves out, only what it would do.
     function ME.words(effect)
-        if not is_object(effect) then return "" end
+        if not is_object(effect) then return "Not an effect" end
+        if ME.problem(effect) then
+            local action = name_of(DO, effect["do"])
+            return action and DO.labels[DO.at[action]] or type(effect["do"]) == "string" and effect["do"] or "Nothing the game knows"
+        end
+        effect = spelled_effect(effect)
         local card_name = env.card_name or function(id) return "#" .. str(id) end
         local do_ = effect["do"]
         local each = for_each_words(effect.for_each)
@@ -819,6 +859,7 @@ return function(names, env)
                 local crit = #parts > 0 and table.concat(parts, " ") or "monster"
                 local extra = {}
                 local stat, amount = side("stat"), pick({p .. "amount", "target_amount", "attacker_amount"}, nil)
+                if amount ~= nil then stat = stat or "atk" end -- as the game takes it (monster_effects.c)
                 if stat and amount ~= nil then
                     local op = pick({p .. "stat_op", "target_stat_op", "attacker_stat_op", "comparison", "op"}, ">")
                     extra[#extra + 1] = comparison(op, amount, upper(stat))
@@ -855,6 +896,9 @@ return function(names, env)
         return who .. ": " .. table.concat(stats, " ") .. each .. lasting .. conds
     end
     ME.MAX, ME.MAX_CONDITIONS = MAX, MAX_COND
-    function ME.condition_words(cond) return condition_words(cond, env.card_name) end
+    function ME.condition_words(cond)
+        if not is_object(cond) or not name_of(COND, cond.type) then return "Not a condition" end
+        return condition_words(spelled_condition(cond), env.card_name or function(id) return "#" .. str(id) end)
+    end
     return ME
 end

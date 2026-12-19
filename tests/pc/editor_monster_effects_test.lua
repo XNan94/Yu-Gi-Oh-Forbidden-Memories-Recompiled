@@ -308,11 +308,21 @@ local function test_words()
         {{when = "summon", ["do"] = "destroy_both"}, "Its battles destroy both monsters"},
         {{when = "face_up", ["do"] = "piercing", modifier = "attacks_stat", defender_stat = "atk",
           defender_amount = 1500}, "Inflicts piercing damage when attacking a monster with higher ATK than 1500"},
-        {{when = "face_up", ["do"] = "battle_immunity", modifier = "attacked_by_type", attacker_type = "Dragon"},
+        {{when = "face_up", ["do"] = "battle_immunity", modifier = "attacked_by_type", attacker_type = 0},
          "Cannot be destroyed by battle if attacked by a Dragon monster"},
         {{when = "face_up", ["do"] = "boost", attack = 100, conditions = {{type = "named_card", card = 320}}},
          "This card: +100 ATK (if #320 is on the field)"},
     }
+    for _, case in ipairs({
+        -- The names in any spelling the game takes, an amount with no stat, and what it leaves out, with no Lua error.
+        {{when = "Face Up", ["do"] = "Boost", attack = 5, type = 3}, "This card (Warrior only): +5 ATK"},
+        {{when = "face_up", ["do"] = "battle_immunity", modifier = "attacked_by_monster", attacker_type = 3, attacker_amount = 9,
+          attacker_stat_op = "<="}, "Cannot be destroyed by battle if attacked by a Warrior with ATK <= 9"},
+        {{when = "summon", ["do"] = "heal", amount = 5, for_each = setmetatable({}, {__list = true})}, "Heal its owner's LP"},
+        {{when = "summon", ["do"] = "magic", card = {}}, "Magic card effect"},
+        {{when = "never", ["do"] = "dance"}, "dance"}, {{}, "Nothing the game knows"}, {7, "Not an effect"},
+    }) do cases[#cases + 1] = case end
+    assert(ME.condition_words({type = "nothing"}) == "Not a condition" and ME.condition_words(3) == "Not a condition")
     for _, case in ipairs(cases) do
         local words = ME.words(case[1])
         assert(words == case[2], ("words: %q, wanted %q"):format(words, case[2]))
