@@ -1754,8 +1754,8 @@ end)
 -- The button beside a label: its own text may be in the list of cards too.
 local function press_beside(text)
     local label = has(text)
-    event({type = "down", x = label.x + 300, y = label.middle, button = 1})
-    event({type = "up", x = label.x + 300, y = label.middle, button = 1})
+    event({type = "down", x = label.x + 120, y = label.middle, button = 1})
+    event({type = "up", x = label.x + 120, y = label.middle, button = 1})
     show()
 end
 
@@ -1842,6 +1842,33 @@ check("41. a trap that destroys an attacker has the highest ATK it stops", funct
         assert(next(saved[2].cards[681]) == nil, touch .. ": and nothing is written")
     end
     ui.touch, cards.count, card_types[681], card_types[4] = 0, count, nil, names.equip_type
+end)
+
+check("42. what an equip adds is typed on its card, a minus too", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        assert(not has("Adds ATK"), touch .. ": a monster adds none")
+        press("004  Card 4")
+        assert(has("Adds ATK") and has("500"), touch .. ": the disc's")
+        press_beside("Adds DEF")
+        type("-2-00x")
+        key("backspace")
+        assert((has("-2-0").middle == has("Search a name or number").middle) == (touch > 0), touch .. ": as it is typed")
+        key("enter")
+        assert(has("500") and not has("changed"), touch .. ": which is no number")
+        press_beside("Adds DEF")
+        type("-200")
+        key("enter")
+        assert(has("-200") and has("500") and has("changed"), touch .. ": a minus")
+        press("Save")
+        local step = saved[1].equips.steps[1]
+        assert(step.card == 4 and step.points[1] == 500 and step.points[2] == -200, touch .. ": saved")
+        press("As on the disc")
+        assert(not has("-200") and not has("changed"), touch .. ": as on the disc")
+    end
+    ui.touch = 0
 end)
 
 for _, c in ipairs(checks) do

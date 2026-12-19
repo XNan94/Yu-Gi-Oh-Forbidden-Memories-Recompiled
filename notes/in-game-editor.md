@@ -18,7 +18,9 @@ each opens what the other saved.
   hold. **As on the disc** takes the mod's changes to that card away.
   A Magic, Trap or Ritual card has an **Effect** too: the card of the disc it plays as, picked from those of its type.
   One that destroys an attacker (House of Adhesive Tape to Widespread Ruin) has **Stops to**: the highest ATK it stops,
-  empty for what every trap of that effect stops.
+  empty for what every trap of that effect stops. An equip has **Adds ATK** and **Adds DEF**, a minus too: a bonus in the
+  mod's `"equips"`, changed where the file has it. A bonus by type (`"bonus_if"`) stays as the author wrote it, and goes on
+  deciding for those monsters; the card says when there is one.
 - **Password, frame, text**, on the card: what the Password screen asks for the card and what it costs, the card's frame,
   its tags, its text and your notes on it, which the game does not show and **As on the disc** leaves alone. The
   password is up to eight digits (empty: none), the price 0 to 999999 starchips. Of two cards with one password the game

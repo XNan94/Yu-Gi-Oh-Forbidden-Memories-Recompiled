@@ -178,7 +178,7 @@ local function before(text, caret) return caret > 1 and utf8.offset(text, -1, ca
 local function after(text, caret) return caret <= #text and utf8.offset(text, 2, caret) or #text + 1 end
 
 -- options: digits = only 0-9 are taken, and the focus selects the whole number, for the typing to replace it;
---  max = characters, placeholder = shown while it is empty,
+--  signed = a minus too, max = characters, placeholder = shown while it is empty,
 --  keeps = the focus stays here while the keys move in a list (a search of that list).
 function W:field(id, x, y, width, text, options)
     local ui, pad, state = self.ui, 8 * self.ui.unit, state_of(self, id)
@@ -345,7 +345,7 @@ end
 local function type_text(self, g, new)
     local state, options = state_of(self, g.id), g.options
     if g.rows then new = new:gsub("\r\n?", "\n"):gsub("[^\n%C]", "") else new = new:gsub("%c", "") end
-    if options.digits then new = new:gsub("%D", "") end
+    if options.digits then new = new:gsub(options.signed and "[^%d%-]" or "%D", "") end
     if not utf8.len(new) then return nil, false end
     local kept = state.all and 0 or utf8.len(state.text)
     while new ~= "" and options.max and kept + utf8.len(new) > options.max do

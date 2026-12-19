@@ -205,6 +205,18 @@ return function(app)
                              plays and plays.type == card.type and effect_name(effect) or "None: pick the card it plays as")
                 end)
             end
+            if card.type == names.equip_type then
+                line({equip_attack = true, equip_defense = true}, function(y)
+                    local attack, defense = app.project:equip_bonus(id)
+                    field(y, 0, "equip_attack", "Adds ATK", {digits = true, signed = true, max = 6}, tostring(attack))
+                    field(y, 1, "equip_defense", "Adds DEF", {digits = true, signed = true, max = 6}, tostring(defense))
+                end)
+                if app.project:bonus_by_type(id) then
+                    line({}, function(y)
+                        w:label(x, y, width, "Some types of monster get another: the mod.json's \"bonus_if\"", app.colors.muted)
+                    end)
+                end
+            end
             if app.project:is_attack_trap(id) then
                 line({trap_threshold = true}, function(y)
                     local points = app.project:trap_of(id)
@@ -266,6 +278,14 @@ return function(app)
             w:focus("notes")
         elseif key == "notes" then
             app.project:set(id, key, action.text)
+        elseif key == "equip_attack" or key == "equip_defense" then
+            local attack, defense = app.project:equip_bonus(id)
+            local points = math.tointeger(tonumber(action.text))
+            if points or action.text == "" then
+                if key == "equip_attack" then attack = points else defense = points end
+                app.project:set_equip_bonus(id, attack, defense)
+            end
+            typed[key] = action.kind == "change" and action.text or nil
         elseif key == "trap_threshold" then
             app.project:set(id, key, math.tointeger(tonumber(action.text)))
             typed[key] = action.kind == "change" and action.text or nil

@@ -621,6 +621,37 @@ int main(void)
           "{\n"
           "    \"cards\": [{\"replace\": 1, \"art\": \"x\"}, {\"replace\": 1, \"name\": \"new\"}]\n"
           "}\n");
+    {
+        /* A bonus changed in its place, one taken out, an entry left out, one new before the rest, and an own entry of the
+         * pairs (the fourth) that another edit leaves out. */
+        static const ModProjectEquipStep steps[] = { { 0, 9, 1, 1, 700, 700 }, { 1, 5, 1, 1, 300, -200 }, { 2, 6, 1, 0, 0, 0 },
+                                                     { 4, 0, 0, 0, 0, 0 }, { 5, 0, 0, 0, 0, 0 } };
+        static const ModProjectEquip pairs[] = { { 7, 1, "{\"add\": [1], \"remove\": []}", 4 } };
+        static const ModProjectEquipStep lost[] = { { 0, 0, 1, 1, 1, 1 } };
+        ModProject project = { .id = "m", .equip_steps = steps, .equip_step_count = 5, .equips = pairs, .equip_count = 1 };
+        JsonText out = {0};
+        char why[256] = "";
+        const char *want = "{\n    \"id\": \"m\",\n    \"equips\": [\n"
+            "        {\"card\": 9, \"bonus\": 700},\n"
+            "        {\"card\": 5, \"bonus_if\": {\"Dragon\": 9}, \"note\": 1, \"bonus_attack\": 300, \"bonus_defense\": -200},\n"
+            "        {\"card\": \"Six\", \"add\": [2]},\n"
+            "        {\"card\": 8, \"bonus\": 5},\n"
+            "        {\"card\": 7, \"add\": [1], \"remove\": []}\n"
+            "    ]\n}\n";
+        if (!ModProject_Merge("{\"id\": \"m\", \"equips\": [{\"card\": 5, \"bonus\": 1, \"bonus_if\": {\"Dragon\": 9}, \"note\": 1}, "
+                              "{\"card\": \"Six\", \"bonus_defense\": 4, \"add\": [2], \"bonus_attack\": 3}, {\"card\": 6, \"bonus\": 2}, "
+                              "{\"card\": 7, \"add\": [], \"remove\": [1]}, {\"card\": 8, \"bonus\": 5}]}", &project, &out, why, sizeof why) ||
+            strcmp(out.text, want)) {
+            printf("FAIL an equip's bonus: %s\n--- got ---\n%s--- want ---\n%s", why, out.text ? out.text : "(null)", want);
+            failures++;
+        }
+        JsonText_Free(&out);
+        memset(&out, 0, sizeof out);
+        project.equip_steps = lost;
+        project.equip_step_count = 1;
+        if (ModProject_Merge(NULL, &project, &out, why, sizeof why)) { printf("FAIL a bonus of no card is taken\n"); failures++; }
+        JsonText_Free(&out);
+    }
     check("replace by number text", "{\"cards\": [{\"replace\": \"7\", \"name\": \"x\"}]}", seven, 1, NULL,
           "{\n"
           "    \"cards\": [{\"replace\": \"7\", \"level\": 4}]\n"

@@ -114,7 +114,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
-                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, trap_points = {}, trap_table = {},
+                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, trap_points = {}, trap_table = {}, bonus_edits = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
                                password_file = {}, password_of = {}, password_own = {}, password_written = {}, password_lock = false,
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
@@ -132,6 +132,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
             if id then self:read_entry(id, entry) end
         end
         self.file_name = self.name
+        self.bonus_default = self:bonus_points(manifest.equip_bonus_default)
         for _, member in ipairs(self:members_in_order(manifest.trap_thresholds)) do
             local trap, points = self:number_of(member[1]), member[2]
             if trap and math.type(points) == "integer" and points >= 0 and points <= Project.TRAP_MAX then self.trap_table[trap] = points end
@@ -400,6 +401,7 @@ end
 
 -- The card back as the disc has it; its notes are the modder's, and stay.
 function Project:reset(id)
+    if self:bonus_changed(id) then self:set_equip_bonus(id) end
     self:touch(id, function()
         self.entries[id], self.card_effects[id], self.effect_text[id] = nil, nil, nil
         self.trap_points[id] = nil
@@ -409,10 +411,10 @@ end
 
 function Project:is_changed(id)
     return self.changed[id] == true or self.card_effects[id] ~= nil or self.effect_text[id] ~= nil or self.trap_points[id] ~= nil or
-        self:password_changed(id)
+        self:password_changed(id) or self:bonus_changed(id)
 end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.info_edits) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
-    #self:equip_edits() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() or
+    #self:equip_edits() > 0 or #self:bonus_cards() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() or
     next(self.password_written) ~= nil end
 
 -- Whether the rituals are what is unsaved: a ritual change Save writes, or one it cannot write yet.
@@ -1497,6 +1499,146 @@ function Project:read_equips(equips)
     self.equip_file = self:read_equip_list(equips)
 end
 
+-- --- what an equip adds ------------------------------------------------------
+--
+-- The points an equip adds to ATK and DEF are in the mod's "equips" too: an entry's "bonus", or "bonus_attack" and
+-- "bonus_defense" (tables.c read_equip_bonus), the latest entry of the equip, or of a card it is read as (equip_ids), that
+-- says something of each. A "bonus_if", for the monsters of a type, is the author's own: it stays, and goes on deciding
+-- where it did.
+--
+-- So a bonus is changed where the file has it, and a new one goes before every "bonus_if". `bonus_steps` is the list Save
+-- writes: {at = the entry's place in the file, 0 for a new one, entry = it as it is to be (nil: left out; a null of the file's is false, and stays), card =, points =
+-- what its bonus becomes: {ATK, DEF}, false for none, nil when it is as it was}.
+Project.BONUS_MAX = 32767
+function Project:bonus_points(value)
+    return math.type(value) == "integer" and value >= -Project.BONUS_MAX and value <= Project.BONUS_MAX and value or nil
+end
+
+local BONUS_KEYS = {"bonus", "bonus_attack", "bonus_defense"}
+local function has_bonus(entry) return entry.bonus ~= nil or entry.bonus_attack ~= nil or entry.bonus_defense ~= nil end
+
+-- The card of an entry that counts for a bonus: nil for one of a setting's, or of no equip (tables.c read_equips).
+function Project:bonus_card(entry)
+    if type(entry) ~= "table" or self:entry_gated(entry) then return nil end
+    local card = self:number_of(entry.card)
+    return card and self:type_of(card) == self.names.equip_type and card or nil
+end
+
+-- An entry without its bonus, and with the one given. nil when only its card is left.
+function Project:with_bonus(entry, points)
+    local out, order, members = {}, {}, 0
+    for _, member in ipairs(self:members_in_order(entry)) do
+        local name = member[1]
+        if name ~= "bonus" and name ~= "bonus_attack" and name ~= "bonus_defense" and out[name] == nil then
+            out[name], order[#order + 1] = entry[name], name
+            if name ~= "card" then members = members + 1 end
+        end
+    end
+    local added = points and (points[1] == points[2] and {bonus = points[1]} or {bonus_attack = points[1], bonus_defense = points[2]}) or {}
+    for _, name in ipairs(BONUS_KEYS) do
+        if added[name] then out[name], order[#order + 1], members = added[name], name, members + 1 end
+    end
+    local meta = getmetatable(entry)
+    return members > 0 and setmetatable(out, {__order = order, __null = type(meta) == "table" and meta.__null or nil}) or nil
+end
+
+-- The equips whose bonus the screen changed. One of a card that is no Equip now is kept, and not written (as a pair's is).
+function Project:bonus_cards()
+    local out = {}
+    for equip in pairs(self.bonus_edits) do
+        if self:type_of(equip) == self.names.equip_type then out[#out + 1] = equip end
+    end
+    return out
+end
+
+function Project:bonus_steps()
+    if self.bonus_steps_cache then return self.bonus_steps_cache end
+    local steps, order = {}, self:bonus_cards()
+    for at, entry in ipairs(type(self.equip_items) == "table" and self.equip_items or {}) do steps[at] = {at = at, entry = entry} end
+    table.sort(order)
+    for _, equip in ipairs(order) do
+        local points, own, others = self.bonus_edits[equip], 0, 0
+        for i, step in ipairs(steps) do
+            local card = step.entry and self:bonus_card(step.entry)
+            if card and has_bonus(step.entry) and self:equip_reads_as(equip, card) then
+                if card == equip then own = i else others = i end
+            end
+        end
+        if points.none then
+            for _, step in ipairs(steps) do
+                if step.entry and self:bonus_card(step.entry) == equip and has_bonus(step.entry) then
+                    step.entry, step.card, step.points = self:with_bonus(step.entry), equip, false
+                end
+            end
+        elseif own > others then
+            steps[own] = {at = steps[own].at, entry = self:with_bonus(steps[own].entry, points), card = equip, points = points}
+        else
+            table.insert(steps, others + 1, {at = 0, entry = self:with_bonus({card = equip}, points), card = equip, points = points})
+        end
+    end
+    self.bonus_steps_cache = steps
+    return steps
+end
+
+-- The ATK and DEF an equip adds as the list says; `others` leaves the equip's own entries out.
+function Project:bonus_in(steps, equip, others)
+    local points = self.bonus_default or self.names.equip_points[self:effect_of(equip)] or self.names.equip_points.default
+    local attack, defense = points, points
+    for _, step in ipairs(steps) do
+        local entry = step.entry
+        local card = entry and has_bonus(entry) and self:bonus_card(entry)
+        if card and self:equip_reads_as(equip, card) and not (others and card == equip) then
+            local both = self:bonus_points(entry.bonus)
+            attack = self:bonus_points(entry.bonus_attack) or both or attack
+            defense = self:bonus_points(entry.bonus_defense) or both or defense
+        end
+    end
+    return attack, defense
+end
+
+function Project:equip_bonus(equip, others)
+    local key = others and -equip or equip
+    self.bonus_cache = self.bonus_cache or {}
+    local had = self.bonus_cache[key]
+    if not had then
+        had = {self:bonus_in(self:bonus_steps(), equip, others)}
+        self.bonus_cache[key] = had
+    end
+    return had[1], had[2]
+end
+
+-- Whether the mod gives monsters of some type another bonus ("bonus_if"), which the screen does not show.
+function Project:bonus_by_type(equip)
+    for _, step in ipairs(self:bonus_steps()) do
+        local card = step.entry and step.entry.bonus_if ~= nil and self:bonus_card(step.entry)
+        if card and self:equip_reads_as(equip, card) then return true end
+    end
+    return false
+end
+
+function Project:bonus_changed(id)
+    if self:type_of(id) ~= self.names.equip_type then return false end
+    local attack, defense = self:equip_bonus(id)
+    local other_attack, other_defense = self:equip_bonus(id, true)
+    return attack ~= other_attack or defense ~= other_defense
+end
+
+-- What the equip adds, set by the screen; both nil for what it adds with no entry of its own.
+function Project:set_equip_bonus(equip, attack, defense)
+    local had_attack, had_defense = self:equip_bonus(equip)
+    local other_attack, other_defense = self:equip_bonus(equip, true)
+    attack, defense = attack or other_attack, defense or other_defense
+    if attack == had_attack and defense == had_defense then return end
+    self.bonus_edits[equip] = nil
+    self:equip_touched()
+    attack, defense = math.max(-Project.BONUS_MAX, math.min(attack, Project.BONUS_MAX)), math.max(-Project.BONUS_MAX, math.min(defense, Project.BONUS_MAX))
+    had_attack, had_defense = self:equip_bonus(equip) -- the file's
+    if attack ~= had_attack or defense ~= had_defense then
+        self.bonus_edits[equip] = attack == other_attack and defense == other_defense and {none = true} or {attack, defense}
+        self:equip_touched()
+    end
+end
+
 -- The disc's equip pairs, read once: {equip = {monster = true}}, and the list in the table's order.
 -- yfm.cards.equips allocates for the limit it is given (the most is DISC_EQUIP_LIST_MAX).
 function Project:disc_equip_table()
@@ -1541,6 +1683,7 @@ function Project:equip_touched()
     self.equip_cache, self.equip_rows_cache, self.equip_edit_cache, self.equip_cards_cache, self.equip_projected_cache =
         nil, nil, nil, nil, nil
     self.equip_monsters_cache, self.equip_by_base, self.equip_file_by_card = nil, nil, nil
+    self.bonus_steps_cache, self.bonus_cache = nil, nil
 end
 
 -- A rule's rank in its entry: a card is surer than a type, and a type than "replace" (Tables_Equip).
@@ -3116,8 +3259,8 @@ function Project:equip_list_with(edits, skip_at)
     for _, entry in ipairs(edits) do
         if entry.own_at and entry.own_at > 0 then replaced[entry.own_at] = true end
     end
-    for i, item in ipairs(type(self.equip_items) == "table" and self.equip_items or {}) do
-        if not replaced[i] and i ~= skip_at then out[#out + 1] = item end
+    for _, step in ipairs(self:bonus_steps()) do
+        if step.entry ~= nil and not (step.at > 0 and (replaced[step.at] or step.at == skip_at)) then out[#out + 1] = step.entry end
     end
     for _, entry in ipairs(edits) do
         if #(entry.add or {}) + #(entry.remove or {}) > 0 then
@@ -3137,6 +3280,7 @@ function Project:equip_saved()
         if self:type_of(edit.card) ~= self.names.equip_type then pending[#pending + 1] = edit end
     end
     self.equip_screen = pending
+    for _, equip in ipairs(self:bonus_cards()) do self.bonus_edits[equip] = nil end
     self:read_equips(projected or {})
     self.equip_written = {}
     for _, entry in ipairs(self.equip_file) do self.equip_written[#self.equip_written + 1] = entry end
@@ -4039,8 +4183,14 @@ function Project:save(write)
     local cards, drops = {}, self:pool_edits()
     for id in pairs(self.touched) do cards[id] = self:fields(id) end
     local fusions = self:fusion_edits()
-    local equips, why_equips = self:equip_edits()
-    if not equips then return nil, why_equips end
+    local edits, why_equips = self:equip_edits()
+    if not edits then return nil, why_equips end
+    -- The list as a bonus changes it goes beside the pairs' entries, which are the cache's.
+    local equips = {table.unpack(edits)}
+    if #self:bonus_cards() > 0 then
+        equips.steps = {}
+        for _, step in ipairs(self:bonus_steps()) do if step.entry ~= nil then table.insert(equips.steps, step) end end
+    end
     local rituals = self:ritual_edits()
     local about = self.info_edits
     local passwords = self:password_edits()
