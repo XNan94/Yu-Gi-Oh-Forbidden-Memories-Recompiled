@@ -4,6 +4,7 @@
 #include "paths.h"
 #include "pc/cards/card_picture.h"
 #include "pc/cards/disc_card.h"
+#include "pc/compat/fs.h"
 #include "pc/mods/lua_runtime.h"
 #include "pc/mods/mods.h"
 #include "pc/third_party/lua/lauxlib.h"
