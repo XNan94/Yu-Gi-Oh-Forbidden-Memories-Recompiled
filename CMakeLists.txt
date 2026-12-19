@@ -1797,6 +1797,22 @@ if(BUILD_TESTING)
             target_compile_options(memories_card_art_test PRIVATE -Wall -Wextra -Werror)
         endif()
         add_test(NAME pc_card_art COMMAND memories_card_art_test "${CMAKE_CURRENT_BINARY_DIR}/card-art-test")
+        # A modder's picture copied into a mod (picture_import.c, over the real art.c): its folder made, the
+        # source read once, the checks, the first free name, and nothing left behind on a failure.
+        add_executable(memories_picture_import_test tests/pc/picture_import_test.c src/pc/cards/picture_import.c
+            src/pc/cards/art.c src/pc/platform/paths.c)
+        target_include_directories(memories_picture_import_test PRIVATE src ${MEMORIES_FREETYPE_INCLUDE})
+        target_compile_definitions(memories_picture_import_test PRIVATE _POSIX_C_SOURCE=200809L)
+        target_link_libraries(memories_picture_import_test PRIVATE ${MEMORIES_FREETYPE_LIBRARY} ${memories_plate_fonts}
+            PNG::PNG)
+        if(WIN32)
+            target_link_libraries(memories_picture_import_test PRIVATE memories_pc_fs)
+        endif()
+        if(NOT MSVC)
+            target_compile_options(memories_picture_import_test PRIVATE -Wall -Wextra -Werror)
+        endif()
+        add_test(NAME pc_picture_import COMMAND memories_picture_import_test
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
         # What a duelist's bust costs the start (busts.c Busts_Make with the
         # real art.c): the biggest bust and a typical one, drawn at runtime.
         add_executable(memories_busts_make_test tests/pc/busts_make_test.c src/pc/platform/loading.c src/pc/cards/art.c src/pc/mods/json.c)
