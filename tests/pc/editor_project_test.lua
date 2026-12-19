@@ -255,6 +255,71 @@ do
     assert(n:notes(4) == "" and next(n:fields(4)) == nil, "emptied, they are none")
 end
 
+-- The game's numbers: what a member of mod.json makes of each, and what a change makes of the member.
+do
+    local Numbers = dofile((project_path:gsub("project%.lua$", "numbers.lua")))
+    local function field(group, label)
+        for i, each in ipairs(Numbers.GROUPS) do
+            if each.title == group then
+                for _, f in ipairs(Numbers.fields(Project.new(game, Names, "x", "x", nil, {count = 1, names = {"Simon Muran"}}), i)) do
+                    if f.label == label then return f end
+                end
+            end
+        end
+        error("no number " .. label)
+    end
+    local function ordered(order, t) return setmetatable(t, {__order = order, __null = {}}) end
+    local function reads(manifest, f, value, own, what)
+        local got, said = Numbers.get(project(manifest), f)
+        assert(got == value and said == own, what .. ": " .. tostring(got) .. " " .. tostring(said))
+    end
+    local start, yours, its, cap = field("Duel", "Starting LP"), field("Duel", "Your starting LP"), field("Duel", "The computer's LP"), field("Duel", "LP cap")
+    reads({}, start, 8000, false, "the game's")
+    reads({}, cap, nil, false, "none of its own")
+    reads({limits = {life_points = 12000}}, start, 12000, true, "a number is the start")
+    reads({limits = {life_points = 12000}}, yours, 12000, false, "and what each side has")
+    reads({limits = {life_points = {start = 12000, player = 5}}}, yours, 5, true, "its own")
+    reads({limits = {life_points = 70000}}, start, 65535, true, "held at the most")
+    for _, odd in ipairs({0, -1, "8000", true, {}}) do reads({limits = {life_points = {start = odd}}}, start, 8000, false, "left out") end
+    reads({limits = {card_drops = 100}}, field("Rewards", "Cards a win deals"), nil, false, "past the most, where none is held")
+    reads({limits = {stats = 100, attack = 7}}, field("Duel", "ATK cap"), 7, true, "ATK's own")
+    reads({limits = {stats = 100, attack = 7}}, field("Duel", "DEF cap"), 100, false, "DEF by both's")
+    reads({chest_overflow = {limit = 4}}, field("Deck and chest", "Copies in the chest"), 4, false, "the chest's other name")
+    for _, wrong in ipairs({5, "x", {1, 2}}) do reads({limits = wrong}, start, 8000, false, "no object") end
+    reads({limits = {life_points = {duelists = {["A l l"] = 7}}}}, field("LP by duelist", "Every duelist: its LP"), 7, true, "every duelist's")
+    reads({limits = {life_points = {duelists = {ALL = {player = 8}}}}}, field("LP by duelist", "Every duelist: your LP"), 8, true, "on your side")
+    reads({equip_bonus_default = -700}, field("Cards", "Every equip adds"), -700, true, "a number by itself")
+    -- Put in and taken out: the member as a person would write it, what is not known kept in its place.
+    local p = project({limits = ordered({"mine", "life_points"}, {mine = {1}, life_points = 12000})})
+    local file = p:member("limits")
+    Numbers.set(p, yours, 5)
+    assert(same(p:member("limits"), {mine = {1}, life_points = {start = 12000, player = 5}}), "the number made an object")
+    assert(file.life_points == 12000 and p:unsaved(), "the file's own not written over")
+    Numbers.set(p, cap, 99999999)
+    assert(p:member("limits").life_points.max == 65535, "held at the most")
+    Numbers.set(p, cap, nil)
+    Numbers.set(p, yours, nil)
+    assert(not p:unsaved() and same(p:member("limits"), {mine = {1}, life_points = 12000}), "the number again, and nothing to save")
+    Numbers.set(p, field("Rank", "Score at the start"), 60)
+    assert(table.concat(getmetatable(p:member("limits")).__order, " ") == "mine life_points rank_score", "a new one at the end")
+    Numbers.set(p, field("Rank", "Score at the start"), nil)
+    Numbers.set(p, start, nil)
+    assert(same(p:member("limits"), {mine = {1}}), "a section with nothing left goes")
+    local q = project()
+    Numbers.set(q, start, 4000)
+    assert(same(q:member("limits"), {life_points = 4000}), "a new one")
+    local written
+    assert(q:save(function(...) written = select(11, ...) return true end) and same(written, {limits = {life_points = 4000}}), "handed to the Save")
+    assert(not q:unsaved() and Numbers.get(q, its) == 4000, "and the file's then")
+    Numbers.set(q, start, nil)
+    assert(q:member("limits") == nil and q:save(function(...) written = select(11, ...) return true end) and written.limits == false, "taken out")
+    assert(q:save(function(...) written = select(11, ...) return true end) and written == nil, "nothing to hand")
+    -- What an equip adds goes by it at once.
+    Numbers.set(q, field("Cards", "Every equip adds"), 900)
+    q:set(1, "type", "Equip")
+    assert(q:equip_bonus(1) == 900, "an equip with none of its own")
+end
+
 -- The list of a monster's effects: kept as the file has it, whatever it holds, and set whole.
 do
     local odd = {{when = "summon", ["do"] = "boost", attack = 5, mine = {1, {a = true}}}, 7, "x"}

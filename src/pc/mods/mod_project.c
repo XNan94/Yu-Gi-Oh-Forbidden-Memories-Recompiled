@@ -14,6 +14,20 @@ const char *const ModProject_Fields[] = {
     "trap_threshold", "monster_effects", "notes", NULL
 };
 
+const char *const ModProject_Members[] = {
+    "limits", "chest_overflow", "equip_bonus_default", "trap_thresholds", NULL
+};
+
+/* The edit of the top-level member `name`, or -1. */
+static int member_edit(const ModProject *project, const char *name)
+{
+    int i;
+    for (i = 0; name && i < project->member_count; i++) {
+        if (strcmp(project->members[i].name, name) == 0) return i;
+    }
+    return -1;
+}
+
 /* One entry of "cards" as it is merged: an old one, or a new one when value is NULL. */
 typedef struct Entry {
     const JsonValue *value;
@@ -1100,7 +1114,7 @@ static void add_missing_tables(JsonText *out, int *first, const ModProject *proj
 int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, char *why, size_t why_size)
 {
     JsonDocument *old_doc = NULL, *merged_doc = NULL, **docs = NULL, **bodies = NULL;
-    JsonDocument **equip_docs = NULL, **ritual_bodies = NULL, **duelist_entries = NULL;
+    JsonDocument **equip_docs = NULL, **ritual_bodies = NULL, **duelist_entries = NULL, **member_docs = NULL;
     const JsonValue *root = NULL, *cards = NULL, *member;
     Entry *entries = NULL;
     Item *items = NULL;
@@ -1112,6 +1126,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     int ritual_count = project && project->ritual_count > 0 ? project->ritual_count : 0;
     int duelist_count = project && project->duelist_count > 0 ? project->duelist_count : 0;
     int password_count = project && project->password_count > 0 ? project->password_count : 0;
+    int member_count = project && project->member_count > 0 ? project->member_count : 0;
     int entry_count = 0, item_count = 0, i, j, has_cards = 0, ok = 0, first, any_fields = 0;
     int fusions_present = 0, equips_present = 0, rituals_present = 0, duelists_present = 0, passwords_present = 0;
     int tables_present[TABLE_COUNT] = { 0, 0 }, tables_exist[TABLE_COUNT] = { 0, 0 };
@@ -1127,7 +1142,8 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     equip_docs = calloc((size_t)(equip_count > 0 ? equip_count : 1), sizeof *equip_docs);
     ritual_bodies = calloc((size_t)(ritual_count > 0 ? ritual_count : 1), sizeof *ritual_bodies);
     duelist_entries = calloc((size_t)(duelist_count > 0 ? duelist_count : 1), sizeof *duelist_entries);
-    if (!docs || !bodies || !equip_docs || !ritual_bodies || !duelist_entries) { fail(why, why_size, "out of memory"); goto done; }
+    member_docs = calloc((size_t)(member_count > 0 ? member_count : 1), sizeof *member_docs);
+    if (!docs || !bodies || !equip_docs || !ritual_bodies || !duelist_entries || !member_docs) { fail(why, why_size, "out of memory"); goto done; }
     for (i = 0; i < duelist_count; i++) {
         const ModProjectDuelist *edit = &project->duelists[i];
         if (edit->place < 0) {
@@ -1223,6 +1239,21 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         }
         if (Json_TypeOf(Json_Root(equip_docs[i])) != JSON_OBJECT) {
             snprintf(message, sizeof message, "equip card %d body is not an object", edit->card);
+            fail(why, why_size, message);
+            goto done;
+        }
+    }
+    for (i = 0; i < member_count; i++) {
+        const ModProjectMember *edit = &project->members[i];
+        for (j = 0; edit->name && ModProject_Members[j] && strcmp(ModProject_Members[j], edit->name); j++) {}
+        if (!edit->name || !ModProject_Members[j] || member_edit(project, edit->name) != i) {
+            snprintf(message, sizeof message, "\"%.60s\" is no member of mod.json the editor writes, or is there twice",
+                     edit->name ? edit->name : "");
+            fail(why, why_size, message);
+            goto done;
+        }
+        if (edit->json && !(member_docs[i] = Json_Parse(edit->json, error, sizeof error))) {
+            snprintf(message, sizeof message, "\"%s\" is not valid JSON: %.200s", edit->name, error);
             fail(why, why_size, message);
             goto done;
         }
@@ -1403,6 +1434,10 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
                 if (project->name) add_string_member(&compact, &first, "name", project->name);
                 else add_member(&compact, &first, name, member);
                 if (first_named(root, member)) add_missing_info(&compact, &first, project, root);
+            } else if (member_edit(project, name) >= 0 && first_named(root, member)) {
+                /* Written whole; a second member of the name is kept as it is. */
+                i = member_edit(project, name);
+                if (member_docs[i]) add_member(&compact, &first, name, Json_Root(member_docs[i]));
             } else if (name && strcmp(name, "passwords") == 0 && !passwords_present && first_named(root, member)) {
                 /* The editor's password edits go here; a second "passwords" is kept as it is. */
                 passwords_present = 1;
@@ -1458,6 +1493,10 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         if (rituals_edited(project) && !rituals_present) add_rituals(&compact, &first, NULL, project, ritual_bodies);
         if (duelists_edited(project) && !duelists_present) add_duelists(&compact, &first, NULL, project, duelist_entries);
         if (passwords_edited(project) && !passwords_present) add_passwords(&compact, &first, NULL, project);
+        for (i = 0; i < member_count; i++) {
+            if (member_docs[i] && !Json_Member(root, project->members[i].name))
+                add_member(&compact, &first, project->members[i].name, Json_Root(member_docs[i]));
+        }
     } else {
         add_string_member(&compact, &first, "id", project->id ? project->id : "");
         add_string_member(&compact, &first, "name", project->name ? project->name : "");
@@ -1475,6 +1514,9 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         if (rituals_edited(project)) add_rituals(&compact, &first, NULL, project, ritual_bodies);
         if (duelists_edited(project)) add_duelists(&compact, &first, NULL, project, duelist_entries);
         if (passwords_edited(project)) add_passwords(&compact, &first, NULL, project);
+        for (i = 0; i < member_count; i++) {
+            if (member_docs[i]) add_member(&compact, &first, project->members[i].name, Json_Root(member_docs[i]));
+        }
     }
     JsonText_Add(&compact, "}");
     if (compact.failed) { fail(why, why_size, "out of memory"); goto done; }
@@ -1498,6 +1540,8 @@ done:
     for (i = 0; i < pool_count; i++) {
         if (bodies && bodies[i]) Json_Free(bodies[i]);
     }
+    for (i = 0; member_docs && i < member_count; i++) Json_Free(member_docs[i]);
+    free(member_docs);
     for (i = 0; i < equip_count; i++) {
         if (equip_docs && equip_docs[i]) Json_Free(equip_docs[i]);
     }

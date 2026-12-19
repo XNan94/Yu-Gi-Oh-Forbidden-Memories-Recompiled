@@ -114,7 +114,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
-                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, trap_points = {}, trap_table = {}, bonus_edits = {}, effect_lists = {},
+                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, trap_points = {}, trap_table = {}, bonus_edits = {}, effect_lists = {}, file_members = {}, member_edits = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
                                password_file = {}, password_of = {}, password_own = {}, password_written = {}, password_lock = false,
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
@@ -132,11 +132,8 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
             if id then self:read_entry(id, entry) end
         end
         self.file_name = self.name
-        self.bonus_default = self:bonus_points(manifest.equip_bonus_default)
-        for _, member in ipairs(self:members_in_order(manifest.trap_thresholds)) do
-            local trap, points = self:number_of(member[1]), member[2]
-            if trap and math.type(points) == "integer" and points >= 0 and points <= Project.TRAP_MAX then self.trap_table[trap] = points end
-        end
+        for _, name in ipairs(Project.MEMBERS) do self.file_members[name] = manifest[name] or nil end
+        self:read_members()
         self:read_drops(manifest.drops)
         self:read_fusions(manifest.fusions)
         self:read_rituals(manifest.rituals)
@@ -409,6 +406,37 @@ function Project:set_about(key, text)
     end
 end
 
+-- --- the members of mod.json written whole ----------------------------------
+--
+-- The tables of the game's numbers ("limits" and the like): read and set as the file's own value, which is never changed in
+-- place, and written where the file has it (mod_project.c ModProject_Members). What the editor does not know of one stays in
+-- it, for the value set is the file's with a change (editor/numbers.lua).
+Project.MEMBERS = {"limits", "chest_overflow", "equip_bonus_default", "trap_thresholds"}
+
+function Project:member(name)
+    local edit = self.member_edits[name]
+    if edit == nil then return self.file_members[name] end
+    return edit or nil
+end
+
+function Project:set_member(name, value)
+    if value == nil then value = false end
+    self.member_edits[name] = nil
+    if not same(value, self.file_members[name] or false) then self.member_edits[name] = value end
+    self:read_members()
+end
+
+-- What else of the editor goes by them: what an equip adds with no entry, and the ATK a trap stops.
+function Project:read_members()
+    self.bonus_default = self:bonus_points(self:member("equip_bonus_default"))
+    self.trap_table = {}
+    for _, member in ipairs(self:members_in_order(self:member("trap_thresholds"))) do
+        local trap, points = self:number_of(member[1]), member[2]
+        if trap and math.type(points) == "integer" and points >= 0 and points <= Project.TRAP_MAX then self.trap_table[trap] = points end
+    end
+    self:equip_touched()
+end
+
 -- The card back as the disc has it; its notes are the modder's, and stay.
 function Project:reset(id)
     if self:bonus_changed(id) then self:set_equip_bonus(id) end
@@ -424,7 +452,7 @@ function Project:is_changed(id)
         self.effect_lists[id] ~= nil or self:password_changed(id) or self:bonus_changed(id)
 end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.info_edits) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
-    #self:equip_edits() > 0 or #self:bonus_cards() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() or
+    #self:equip_edits() > 0 or #self:bonus_cards() > 0 or next(self.member_edits) ~= nil or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() or
     next(self.password_written) ~= nil end
 
 -- Whether the rituals are what is unsaved: a ritual change Save writes, or one it cannot write yet.
@@ -4205,13 +4233,16 @@ function Project:save(write)
     local about = self.info_edits
     local passwords = self:password_edits()
     local ok, why = write(self.folder, (self.is_new or about.name) and self.name or nil, cards, drops, fusions, equips, rituals,
-                        self:duelist_value(), next(about) ~= nil and about or nil, passwords)
+                        self:duelist_value(), next(about) ~= nil and about or nil, passwords,
+                        next(self.member_edits) ~= nil and self.member_edits or nil)
     if not ok then return nil, why end
     for _, key in ipairs(INFO) do
         if self.is_new and key == "version" then self.info.version = "1.0" end
         if about[key] then self.info[key] = about[key] ~= "" and about[key] or nil end
     end
     self.info_edits, self.file_name = {}, self.name
+    for name, value in pairs(self.member_edits) do self.file_members[name] = value or nil end
+    self.member_edits = {}
     self.touched, self.written, self.is_new = {}, {}, false
     self:pools_saved(drops)
     self:password_saved(passwords)
