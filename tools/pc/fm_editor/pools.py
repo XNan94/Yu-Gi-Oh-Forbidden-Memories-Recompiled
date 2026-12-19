@@ -81,7 +81,7 @@ def edit_for(retail: dict, edited: dict, deck: bool = False):
     for cid, w in retail.items():
         if edited.get(cid) and w:
             ends += [((edited[cid] - 1) / w, 1), ((edited[cid] + 1) / w, -1)]
-    ends.sort()                  # a lower end opens before an upper one at the same ratio
+    ends.sort()                  # at the same ratio one closes before the next opens
     depth, most, ratio = 0, 0, None
     for i, (edge, step) in enumerate(ends):
         depth += step

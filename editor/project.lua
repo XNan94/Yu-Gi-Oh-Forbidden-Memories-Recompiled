@@ -605,12 +605,28 @@ function Project:unknown_cards(opponent, pool, others)
 end
 
 -- A pool as it is now (pool_states, above).
+-- The opponent's own edit of a pool, when the file has one, with no "replace", and nothing changes the pool after it.
+function Project:own_edit(opponent, pool)
+    local own
+    for _, each in ipairs(self:entries_of(TABLE_OF[pool], opponent)) do
+        for _, edit in ipairs(each.entry.pools[pool] or {}) do
+            if says_something(edit) then
+                if own then return nil end
+                own = each.own and edit or nil
+            end
+        end
+    end
+    return own and not own.replace and own or nil
+end
+
 function Project:pool_state(opponent, pool)
     local key = key_of(opponent, pool)
     local state = self.pool_states[key]
     if not state then
-        local file = self:file_pool(opponent, pool)
+        local file, refused = self:file_pool(opponent, pool)
         state = {file = file, from = file, listed = {}}
+        state.own = not refused and self:own_edit(opponent, pool) or nil
+        state.base = state.own and self:file_pool(opponent, pool, true)
         self.pool_states[key] = state
     end
     return state
@@ -620,6 +636,19 @@ end
 function Project:shown_pool(opponent, pool)
     local state = self:pool_state(opponent, pool)
     if next(state.listed) == nil then return state.from, false end
+    if state.own and state.from == state.file then
+        -- One edit with what the file already has: over the pool it makes, the rest would be scaled and rounded twice,
+        -- and come out as no edit of the author's cards alone makes it.
+        local both, given, rest = {}, 0, false
+        for card, weight in pairs(state.own) do if math.type(card) == "integer" then both[card] = capped(weight) end end
+        for card, weight in pairs(state.listed) do both[card] = capped(weight) end
+        for _, weight in pairs(both) do given = given + weight end
+        for card, weight in pairs(state.base) do rest = rest or weight > 0 and not both[card] end
+        if rest and given < 2048 then
+            local now, refused = self:applied(state.base, both, pool)
+            return refused and state.from or now, refused
+        end
+    end
     return self:applied(state.from, state.listed, pool)
 end
 
