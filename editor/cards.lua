@@ -223,19 +223,22 @@ return function(app)
         w:label(x, y, width - button - gap, card.name)
         w:button("picture_done", x + width - button, y, button, "Done")
         y, height = y + w.row + gap, height - w.row - gap
-        -- Four lines under them: one for each, whose they are, and why one could not be read.
-        local big_w = math.max(math.min((width - gap) * 3 // 4, (height - 4 * w.row - gap) * 102 // 96), 0)
-        local big_h, small_w = big_w * 96 // 102, big_w // 3
+        -- The small one and the words stand beside the big one, the reason under it, in lines of text: a phone's rows, a
+        -- finger's size each, would leave the pictures nothing.
+        local line = 20 * u
+        local big_w = math.max(math.min(width * 11 // 20, (height - line - gap) * 102 // 96), 1)
+        local big_h, small_w = math.max(big_w * 96 // 102, 1), math.max(big_w // 3, 1)
+        local side, small_h = x + big_w + gap, math.max(small_w * 32 // 40, 1)
         local big = {art.big and {art.big, art.big_see_through}}
         local small = {art.small and {art.small, art.small_see_through}}
         if art.big and art.small ~= art.big then small[#small + 1] = big[1] end
         local why = draw_picture(x, y, big_w, big_h, id, false, big)
-        local why_small = draw_picture(x + big_w + gap, y, small_w, small_w * 32 // 40, id, true, small)
-        y = y + big_h + gap
-        local function whose(path) return path and path .. ", from the mod" or "the disc's own" end
-        w:label(x, y, width, "Battle and Library: " .. whose(art.big), app.colors.muted)
-        w:label(x, y + w.row, width, "Hand and field: " .. whose(art.small), app.colors.muted)
-        if why or why_small then w:label(x, y + 2 * w.row, width, why or why_small, app.colors.text) end
+        local why_small = draw_picture(side, y, small_w, small_h, id, true, small)
+        local function say(at, top, text, color) w:label(at, top + (line - w.row) // 2, x + width - at, text, color) end
+        local said = {{"Battle and Library", app.colors.muted}, {art.big or "The disc's own"},
+                      {"Hand and field", app.colors.muted}, {art.small or "The disc's own"}}
+        for i, words in ipairs(said) do say(side, y + small_h + gap + (i - 1) * line, words[1], words[2]) end
+        if why or why_small then say(x, y + big_h + gap, why or why_small, app.colors.text) end
     end
 
     local function draw_card(x, y, width, id, card)

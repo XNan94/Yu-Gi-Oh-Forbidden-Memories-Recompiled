@@ -15,7 +15,7 @@ local manifests = {}    -- what yfm.project.read gives, by folder
 local on_screen = nil   -- the card the game shows, yfm.cards.on_screen
 
 local ui = {unit = 1, touch = 0}
-function ui.text_width(text) return 8 * (utf8.len(text) or 0) end
+function ui.text_width(text) return 8 * ui.unit * (utf8.len(text) or 0) end
 function ui.fill(x, y, w, h, color)
     if x == 0 and y == 0 and w == 960 and h == 720 then texts, fills = {}, {} return end -- the whole window: nothing is left
     fills[#fills + 1] = {x = x, y = y, w = w, h = h, color = color}
@@ -1843,7 +1843,7 @@ local function picture_tests()
     local function open_picture()
         press(has("Effects, frame, text") and "Effects, frame, text" or "Password, frame, text")
         press(has("The mod's") and "The mod's" or "The disc's")
-        assert(has_part("Battle and Library: "), "the picture pane is open")
+        assert(has("Battle and Library"), "the picture pane is open")
     end
 
     check("40a. the Picture button shares the Effects line of a monster, and is alone for another card", function()
@@ -1892,8 +1892,10 @@ local function picture_tests()
         assert(#folders == 1 and folders[1] == "old", "the project's folder is given: " .. tostring(folders[1]))
         assert(table.concat(order, " ") == "none folder picture picture",
                "what was kept is let go, then the folder, then the pictures: " .. table.concat(order, " "))
-        assert(has("Battle and Library: a.png, from the mod"), "the big one's place and whose")
-        assert(has("Hand and field: a.png, from the mod"), "the small one's")
+        local under = {}
+        for i, t in ipairs(texts) do under[t.text] = texts[i + 1] and texts[i + 1].text end
+        assert(under["Battle and Library"] == "a.png", "the big one's place and whose")
+        assert(under["Hand and field"] == "a.png", "the small one's")
     end)
 
     check("40d. a card of no entry draws the disc's own, twice", function()
@@ -1904,7 +1906,9 @@ local function picture_tests()
         assert(#pictures == 2, "two pictures: " .. #pictures)
         assert(pictures[1].source == "1" and not pictures[1].small, "the disc's card 1, big")
         assert(pictures[2].source == "1" and pictures[2].small, "and small")
-        assert(has("Battle and Library: the disc's own") and has("Hand and field: the disc's own"), "said twice")
+        local own = 0
+        for _, t in ipairs(texts) do own = own + (t.text == "The disc's own" and 1 or 0) end
+        assert(own == 2, "said twice: " .. own)
     end)
 
     check("40e. a mod's picture that cannot be read gives way to the disc's, with why", function()
@@ -1936,6 +1940,9 @@ local function picture_tests()
         assert(pictures[3].source == "a.png" and pictures[3].small, "then the art")
         for _, p in ipairs(pictures) do assert(p.source ~= "1", "never the disc's") end
         assert(has("t.png: cut short"), "and says why the thumbnail could not be read")
+        local under = {}
+        for i, t in ipairs(texts) do under[t.text] = texts[i + 1] and texts[i + 1].text end
+        assert(under["Battle and Library"] == "a.png" and under["Hand and field"] == "t.png", "each picture has its own file said")
     end)
 
     check("40g. the disc's own picture failing is said, and does not stop the pane", function()
@@ -1961,40 +1968,44 @@ local function picture_tests()
         assert(has("Type") and not has("The disc's"), "then to the card")
     end)
 
-    check("40i. the pane fits at 640x480 and 1280x720, finger or not", function()
-        for _, size in ipairs({{640, 480}, {1280, 720}}) do
-            for _, touch in ipairs({0, 44}) do
-                ui.touch = touch
-                start({mods = {{name = "Old", folder = "old"}},
-                       manifests = {old = {name = "Old", cards = {{replace = 1, art = "a.png"}}}}})
-                press("Old")
-                open_picture()
-                local width, height = size[1], size[2]
-                texts, fills, pictures = {}, {}, {}
-                draw(width, height)
-                local where = width .. "x" .. height .. ", touch " .. touch .. ": "
-                assert(#pictures == 2, where .. "two pictures: " .. #pictures)
-                local big, small = pictures[1], pictures[2]
-                local left = width * 2 // 5 + 24 * ui.unit
-                for _, p in ipairs({big, small}) do
-                    assert(p.w > 0 and p.h > 0, where .. "a picture with room: " .. p.w .. "x" .. p.h)
-                    assert(p.x >= left and p.x + p.w <= width, where .. "inside the right part: " .. p.x .. "+" .. p.w)
-                    assert(p.y >= 0 and p.y + p.h <= height, where .. "inside the window's height")
+    check("40i. the pane fits at 640x480, 1280x720 and on a phone of 1600x720, and its pictures have room", function()
+        -- The phone's numbers are the A22's: everything twice as large, and a row a finger's size, 90 pixels.
+        for _, size in ipairs({{640, 480, 1, 0}, {640, 480, 1, 44}, {1280, 720, 1, 0}, {1280, 720, 1, 44}, {1600, 720, 2, 90}}) do
+            local width, height = size[1], size[2]
+            local where = width .. "x" .. height .. ", touch " .. size[4] .. ": "
+            ui.unit, ui.touch = 1, 0
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {name = "Old", cards = {{replace = 1, art = "a.png"}}}},
+                   picture_fails = {["a.png"] = "not a picture the game can read"}})
+            press("Old")
+            open_picture()
+            texts, fills, pictures = {}, {}, {}
+            ui.unit, ui.touch = size[3], size[4]
+            draw(width, height)
+            assert(#pictures == 4, where .. "the mod's two, which fail, and the disc's two: " .. #pictures)
+            local big, small = pictures[2], pictures[4]
+            local left = width * 2 // 5 + 24 * ui.unit
+            assert(big.h >= 96 * ui.unit and small.h >= 24 * ui.unit, where .. "pictures of a size to see: " .. big.h .. ", " .. small.h)
+            local boxes = {}
+            local function box(what, x, y, w, h)
+                assert(x >= left and x + w <= width and y >= 0 and y + h <= height, where .. "inside the right part: " .. what)
+                for _, b in ipairs(boxes) do
+                    assert(x >= b.x + b.w or b.x >= x + w or y >= b.y + b.h or b.y >= y + h, where .. what .. " over " .. b.what)
                 end
-                assert(big.x + big.w <= small.x or small.x + small.w <= big.x, where .. "the pictures do not overlap")
-                local top, bottom = math.min(big.y, small.y), math.max(big.y + big.h, small.y + small.h)
-                local said = 0
-                for _, t in ipairs(texts) do
-                    if t.x >= left then
-                        said = said + 1
-                        assert(t.middle < top or t.middle > bottom, where .. "a text clear of them: " .. t.text)
-                        assert(t.x <= width and t.middle >= 0 and t.middle <= height, where .. "a text in the window: " .. t.text)
-                    end
-                end
-                assert(said >= 3, where .. "the pane's texts are there: " .. said)
+                boxes[#boxes + 1] = {what = what, x = x, y = y, w = w, h = h}
             end
+            box("the big picture", big.x, big.y, big.w, big.h)
+            box("the small picture", small.x, small.y, small.w, small.h)
+            local said = 0
+            for _, t in ipairs(texts) do
+                if t.x >= left and t.middle >= big.y then -- under the pane's first line: no tab of the bar
+                    said = said + 1
+                    box(t.text, t.x, t.middle - 8 * ui.unit, ui.text_width(t.text), 16 * ui.unit)
+                end
+            end
+            assert(said == 5, where .. "two lines for each picture, and why: " .. said)
         end
-        ui.touch = 0
+        ui.unit, ui.touch = 1, 0
     end)
 end
 picture_tests()
