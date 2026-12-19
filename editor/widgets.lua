@@ -14,6 +14,7 @@ W.__index = W
 W.colors = {
     panel = 0x23272e, button = 0x383d48, hover = 0x464c59, accent = 0x356dd0, text = 0xffffff, muted = 0x9aa3b2,
     selected = 0x2a3f60, field = 0x101216, bar = 0x5d6b82, disabled = 0x2b2f37,
+    background = 0x181b20, -- editor_window.c's
 }
 local colors = W.colors
 
@@ -26,6 +27,7 @@ function W.new(ui)
         row = row_height(ui),
         widgets = {},                           -- what the last draw put on the screen, in order
         states = {},                            -- a list's scroll, a field's caret, by id
+        waiting = {},                           -- keys and text for a field not drawn yet, in order
     }, W)
 end
 
@@ -222,7 +224,7 @@ end
 
 -- The focus moved here by a press or Tab: a number is selected whole.
 local function enter(self, g)
-    self.focus_id = g.id
+    self.focus_id, self.select = g.id, nil
     state_of(self, g.id).all = g.options.digits and state_of(self, g.id).text ~= "" or nil
 end
 
@@ -352,6 +354,11 @@ end
 
 -- What an event did (nil for nothing a screen must know), and whether the screen must be drawn again.
 function W:event(e)
+    -- Typed between a focus given to a field and the draw that puts it there: main.lua gives it back after that draw.
+    if (e.type == "text" or e.type == "key") and self.focus_id and not named(self, self.focus_id) then
+        self.waiting[#self.waiting + 1] = e
+        return nil, true
+    end
     if e.type == "down" then
         if e.button ~= 1 then return nil, false end
         return down(self, e)

@@ -16,7 +16,10 @@ local on_screen = nil   -- the card the game shows, yfm.cards.on_screen
 
 local ui = {unit = 1, touch = 0}
 function ui.text_width(text) return 8 * (utf8.len(text) or 0) end
-function ui.fill(x, y, w, h, color) fills[#fills + 1] = {x = x, y = y, w = w, h = h, color = color} end
+function ui.fill(x, y, w, h, color)
+    if x == 0 and y == 0 and w == 960 and h == 720 then texts, fills = {}, {} return end -- the whole window: nothing is left
+    fills[#fills + 1] = {x = x, y = y, w = w, h = h, color = color}
+end
 function ui.clip() end
 function ui.text(x, middle, text) texts[#texts + 1] = {x = x, middle = middle, text = text} end
 function ui.close() closed = true end
@@ -1373,6 +1376,20 @@ check("24. a locked pool offers no add, so nothing there takes the focus", funct
     press("Dark Simon")
     assert(not has("Add a card") and not has("Cancel"), "no add on a pool only shown")
     assert(focused_field() == nil, "and no focus")
+end)
+
+check("24b. what is typed before the next draw goes to the field the focus was given to, in order", function()
+    drops()
+    local add = has("Add a card")
+    for _, e in ipairs({{type = "down", x = add.x, y = add.middle, button = 1}, {type = "up", x = add.x, y = add.middle, button = 1},
+                        {type = "leave", x = 0, y = 0}, {type = "text", text = "card "}, {type = "text", text = "20"},
+                        {type = "key", key = "enter"}, {type = "text", text = "3"}, {type = "text", text = "0"},
+                        {type = "key", key = "enter"}}) do event(e) end
+    show()
+    assert(focused_field() == nil and not has("Cancel"), "the entry is done")
+    press("Save")
+    local edit = saved[1].drops[1].pow
+    assert(edit[20] == 30 and not saved[1].drops[2], "card 20 at 30, of the duelist it was typed for")
 end)
 
 for _, c in ipairs(checks) do
