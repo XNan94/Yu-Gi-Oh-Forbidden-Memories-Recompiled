@@ -200,7 +200,11 @@ function Project:read_entry(id, entry)
     end
     -- An empty one is none: the game shows the disc's.
     if is_text(entry.description) and entry.description ~= "" then card.description = entry.description end
-    self.password_own[id] = entry -- its "password", which the mod's "passwords" go over (file_shop)
+    -- Its "password", which the mod's "passwords" go over (file_shop). An entry of notes alone changes nothing of the card
+    -- (cards.c notes_only).
+    local only_notes = entry.notes ~= nil
+    for key in pairs(entry) do only_notes = only_notes and (key == "replace" or key == "notes" or key == "id") end
+    if not only_notes then self.password_own[id] = entry end
     self.changed[id] = self:differs(card, disc) or nil
 end
 

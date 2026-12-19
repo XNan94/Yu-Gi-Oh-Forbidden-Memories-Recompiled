@@ -2706,7 +2706,9 @@ int main(int argc, char **argv)
              "assert(#handed == 1 and handed[1].card == 1 and handed[1].price == nil, 'one card, its password alone')\n"
              "both(p, 1, '55555555', 50, 'a password')\n"
              "is(open(), 2, '00000002', 7, 'the others stay')\n"
-             "assert(entry('Card 3').kept == 1, 'and what the editor does not know')\n"
+             "assert(entry('Card 3').kept == 1, 'and what the editor does not know')\n",
+             argv[1]);
+    snprintf(password_script + strlen(password_script), sizeof password_script - strlen(password_script), "%s",
              "-- Back to what all gives: taken out, and an entry with nothing left goes.\n"
              "p:set(1, 'password', '11111111')\n"
              "save(p)\n"
@@ -2734,7 +2736,7 @@ int main(int argc, char **argv)
              "save(p)\n"
              "both(p, 2, '10000002', 6, 'the disc s, written')\n"
              "-- A password in the card's own entry: passwords go over it, and the disc's needs one of its own there.\n"
-             "local o = Project.new(yfm.cards, Names, 'password-own', 'Own', {name = 'Own', cards = {{replace = 11, password = '777'},\n"
+             "local o = Project.new(yfm.cards, Names, 'password-own', 'Own', {name = 'Own', cards = {{replace = 11, password = '777'}, {replace = 11, notes = 'n', id = 'x'},\n"
              "    {replace = 12, password = '888'}, {replace = 12}, {replace = 13, password = 'card number'}, {replace = 14, password = 5}},\n"
              "    passwords = {['Card 14'] = {starchips = 1}}})\n"
              "is(o, 11, '00000777', 33, 'its entry s')\n"
@@ -2753,8 +2755,7 @@ int main(int argc, char **argv)
              "local made = yfm.project.read('password-new').passwords\n"
              "assert(made['Card 7'].starchips == 123 and made['Card 7'].password == nil, 'a new mod s')\n"
              "local l = Project.new(yfm.cards, Names, 'password-mod', 'Passwords', {passwords = setmetatable({1, 2}, {})})\n"
-             "if l:password_locked() then assert(l:set(1, 'password', '12345678') == false and not l:unsaved(), 'locked') end\n",
-             argv[1]);
+             "if l:password_locked() then assert(l:set(1, 'password', '12345678') == false and not l:unsaved(), 'locked') end\n");
     L = luaL_newstate();
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
     lua_pop(L, 1);

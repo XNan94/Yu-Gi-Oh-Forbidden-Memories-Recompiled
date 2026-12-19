@@ -418,16 +418,6 @@ static void refuse_duelists(const char *what, const char *old, const ModProjectD
     JsonText_Free(&out);
 }
 
-/* A password edit of a card, with the keys it is named under. */
-static ModProjectPassword password_edit(int card, const char *const *keys, int password_set, const char *password,
-                                        int price_set, long price)
-{
-    ModProjectPassword edit = { .card = card, .keys = keys, .password_set = password_set, .password = password,
-                                .price_set = price_set, .price = price };
-    while (keys && keys[edit.key_count]) edit.key_count++;
-    return edit;
-}
-
 /* Merges `old` with some password edits and compares the text with `expected`, then merges again:
  * the second time, the file is the first save's and the same edits are the file's already, so
  * nothing more is written. */
@@ -561,7 +551,6 @@ int main(void)
                         "{\n    \"id\": \"m\",\n    \"passwords\": {\n        \"Card 1\": {\"starchips\": 5}\n    }\n}\n");
         /* A card named twice: the last entry takes it, and the earlier one loses it. The keys are the
          * file's texts, and C looks for those and no others. */
-        static const char *const twice[] = {"Card 4", NULL};
         static const char *const twice2[] = {"Card 4", NULL};
         static ModProjectPassword two_entries[] = { { 4, twice2, 1, 1, "44444444", 1, 20 } };
         check_passwords("a card named twice: the last entry changed, the earlier one loses it",

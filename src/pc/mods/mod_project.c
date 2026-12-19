@@ -967,7 +967,7 @@ static int passwords_edited(const ModProject *project)
 }
 
 /* Whether `member` is the last entry of its card in the file: the one the edits are written in. */
-static int last_password_entry(const ModProject *project, const JsonValue *table, const JsonValue *member)
+static int last_password_entry(const ModProject *project, const JsonValue *member)
 {
     const ModProjectPassword *edit = password_edit_of(project, Json_Name(member) ? Json_Name(member) : "");
     const JsonValue *each;
@@ -998,7 +998,7 @@ static int add_passwords(JsonText *out, int *first, const JsonValue *value, cons
         {
             /* An entry with nothing left is taken out: an empty object would still be an entry. */
             JsonText one = {0};
-            int wrote = add_password_entry(&one, member, edit, last_password_entry(project, value, member));
+            int wrote = add_password_entry(&one, member, edit, last_password_entry(project, member));
             if (one.failed) text.failed = 1;
             if (wrote > 0) {
                 add_comma(&text, &inner);
