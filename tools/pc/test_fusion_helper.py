@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "tmp/pc/fusion-helper-smoke"
@@ -54,6 +55,7 @@ def run(label, frame, sequence="", state=None, mode=1, mods=None, color="white")
     env.update(SDL_VIDEODRIVER=os.environ.get("SDL_VIDEODRIVER", "offscreen"),
                MEMORIES_DETERMINISTIC="1", MEMORIES_NO_AUDIO="1", MEMORIES_NO_GAMEPAD="1",
                MEMORIES_SPEED="-1", MEMORIES_SETTINGS=str(settings), MEMORIES_USER_DIR=str(folder / "user"),
+               MEMORIES_TRACE_MODS="1",  # what the code mods below log
                MEMORIES_INPUT=sequence, MEMORIES_WINDOW_SHOT=str(frame), MEMORIES_DUMP_FRAME=str(frame + 1),
                MEMORIES_SCREENSHOT_DIR=str(folder), MEMORIES_DUMP_PATH=str(folder / "game.ppm"),
                MEMORIES_SAVE_STATE=f"{frame}:{folder / 'end.state'}")
@@ -68,6 +70,48 @@ def run(label, frame, sequence="", state=None, mode=1, mods=None, color="white")
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120)
     shot = max(folder.glob("*.bmp"), key=lambda p: p.stat().st_mtime_ns)
     return memory(folder / "end.state"), panel_pixels(shot, color)
+
+
+# Code mods. "numbers" touches what a mod that only shows ATK and DEF does, and
+# tells of each fusion the game makes; "rules" lets nothing fuse, where the
+# duel, the CPU and the helper all ask (notes/fusion-helper.md).
+NUMBERS = """
+extern s32 Duel_CalcCardStats(DuelCardRecord *card);
+static void *original;
+static s32 stats(DuelCardRecord *card) { return ((s32 (*)(DuelCardRecord *))original)(card); }
+static void fused(MemoriesModEvent *event)
+{ if (event->phase == MEMORIES_AFTER && event->result) host->log(host, "fusion made %d", event->result); }
+static int start(void)
+{
+    return host->hook(host, (void *)Duel_CalcCardStats, (void *)stats, &original) &&
+        host->subscribe(host, MEMORIES_EVENT_FUSION, 0, fused);
+}
+"""
+RULES = """
+extern int CardRules_Fusion(int a, int b);
+static void *original;
+static int none(int a, int b) { (void)a; (void)b; host->log(host, "asked"); return 0; }
+static int start(void) { return host->hook(host, (void *)CardRules_Fusion, (void *)none, &original) != 0; }
+"""
+
+
+def code_mod(name, body):
+    """A folder of mods with one code mod, built for the 32-bit game."""
+    folder = OUT / f"mods-{name}" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "mod.json").write_text(json.dumps({
+        "id": name, "name": f"The {name} mod", "version": "1", "enabled": True, "min_api": 4, "library": name}))
+    (folder / f"{name}.c").write_text(
+        '#include "types.h"\n#include "game/duel_card.h"\n#include "pc/mods/modapi.h"\n'
+        "static const MemoriesModHost *host;\n" + body +
+        "int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)\n"
+        "{ host = from; mod->api = 4; return start(); }\n")
+    subprocess.run([sys.executable, str(ROOT / "tools/pc/build_mod.py"), str(folder), "--target", "i386"], check=True)
+    return folder.parent
+
+
+def logged(label, words):
+    return (OUT / label / "run.log").read_text(errors="replace").count(words)
 
 
 def main():
@@ -105,6 +149,20 @@ def main():
     summoned, pixels = run("modded-summoned", 7500, SUMMON, OUT / "modded/end.state", mods=mods)
     assert pixels == 0
     assert struct.unpack_from("<3h", summoned, 0x1A7AE4) == (723, 4200, 3100)
+
+    # A mod's code does not turn the helper off, and the helper makes no fusion of its own for it to count.
+    numbers = code_mod("numbers", NUMBERS)
+    _, pixels = run("numbers", 6640, PICKS, state, mods=numbers, color="green")
+    assert pixels > 100, "The helper is off with a code mod that changes no fusion"
+    assert logged("numbers", "fusion made") == 0, "The helper's search was told to the mod as fusions"
+    run("numbers-summoned", 7500, SUMMON, state, mods=numbers)
+    assert logged("numbers-summoned", "fusion made") >= 1, "The mod is not told of the fusion made"
+    rules = code_mod("rules", RULES)
+    on, pixels = run("rules", 6640, PICKS, state, mods=rules, color="green")
+    off, _ = run("rules-off", 6640, PICKS, state, mode=0, mods=rules)
+    assert pixels == 0 and logged("rules", "asked") > 0, "The helper does not ask a mod that hooks CardRules_Fusion"
+    assert logged("rules-off", "asked") == 0, "Something else asked, so the line above proves nothing"
+    assert on[0xFE6F8:0xFE6FC] == off[0xFE6F8:0xFE6FC], "Asking changed game RNG"
     print(f"fusion helper: live stock/modded summons, selection, visibility and unchanged RNG/cards passed; {OUT}")
 
 
