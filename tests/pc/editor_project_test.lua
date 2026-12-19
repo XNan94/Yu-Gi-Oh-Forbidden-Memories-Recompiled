@@ -441,6 +441,89 @@ do
     assert(r:member("guardian_stars") == nil and not r:unsaved(), "and back")
 end
 
+-- The card packs: what each says, its pools by a list or by weights, and its identity through a new name.
+do
+    local Packs = dofile((project_path:gsub("project%.lua$", "pack_rules.lua")))
+    local function list(...) return setmetatable({...}, {__list = true}) end
+    local function ordered(order, t) return setmetatable(t, {__order = order, __null = {}}) end
+    local function field(key) for _, f in ipairs(Packs.FIELDS) do if f.key == key then return f end end end
+    local pack = ordered({"name", "cards", "unlock"}, {name = "Legend of B.E.W.D.", cards = list("Kuriboh", 3, "Kuriboh", "mod:x"), unlock = {wins = 3}})
+    local p = project({packs = list(pack)})
+    for name, id in pairs({["  A -- b!! "] = "a-b", ["???"] = "pack", ["É9"] = "9"}) do assert(Packs.id({name = name}) == id, "the id of " .. name) end
+    assert(Packs.id(pack) == "legend-of-b-e-w-d" and Packs.problem(p, pack, 1) == nil, "its id by its name")
+    local cards, total = Packs.cards(p, pack.cards)
+    assert(#cards == 3 and cards[1].weight == 2 and cards[3].name == "mod:x" and total == 4, "a list, each time it names one")
+    Packs.set(p, 1, "name", "Dragons")
+    local now = p:member("packs")[1]
+    assert(now.id == "legend-of-b-e-w-d" and now.name == "Dragons" and now.unlock.wins == 3 and pack.name ~= "Dragons", "its identity stays")
+    Packs.set(p, 1, "name", "Dragons 2")
+    assert(p:member("packs")[1].id == "legend-of-b-e-w-d", "for good")
+    local same_slug = project({packs = list({name = "A b"})})
+    Packs.set(same_slug, 1, "name", "A-B")
+    assert(same_slug:member("packs")[1].id == nil, "a name of the same id needs none")
+    local function pool() return Packs.tiers(p, p:member("packs")[1])[1] end
+    Packs.set_card(p, 1, pool(), 5, 1)
+    assert(not getmetatable(p:member("packs")[1].cards).__order and p:member("packs")[1].cards[5] == "Tiny", "a list still")
+    Packs.set_card(p, 1, pool(), 5, 7)
+    now = p:member("packs")[1].cards
+    assert(now.Tiny == 7 and now.Kuriboh == 2 and now["3"] == 1 and now["mod:x"] == 1, "weights, each as it weighed")
+    assert(table.concat(getmetatable(now).__order, " ") == "Kuriboh 3 mod:x Tiny", "in their order")
+    Packs.set_card(p, 1, pool(), 2, 0)
+    assert(p:member("packs")[1].cards.Kuriboh == nil, "taken out")
+    local name = Packs.add_tier(p, 1)
+    now = p:member("packs")[1]
+    assert(name == "uncommon" and now.cards == nil and now.tiers.common.cards.Tiny == 7, "its pool is the first of its tiers")
+    local tiers = Packs.tiers(p, now)
+    assert(#tiers == 2 and tiers[1].name == "common" and tiers[2].odds == 1 and #Packs.cards(p, tiers[2].cards) == 0, "and a new one after it")
+    Packs.set_tier(p, 1, tiers[2], "odds", 0)
+    Packs.set_card(p, 1, tiers[2], 1, 1)
+    assert(p:member("packs")[1].tiers.uncommon.odds == 0 and #p:member("packs")[1].tiers.uncommon.cards == 1, "its odds and a card")
+    Packs.remove_tier(p, 1, tiers[1])
+    assert(#Packs.tiers(p, p:member("packs")[1]) == 1, "one taken away")
+    local guarded = project({packs = list({name = "G", tiers = {rare = {cards = list(1)}}, pity = {rare = 5}})})
+    Packs.remove_tier(guarded, 1, Packs.tiers(guarded, guarded:member("packs")[1])[1])
+    assert(not guarded:unsaved(), "not one the pack counts on")
+    local value, own = Packs.get({cost = {starchips = 7}, price = 9}, field("price"))
+    assert(value == 7 and own, "the cost is the price")
+    local c = project({packs = list({name = "C", cost = {starchips = 7, cards = {["1"] = 1}}, cards = list(1)})})
+    Packs.set(c, 1, "price", 20)
+    assert(c:member("packs")[1].cost.starchips == 20 and c:member("packs")[1].cost.cards["1"] == 1 and c:member("packs")[1].price == nil, "set where it is")
+    assert(Packs.get({password = "1"}, field("listed")) == false and Packs.get({}, field("listed")) == true, "listed, or by its password")
+    for why, odd in pairs({id = {id = "a b", cards = list(1)}, both = {name = "B", cards = list(1), tiers = {}}, none = {name = "N"},
+                           price = {name = "P", price = -1, cards = list(1)}, slots = {name = "S", cards = list(1), count = 5, slots = list("a")},
+                           number = 5, list = list(1), heavy = {name = "H", cards = {["1"] = 1000000, ["2"] = 1}}}) do
+        assert(Packs.problem(p, odd, 1), "left out: " .. why)
+    end
+    local bare = project({packs = list({cards = 5}, {tiers = {a = 5}})})
+    Packs.set(bare, 1, "name", "Now")
+    assert(bare:member("packs")[1].id == "pack", "one with no name has an id to keep")
+    Packs.set_card(bare, 1, Packs.tiers(bare, bare:member("packs")[1])[1], 2, 1)
+    assert(bare:member("packs")[1].cards[1] == "Kuriboh", "a pool that was none")
+    Packs.set_tier(bare, 2, Packs.tiers(bare, bare:member("packs")[2])[1], "odds", 4)
+    Packs.set_card(bare, 2, Packs.tiers(bare, bare:member("packs")[2])[1], 2, 1)
+    assert(bare:member("packs")[2].tiers.a.odds == 4 and bare:member("packs")[2].tiers.a.cards[1] == "Kuriboh", "a tier that was none")
+    local two = project({packs = list({name = "One", cards = list(1)}, {name = "one!", cards = list(1)})})
+    assert(Packs.problem(two, two:member("packs")[2], 2):find("Another") and not Packs.problem(two, two:member("packs")[1], 1), "the second of one id")
+    two = project({packs = list({name = "One"}, {name = "one!", cards = list(1)})})
+    assert(Packs.problem(two, two:member("packs")[1], 1) and not Packs.problem(two, two:member("packs")[2], 2), "one left out takes no id")
+    for why, odd in pairs({weight = {cards = {["1"] = -1}}, pool = {cards = 5}, tier = {tiers = {a = 5}}, odds = {tiers = {a = {odds = -1, cards = list(1)}}},
+                           sum = {tiers = {a = {odds = 1000000, cards = list(1)}, b = {}}}, never = {tiers = {a = {odds = 0, cards = list(1)}}},
+                           few = {cards = list(1, 2, 2), count = 3, duplicates = "unique_in_pack"}, empty = {cards = list(1), slots = list()},
+                           both_prices = {cards = list(1), price = "x", cost = {starchips = 5}},
+                           slot = {cards = list(1), slots = list("rare")}, mix = {cards = list(1), slots = list({tiers = {rare = 1}})},
+                           nothing = {cards = list(1), slots = list({cards = list()})}}) do
+        assert(Packs.problem(p, odd, 1), "left out: " .. why)
+    end
+    assert(not Packs.problem(p, {tiers = {a = {odds = 0, cards = list(1)}}, slots = list("a", {card = 1})}, 1), "by its slots")
+    assert(not Packs.problem(p, {cards = list(1, 2, 3), count = 3, duplicates = "unique_in_pack"}, 1), "just enough of them")
+    two = project({packs = list({name = "One", cards = list(1)}, {name = "one!", cards = list(1)})})
+    assert(Packs.add(two) == 3 and Packs.id(two:member("packs")[3]) == "pack-3", "a new one")
+    assert(Packs.add(two, 1) == 4 and Packs.id(two:member("packs")[4]) == "one-copy" and Packs.add(two, 1) == 5 and Packs.id(two:member("packs")[5]) == "one-copy-2", "copies")
+    assert(Packs.move(two, 2, -1) == 1 and two:member("packs")[1].name == "one!" and Packs.move(two, 1, -1) == 1, "moved, not past the first")
+    for _ = 1, 5 do Packs.remove(two, 1) end
+    assert(two:member("packs") == nil, "none")
+end
+
 -- The list of a monster's effects: kept as the file has it, whatever it holds, and set whole.
 do
     local odd = {{when = "summon", ["do"] = "boost", attack = 5, mine = {1, {a = true}}}, 7, "x"}

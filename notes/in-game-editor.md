@@ -43,6 +43,10 @@ each opens what the other saved.
   against the other decks; **New pool** draws a number of cards by their weights, and the game deals from the pools when
   together they draw forty and no deck is written. An entry the game would not deal says why; a card of another mod stays as
   it is (`"starter"`, `"starter_pools"`, `editor/starters.lua`).
+- **Packs**: the card packs the Password screen sells. A pack has its name, description, price, how many cards it deals, its stock
+  and password, and how it treats copies; its cards are in one pool by their weights, or in several by rarity, commonest first.
+  A new name keeps the pack's id, by which a save counts what it bought. One the game would leave out says why. Its picture,
+  slots, unlocking, guarantees and sounds are kept, and not changed here (`"packs"`, `editor/pack_rules.lua`).
 - **Stars**: the Guardian Stars. **All of them** has the default bonus, whether the disc's two cycles are kept, and what happens at
   a summon. A star has its name and the bonus it gets attacking each of the others, typed for both ways at once or for one;
   **New star** makes 11 to 15, and the lists of a card's stars have them by their names. Their icons are kept, and not
@@ -380,6 +384,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | `editor/project.lua` | one mod being edited: the disc's cards with its changes over them |
 | `editor/effects.lua`, `editor/monster_effects.lua` | a monster's effects: the panes, and the rules they follow |
 | `editor/starter.lua`, `editor/starters.lua` | the starter decks and pools: the screen, and their rules |
+| `editor/packs.lua`, `editor/pack_rules.lua` | the card packs: the screen, and their rules |
 | `editor/stars.lua`, `editor/star_rules.lua` | the Guardian Stars: the screen, and their rules |
 | `editor/values.lua`, `editor/numbers.lua` | the game's numbers: the screen, and where each is in `mod.json` |
 | `editor/widgets.lua` | buttons, lists and text fields |
