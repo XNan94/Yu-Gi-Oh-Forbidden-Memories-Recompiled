@@ -352,6 +352,53 @@ test("another row finishes the field first, but not a search", function()
     assert(u)
 end)
 
+-- A search (keeps) over a list, and a number field: the shape the Drops screen's add has.
+local function picker(u, w, values)
+    u.calls = {}
+    w:begin()
+    w:field("search", 10, 10, 200, values.search or "", {max = 30, keeps = true})
+    w:list("found", 10, 60, 200, 84, #values.found, function(i) return "card " .. values.found[i] end,
+           #values.found > 0 and 1 or nil)
+    w:field("weight", 10, 160, 200, values.weight or "", {digits = true, max = 5})
+    w:finish()
+end
+
+test("a focus given by focus() selects a number, as a press does, touch or not", function()
+    for _, touch in ipairs({0, 44}) do
+        local u, values = make_ui(1, touch), {found = {20}, weight = "300"}
+        local w = W.new(u)
+        picker(u, w, values)
+        w:focus("weight", true)
+        picker(u, w, values)
+        assert(w:focused() == "weight")
+        local action = w:event({type = "text", text = "7"})
+        assert(action and action.kind == "change" and action.text == "7",
+               touch .. ": typing replaces the whole number: " .. tostring(action and action.text))
+    end
+end)
+
+test("a focus given by focus() does not select a text", function()
+    local u, values = make_ui(), {found = {20}, search = "ku"}
+    local w = W.new(u)
+    picker(u, w, values)
+    w:focus("search")
+    picker(u, w, values)
+    local action = w:event({type = "text", text = "r"})
+    assert(action and action.text == "kur", "the caret is after the text: " .. tostring(action and action.text))
+end)
+
+test("the done of the field a focus leaves is given back", function()
+    local u, values = make_ui(), {found = {}}
+    local w = W.new(u)
+    picker(u, w, values)
+    w:focus("search")
+    picker(u, w, values)
+    local action = w:focus("weight", true)
+    assert(action and action.kind == "done" and action.id == "search" and action.text == "",
+           "the done of the field left: " .. tostring(action and action.id))
+    assert(w:focused() == "weight")
+end)
+
 test("what is under a question does not answer", function()
     local u = make_ui()
     local w = W.new(u)

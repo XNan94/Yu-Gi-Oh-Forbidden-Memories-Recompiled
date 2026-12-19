@@ -20,7 +20,8 @@ each opens what the other saved.
   screen: open or name a mod to change it.").
 - **The drops**, under the Drops button: the opponents on the left, changed ones marked; on the right one of their pools
   (S/A-POW, B/C/D or S/A-TEC) as the mod makes it, its cards by weight with their chance in percent of 2048. A card's
-  weight is typed in the field, **Add a card** searches the disc's 722 for one, **Take out** removes the chosen card and
+  weight is typed in the field, **Add a card** searches the disc's 722 for one (type, Enter takes
+  the first found, then type its weight and Enter again), **Take out** removes the chosen card and
   **As on the disc** puts the pool back as the disc has it.
 - **The fusions**, under the Fusions button: the disc's fusion table with the mod's rules over it (this mod's:
   another installed mod's rules are not shown, as on Drops), as one list (card A + card B, and what it makes,

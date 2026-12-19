@@ -41,7 +41,7 @@ function W:finish()
     for id in pairs(self.states) do
         if not drawn[id] then self.states[id] = nil end
     end
-    if self.focus_id and not drawn[self.focus_id] then self.focus_id = nil end
+    if self.focus_id and not drawn[self.focus_id] then self.focus_id, self.select = nil, nil end
     if self.keys_list and not drawn[self.keys_list] then self.keys_list = nil end
 end
 
@@ -181,6 +181,10 @@ function W:field(id, x, y, width, text, options)
     if state.text ~= text then -- the screen's value, not what was typed here
         state.text, state.caret, state.all = text, #text + 1, nil
     end
+    if self.select and self.focus_id == id then -- a focus given by W:focus: a number selected whole
+        state.all = options and options.digits and text ~= "" or nil
+        self.select = nil
+    end
     local focused = self.focus_id == id
     local caret = ui.text_width(text:sub(1, state.caret - 1))
     local room = width - 2 * pad
@@ -207,9 +211,10 @@ end
 function W:focused() return self.focus_id end
 
 -- Gives a field the focus (nil: none has it). The one that had it is done: its action.
-function W:focus(id)
+-- A field not drawn yet (the next frame's) takes it then; `select` selects its number whole, as a press does.
+function W:focus(id, select)
     local old = self.focus_id
-    self.focus_id = id
+    self.focus_id, self.select = id, select
     if old and old ~= id and self.states[old] then
         return {id = old, kind = "done", text = self.states[old].text}
     end
