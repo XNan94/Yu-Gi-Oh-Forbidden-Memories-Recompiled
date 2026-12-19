@@ -822,7 +822,7 @@ if(BUILD_TESTING)
     # The editor's Save end to end: its Lua project through the real C writer (editor_data.c, mod_project.c).
     add_executable(memories_editor_save_test tests/pc/editor_save_test.c src/pc/platform/editor_data.c
         src/pc/mods/mod_project.c src/pc/mods/json_write.c src/pc/mods/json.c src/pc/platform/paths.c
-        src/pc/cards/disc_fusions.c src/pc/cards/disc_equips.c src/pc/cards/disc_rituals.c
+        src/pc/cards/disc_fusions.c src/pc/cards/disc_equips.c src/pc/cards/disc_rituals.c src/pc/cards/disc_map.c
         ${MEMORIES_LUA_LIBRARY})
     target_include_directories(memories_editor_save_test PRIVATE src)
     target_compile_definitions(memories_editor_save_test PRIVATE _POSIX_C_SOURCE=200809L)
@@ -842,7 +842,7 @@ if(BUILD_TESTING)
     # edited, saved through the real writer, read back) on the same stand-in game.
     add_executable(memories_editor_pools_save_test tests/pc/editor_pools_save_test.c src/pc/platform/editor_data.c
         src/pc/mods/mod_project.c src/pc/mods/json_write.c src/pc/mods/json.c src/pc/platform/paths.c
-        src/pc/cards/disc_fusions.c src/pc/cards/disc_equips.c src/pc/cards/disc_rituals.c
+        src/pc/cards/disc_fusions.c src/pc/cards/disc_equips.c src/pc/cards/disc_rituals.c src/pc/cards/disc_map.c
         ${MEMORIES_LUA_LIBRARY})
     target_include_directories(memories_editor_pools_save_test PRIVATE src)
     target_compile_definitions(memories_editor_pools_save_test PRIVATE _POSIX_C_SOURCE=200809L)
@@ -974,6 +974,13 @@ if(BUILD_TESTING)
         target_link_options(memories_ai_guard_test PRIVATE -Wl,--gc-sections)
     endif()
     add_test(NAME pc_ai_guard COMMAND memories_ai_guard_test)
+    # The disc's campaign map (src/pc/cards/disc_map.c), read from fixture bytes.
+    add_executable(memories_disc_map_test tests/pc/disc_map_test.c src/pc/cards/disc_map.c)
+    target_include_directories(memories_disc_map_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_disc_map_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_disc_map COMMAND memories_disc_map_test)
     # The disc's ritual table (src/pc/cards/disc_rituals.c), read from fixture bytes.
     add_executable(memories_disc_rituals_test tests/pc/disc_rituals_test.c src/pc/cards/disc_rituals.c)
     target_include_directories(memories_disc_rituals_test PRIVATE src)

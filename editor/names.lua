@@ -21,5 +21,10 @@ local names = {
     attack_traps = {[681] = 500, [682] = 1000, [683] = 1500, [684] = 2000, [685] = 3000, [686] = 25500},
     equip_points = {[657] = 1000, default = 500}, -- what an equip adds on the disc: Megamorph, and every other
     equip_type = 23,  -- the type of an equip card
+    -- The campaign map's sixteen places, by their numbers: the world's ten and the town's six.
+    places = {[0] = "Metropolis", "Forest Shrine", "Desert Shrine", "King's Valley", "Sea Shrine",
+              "Shrine of Glory", "Mountain Shrine", "Forbidden Ruins", "Meadow Shrine", "Vast Shrine",
+              "Town Plaza", "Shrine", "Duel Ground / Old Duel Ground",
+              "Card Shop / Old Card Shop", "Pharaoh's Palace", "Hiding Card Shop"},
 }
 return names

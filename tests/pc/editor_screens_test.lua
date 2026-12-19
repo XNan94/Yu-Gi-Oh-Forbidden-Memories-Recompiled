@@ -2022,7 +2022,7 @@ check("45b. a window too narrow for the tabs has More for the next ones, and bac
     local seen = {}
     for page = 1, 5 do
         local here = 0
-        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Packs", "Tower", "Stars", "Values", "Mod"}) do
+        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Packs", "Tower", "Map", "Stars", "Values", "Mod"}) do
             local tab = has(title)
             if tab and tab.middle < 100 then
                 seen[title], here = true, here + 1
@@ -2037,7 +2037,7 @@ check("45b. a window too narrow for the tabs has More for the next ones, and bac
     end
     local count = 0
     for _ in pairs(seen) do count = count + 1 end
-    assert(count == 13, "each is in one of the pages: " .. count)
+    assert(count == 14, "each is in one of the pages: " .. count)
 end)
 
 check("46. starter decks and pools: made, filled, weighed, copied and removed", function()
@@ -2310,6 +2310,140 @@ check("49. the tower: a floor with its opponent, deck and reward", function()
         assert(has_part("It is no tower"), touch .. ": a tower that is a number")
         press("Name")
         press("Done")
+    end
+    ui.touch = 0
+end)
+
+check("50. the campaign map: an arrow, Confirm, the camera, and back to the disc", function()
+    local Map = dofile(folder .. "map_rules.lua")
+    local NAMES = {"Metropolis", "Forest Shrine", "Desert Shrine", "King's Valley", "Sea Shrine",
+                   "Shrine of Glory", "Mountain Shrine", "Forbidden Ruins", "Meadow Shrine", "Vast Shrine",
+                   "Town Plaza", "Shrine", "Duel Ground / Old Duel Ground", "Card Shop / Old Card Shop",
+                   "Pharaoh's Palace", "Hiding Card Shop"}
+    local function place(n)
+        local p = {gate = 0, pitch = 100, heading = n, distance = 1000, target_x = n, target_z = -n,
+                   marker_x = n, marker_y = n, confirm = 0, pad = 0, exits = {}}
+        for i = 1, Map.EXITS do
+            p.exits[i] = {condition = 0, x = 10 * i, y = 20 * i, buttons = 0x1000 * i, arrow = i - 1,
+                          destination = (n + i) % 16, steps = 10, pad = 0}
+        end
+        if n == 0 then -- Arrow 2: none on the disc
+            p.exits[2] = {condition = 0, x = 0, y = 0, buttons = 0, arrow = 0,
+                          destination = Map.NO_EXIT, steps = 0, pad = 0}
+        end
+        return p
+    end
+    local blob = {}
+    for n = 1, Map.COUNT do blob[n] = Map.pack(place(n - 1)) end
+    local disc = {before = table.concat(blob), after = table.concat(blob)}
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        cards.map = function() return disc end
+        start()
+        create_mod("My Mod 2!")
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        tab("Map")
+        -- A line below the window: the wheel brings it in sight, down or up.
+        local function wheel(x, dir) event({type = "wheel", x = x, y = 500, wheel = dir}); show() end
+        -- A row of the list opened over the lines, by the label it is under (the places' names are also on the left).
+        local function pick_under(label, name)
+            local from
+            for i, t in ipairs(texts) do if t.text == label then from = i break end end
+            assert(from, touch .. ": no line " .. label)
+            for i = from + 1, #texts do
+                if texts[i].text == name then
+                    event({type = "down", x = texts[i].x, y = texts[i].middle, button = 1})
+                    event({type = "up", x = texts[i].x, y = texts[i].middle, button = 1})
+                    show()
+                    return
+                end
+            end
+            error(touch .. ": no " .. name .. " under " .. label)
+        end
+        local function see(name)
+            for _ = 1, 20 do
+                if has(name) then return end
+                wheel(200, -1)
+            end
+        end
+        for _, name in ipairs(NAMES) do see(name) assert(has(name), touch .. ": the place named " .. name) end
+        for _ = 1, 20 do
+            if has("Metropolis") then break end
+            wheel(200, 1)
+        end
+        press("Metropolis")
+        -- Arrow 1: led elsewhere by its list, its direction, and when it is taken.
+        press("Arrow 1")
+        assert(has("Leads to") and after("Leads to") == "Forest Shrine", touch .. ": the arrow's lines, where it leads")
+        press("Leads to")
+        pick_under("Nowhere: no arrow", "Sea Shrine")
+        assert(after("Leads to") == "Sea Shrine", touch .. ": led elsewhere by the list")
+        press("Taken with")
+        assert(after("Taken with") == "Right", touch .. ": its direction, turned to Right")
+        press("When")
+        assert(has("After a flag") and has("Story flag"), touch .. ": When turned to a flag")
+        key("escape")
+        assert(has("Confirm") and not has("Leads to"), touch .. ": Escape from the arrow to the lines")
+        -- An arrow that was none, led somewhere: the disc's defaults for it.
+        press("Arrow 2")
+        assert(has("Nowhere: no arrow"), touch .. ": an arrow that is none")
+        press("Leads to")
+        pick_under("Nowhere: no arrow", "Desert Shrine")
+        assert(after("Taken with") == "Right" and after("Frames of the move") == "16",
+               touch .. ": a new arrow: Right, 16 frames")
+        key("escape")
+        -- Confirm: no "Metropolis" (0 enters the place), and it sets a place's number.
+        press("Confirm")
+        local at
+        for i, t in ipairs(texts) do if t.text == "Enters this place" then at = i break end end
+        assert(at and texts[at + 1].text == "Forest Shrine", touch .. ": Confirm's list has no Metropolis")
+        pick_under("Enters this place", "Town Plaza")
+        assert(after("Confirm") == "Goes to Town Plaza", touch .. ": Confirm's place set")
+        -- A camera number, typed with a minus.
+        press("Heading")
+        type("-12")
+        key("enter")
+        assert(after("Done") == "-12", touch .. ": a camera number with a minus")
+        press("Done")
+        assert(has("changed"), touch .. ": \"changed\" beside the place")
+        press("Save")
+        local data = saved[1].members.data
+        local file = setmetatable({data = setmetatable(data, {__list = true})}, {__order = {"data"}})
+        function file:member(name) return self[name] end
+        local back = Map.read(file, disc)
+        assert(back[1].confirm == 10 and back[1].heading == -12, touch .. ": saved, read back by Map.read")
+        assert(back[1].exits[1].destination == 4 and back[1].exits[2].steps == 16, touch .. ": its arrows too")
+        press("As on the disc")
+        assert(not has("changed"), touch .. ": \"As on the disc\" puts the place back")
+        -- Escape: from the list to the arrow, from the arrow to the lines; a place shuts what is open.
+        press("Arrow 1")
+        press("Leads to")
+        key("escape")
+        assert(has("Taken with"), touch .. ": Escape from the list to the arrow")
+        key("escape")
+        assert(has("Confirm") and not has("Taken with"), touch .. ": Escape from the arrow to the lines")
+        press("Arrow 1")
+        press("Forest Shrine")
+        assert(has("Confirm") and not has("Leads to"), touch .. ": another place shuts what is open")
+        -- The story flag typed: the flag's line opens the number field.
+        press("Arrow 1")
+        assert(after("When") == "Always" and not has("Story flag"), touch .. ": no flag to type while it is always open")
+        press("When")
+        press("When")
+        assert(after("When") == "Before a flag", touch .. ": Always, after a flag, before it")
+        press("Story flag")
+        type("84")
+        key("enter")
+        assert(after("Done") == "84", touch .. ": the story flag typed")
+        press("Done")
+        key("escape")
+        assert(after("Arrow 1") == "Up, to Desert Shrine, before flag 84", touch .. ": the arrow in a few words")
+        -- No map on the disc to read: the tab says so.
+        cards.map = nil
+        start()
+        create_mod("No Map")
+        tab("Map")
+        assert(has("The disc's map cannot be read"), touch .. ": no yfm.cards.map, said")
     end
     ui.touch = 0
 end)

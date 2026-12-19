@@ -644,6 +644,118 @@ do
     assert(floor_warned({duelist = 1, deck = list(table.unpack(short))}), "a deck of 39")
 end
 
+-- The map: the disc's two tables, the "data" patches over them, and what the game would stumble on.
+do
+    local function list(...) return setmetatable({...}, {__list = true}) end
+    local function ordered(order, t) return setmetatable(t, {__order = order}) end
+    local Map = dofile((project_path:gsub("project%.lua$", "map_rules.lua")))
+    local function place(n)
+        local p = {gate = 0, pitch = 100 + n, heading = n * 10, distance = 1000, target_x = -n, target_z = n,
+                   marker_x = n, marker_y = n, confirm = 0, pad = 0, exits = {}}
+        for i = 1, Map.EXITS do
+            p.exits[i] = {condition = 0, x = 10 * i, y = 20 * i, buttons = 0x1000 * i, arrow = i - 1,
+                          destination = (n + i) % 16, steps = 10, pad = 0}
+        end
+        return p
+    end
+    local blob = {} -- the disc's table: sixteen places, packed there
+    for n = 1, Map.COUNT do blob[n] = Map.pack(place(n - 1)) end
+    local disc = {before = table.concat(blob), after = table.concat(blob)}
+    assert(#disc.before == 1056 and #disc.after == 1056, "two tables of sixteen 66-byte places")
+    local function new(manifest) return Project.new(game, Names, "mods/x", "x", manifest) end
+    local WA = "\\DATA\\WA_MRG.MRG;1"
+    local START = Map.table_offset(8153)
+    local read = Map.read(new(), disc)
+    assert(Map.pack(read[3]) == Map.pack(place(2)), "no \"data\": the disc's own places")
+    -- A camera number: one entry of "data", a run for each package, read back the same.
+    local p = new()
+    Map.set(p, disc, 3, "heading", 1234)
+    local data = p:member("data")
+    assert(#data == 1 and data[1].file == WA and #data[1].patch == 2, "one entry of \"data\", a run for both packages")
+    assert(Map.runs(disc.before, blob[1]:sub(1, 0) .. table.concat((function()
+        local out = {}
+        for n = 1, Map.COUNT do out[n] = n == 3 and Map.pack((function()
+            local q = place(2) q.heading = 1234 return q end)()) or blob[n] end
+        return out
+    end)()), START)[1].at == data[1].patch[1].at, "the first run where the heading is")
+    local again = Map.read(p, disc)
+    assert(again[3].heading == 1234 and again[4].heading == place(3).heading, "read back: the heading, and no other place")
+    -- The disc's own number again: nothing left in "data".
+    Map.set(p, disc, 3, "heading", place(2).heading)
+    assert(p:member("data") == nil, "the disc's number: no \"data\"")
+    -- A run of another file, a run over a table's edge, a "replace" and an entry with a key of its own stay as they are.
+    local odd = ordered({"file", "patch", "note"}, {file = "\\SLUS_014.11;1", patch = list(ordered({"at", "bytes"}, {at = "0x10", bytes = "00"}))})
+    local edge = ordered({"file", "patch"}, {file = WA, patch = list(ordered({"at", "bytes"}, {at = string.format("0x%X", START + 1054), bytes = "01 02 03 04"}))})
+    local keyed = ordered({"file", "patch", "setting"}, {file = WA, patch = list(), setting = "map"})
+    local whole = ordered({"file", "replace"}, {file = WA, replace = "wa.bin"})
+    local p2 = new({data = list(odd, edge, whole, keyed)})
+    local places = Map.read(p2, disc)
+    assert(Map.pack(places[1]) == blob[1], "the odd runs change no place")
+    local kept = select(3, Map.read(p2, disc))
+    assert(kept[1] == odd and kept[2] == edge and kept[3] == whole, "kept as written, in their place")
+    assert(kept[4].setting == "map" and #kept[4].patch == 0, "an entry with its own key keeps it, its empty patch")
+    assert(p2:member("data")[2] == edge, "and the file's own table is not changed")
+    Map.set(p2, disc, 3, "heading", 1234)
+    assert(p2:member("data")[1] == odd and p2:member("data")[2] == edge, "a change keeps them in their place")
+    -- set_exit, and a reset that keeps another place's change.
+    local p3 = new()
+    Map.set_exit(p3, disc, 1, 2, "destination", 7)
+    assert(Map.read(p3, disc)[1].exits[2].destination == 7, "set_exit: the arrow's number")
+    Map.set(p3, disc, 5, "pitch", 5)
+    Map.reset(p3, disc, 5)
+    assert(Map.read(p3, disc)[1].exits[2].destination == 7 and not Map.changed(p3, disc, 5), "a reset place is the disc's, the other stays")
+    assert(Map.changed(p3, disc, 1) and not Map.changed(p3, disc, 2), "changed: one place, not another")
+    -- Conditions.
+    for _, case in ipairs({{0, "always", 0}, {84, "set", 84}, {0x8000 + 84, "clear", 84}}) do
+        local kind, flag = Map.condition(case[1])
+        assert(kind == case[2] and flag == case[3] and Map.condition_value(kind, flag) == case[1],
+               "condition " .. case[1] .. ": " .. kind .. " " .. flag)
+    end
+    -- Problems: a place changed, then what the game would stumble on.
+    local function hurt(n, change)
+        local q = new()
+        local e = place(n) e = change(e) or e
+        Map.set(q, disc, n + 1, "gate", e.gate)
+        Map.put(q, disc, (function() local all = Map.read(q, disc) all[n + 1] = e return all end)())
+        return Map.problems(q, disc, n + 1)
+    end
+    local function told(n, change)
+        local out = {}
+        for _, each in ipairs(hurt(n, change)) do out[#out + 1] = each.text end
+        return table.concat(out, " | ")
+    end
+    local function first(n, change) local e = place(n) change(e) return e end
+    assert(told(0, function(e) e.exits[1].steps = 0 return e end):find("0 frames"), "an arrow with 0 steps")
+    assert(told(0, function(e) e.exits[1].destination = 17 return e end):find("leads to 17"), "an arrow to 17")
+    assert(told(0, function(e) e.exits[1].destination = 0 return e end):find("back to this place"), "an arrow to its own place")
+    assert(told(0, function(e) e.exits[2].buttons = 0 return e end):find("never taken"), "an arrow with no direction")
+    assert(told(0, function(e)
+        e.exits[1].destination = 5 e.exits[1].buttons = 0x1000 e.exits[2].destination = 6 e.exits[2].buttons = 0x1000
+        return e
+    end):find("never taken while arrow 1"), "an arrow behind another")
+    assert(told(10, function(e) e.marker_x = 400 return e end):find("marker at 400"), "a town marker off the screen")
+    assert(#Map.problems(new(), disc, 3) == 0, "the disc's own place: no problem")
+    -- Unreachable: no way out of another place leads there.
+    local all = Map.read(new(), disc)
+    assert(#Map.unreachable(all) == 0, "every place of this disc can be reached")
+    -- Place 5 has an arrow of 1, 2, 3 and 4 to it: with the last of them gone it is told, though it is the disc's own itself.
+    local cut = new()
+    for n = 1, 3 do Map.set_exit(cut, disc, n + 1, 5 - n, "destination", Map.NO_EXIT) end
+    assert(#Map.problems(cut, disc, 6) == 0, "an arrow still leads there")
+    Map.set_exit(cut, disc, 5, 1, "destination", Map.NO_EXIT)
+    local said = Map.problems(cut, disc, 6)
+    assert(#said == 1 and said[1].text:find("leads here any more") and not Map.changed(cut, disc, 6), "a place cut off")
+    assert(#Map.problems(cut, disc, 7) == 0, "and no other")
+    for n = 1, Map.COUNT do
+        for _, e in ipairs(all[n].exits) do e.destination = Map.NO_EXIT end
+        all[n].confirm = 0
+    end
+    all[1].exits[1].destination = 4
+    local none = Map.unreachable(all)
+    local seen = {} for _, n in ipairs(none) do seen[n] = true end
+    assert(not seen[4] and seen[5], "unreachable: what an arrow leads to is not in it")
+end
+
 
 -- The list of a monster's effects: kept as the file has it, whatever it holds, and set whole.
 do
