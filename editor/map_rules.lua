@@ -263,13 +263,40 @@ function Map.changed(project, disc, index, places)
     return places[index] ~= nil and not same(places[index], places_of(disc.before)[index])
 end
 
+-- The places no way out of another place leads to (the story may still put the player there).
+function Map.unreachable(places)
+    local reached, out = {}, {}
+    for index = 1, Map.COUNT do
+        local place = places[index]
+        if place then
+            for _, e in ipairs(place.exits) do
+                if e.destination < Map.COUNT and e.destination ~= index - 1 then
+                    reached[e.destination] = true
+                end
+            end
+            local to = place.confirm
+            if to > 0 and to < Map.COUNT and to ~= index - 1 then reached[to] = true end
+            if index - 1 >= Map.TOWN_FIRST then reached[0] = true end
+        end
+    end
+    for i = 0, Map.COUNT - 1 do if not reached[i] then out[#out + 1] = i end end
+    return out
+end
+
 -- What the game makes of a place, or nil: a list of {level =, text =}. The same cases and levels as the Python's
 -- check, for one place.
 function Map.problems(project, disc, index, places)
     places = places or (Map.read(project, disc))
     local place, out = places[index], {}
-    if not place or same(place, places_of(disc.before)[index]) then return out end
+    if not place then return out end
     local function add(level, text) out[#out + 1] = {level = level, text = text} end
+    -- One the changes cut off, itself changed or not.
+    local own = places_of(disc.before)
+    local function cut_off(all) for _, n in ipairs(Map.unreachable(all)) do if n == index - 1 then return true end end end
+    if cut_off(places) and not cut_off(own) then
+        add("warning", "no arrow, Confirm or Cancel of another place leads here any more")
+    end
+    if same(place, own[index]) then return out end
     if place.confirm >= Map.COUNT then
         add("error", string.format("Confirm leads to %d: there are only places 0-15", place.confirm))
     end
@@ -320,23 +347,4 @@ function Map.problems(project, disc, index, places)
     return out
 end
 
--- The places no way out of another place leads to (the story may still put the player there).
-function Map.unreachable(places)
-    local reached, out = {}, {}
-    for index = 1, Map.COUNT do
-        local place = places[index]
-        if place then
-            for _, e in ipairs(place.exits) do
-                if e.destination < Map.COUNT and e.destination ~= index - 1 then
-                    reached[e.destination] = true
-                end
-            end
-            local to = place.confirm
-            if to > 0 and to < Map.COUNT and to ~= index - 1 then reached[to] = true end
-            if index - 1 >= Map.TOWN_FIRST then reached[0] = true end
-        end
-    end
-    for i = 0, Map.COUNT - 1 do if not reached[i] then out[#out + 1] = i end end
-    return out
-end
 return Map

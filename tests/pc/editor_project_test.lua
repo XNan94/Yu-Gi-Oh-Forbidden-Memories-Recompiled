@@ -737,8 +737,15 @@ do
     assert(#Map.problems(new(), disc, 3) == 0, "the disc's own place: no problem")
     -- Unreachable: no way out of another place leads there.
     local all = Map.read(new(), disc)
-    local left = Map.unreachable(all)
-    assert(#left == 0 or #left > 0, "unreachable gives a list")
+    assert(#Map.unreachable(all) == 0, "every place of this disc can be reached")
+    -- Place 5 has an arrow of 1, 2, 3 and 4 to it: with the last of them gone it is told, though it is the disc's own itself.
+    local cut = new()
+    for n = 1, 3 do Map.set_exit(cut, disc, n + 1, 5 - n, "destination", Map.NO_EXIT) end
+    assert(#Map.problems(cut, disc, 6) == 0, "an arrow still leads there")
+    Map.set_exit(cut, disc, 5, 1, "destination", Map.NO_EXIT)
+    local said = Map.problems(cut, disc, 6)
+    assert(#said == 1 and said[1].text:find("leads here any more") and not Map.changed(cut, disc, 6), "a place cut off")
+    assert(#Map.problems(cut, disc, 7) == 0, "and no other")
     for n = 1, Map.COUNT do
         for _, e in ipairs(all[n].exits) do e.destination = Map.NO_EXIT end
         all[n].confirm = 0
