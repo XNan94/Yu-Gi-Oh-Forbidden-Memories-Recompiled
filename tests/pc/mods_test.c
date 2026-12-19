@@ -128,7 +128,8 @@ static int find(const char *id)
     return -1;
 }
 
-static void preview_probe(MemoriesModEvent *event) { (void)event; }
+static int heard[2];
+static void preview_probe(MemoriesModEvent *event) { heard[event->phase == MEMORIES_AFTER]++; }
 
 /* MEMORIES_EVENT_DAMAGE, as a mod's code reads it: a is the side, b the
  * damage, c the kind and result the life points left (mods.h). */
@@ -457,10 +458,42 @@ int main(void)
     assert(!Mods_DiscSector(CARD_LBA - 1, sector));
     assert(!Mods_DiscSector(CARD_LBA + 3, sector)); /* past both mods' reach */
 
-    /* A speculative helper can detect code rules without dispatching them. */
+    /* The fusion helper sees that a mod has code for the rules. */
     assert(!Mods_HasSubscribers(MEMORIES_EVENT_FUSION));
     int preview_token = Mods_Subscribe(patcher, MEMORIES_EVENT_FUSION, 0, preview_probe);
     assert(preview_token && Mods_HasSubscribers(MEMORIES_EVENT_FUSION));
+    {
+        /* While the helper asks, a mod answers and is told of no fusion;
+         * every other event is told as always. */
+        MemoriesModEvent before = {MEMORIES_EVENT_FUSION, MEMORIES_BEFORE, 1, 2, 0, 0, 0}, after = before, other;
+        int damage = Mods_Subscribe(patcher, MEMORIES_EVENT_DAMAGE, 0, preview_probe);
+        after.phase = MEMORIES_AFTER;
+        other = after;
+        other.type = MEMORIES_EVENT_DAMAGE;
+        unsigned events = Mods_EventsGeneration();
+        int equip = Mods_Subscribe(patcher, MEMORIES_EVENT_EQUIP, 0, preview_probe);
+        assert(Mods_EventsGeneration() != events);
+        Mods_Asking(1);
+        other.type = MEMORIES_EVENT_EQUIP;
+        Mods_Dispatch(&other);
+        assert(heard[1] == 0);
+        other.type = MEMORIES_EVENT_DAMAGE;
+        Mods_Dispatch(&before); Mods_Dispatch(&after);
+        assert(heard[0] == 1 && heard[1] == 0);
+        Mods_Dispatch(&other);
+        assert(heard[1] == 1);
+        Mods_Asking(0);
+        Mods_Dispatch(&after);
+        assert(heard[1] == 2);
+        events = Mods_EventsGeneration();
+        Mods_Unsubscribe(patcher, damage);
+        Mods_Unsubscribe(patcher, equip);
+        assert(Mods_EventsGeneration() != events);
+        events = Mods_EventsGeneration();
+        other.type = MEMORIES_EVENT_SETTINGS; /* an option changed in the Mods window */
+        Mods_Dispatch(&other);
+        assert(Mods_EventsGeneration() != events);
+    }
     Mods_Unsubscribe(patcher, preview_token);
     assert(!Mods_HasSubscribers(MEMORIES_EVENT_FUSION));
     preview_token = Mods_Subscribe(patcher, MEMORIES_EVENT_FUSION, 0, preview_probe);

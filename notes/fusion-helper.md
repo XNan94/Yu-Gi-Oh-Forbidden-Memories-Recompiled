@@ -61,25 +61,31 @@ each) and a monster:
 - with both: about 145.
 With the helper off the hand ran at about 105 frames a second.
 
-Previewing must not emit gameplay events, consume random numbers or modify
-the duel. If an applied code mod subscribes to fusion/equip events or hooks
-`Duel_CheckFusion`, `Duel_CheckEquip`, `DuelScene_UpdateCardPlacement` or
-`Duel_CalcCardStats`, the helper still shows what the game's and the mods'
-tables give, and adds whose code may change it: **Twin-headed Thunder Dragon
-ATK 2800 DEF 2100 (Some Mod may change it)**, or after **No fusions in hand**.
-Such code is in no table: it can only be asked, and the helper does not do
-that yet. Up to v0.3.1-preview.4 the helper turned itself off instead, for a
-mod that only showed numbers too. Data/table/card mods need no extra
-integration, and bring no such note.
+Looking at the hand must not change the duel. With no code mod on the rules
+the search reads the tables and no mod is asked. When one subscribes to the
+`FUSION` or `EQUIP` event, or hooks `Duel_CheckFusion` or `Duel_CheckEquip`,
+the search asks these two functions, as the duel does when a card is placed,
+so the helper shows what that mod makes or forbids. A hook on
+`CardRules_Fusion` or `CardRules_Equip`, where both ways lead, is asked too.
+The CPU's search (`ai_script.c`) and AI Hard Mode's ask them the same way.
+While the helper asks:
 
-A code mod that changes what fuses or equips and wants the helper to show it
-exactly hooks `CardRules_Fusion(a, b)` (the card made, or 0) or
-`CardRules_Equip(equip, monster)` (the monster, or 0) instead. Only these are
-asked by the duel, the CPU and the helper alike. The helper asks them many
-times for one hand, so the replacement must only answer: no counting, no
-change of the duel. Its answers are kept until the hand, the picks, the
-field or the mods' hooks change, and the random numbers it draws while the
-helper asks are put back.
+- an event's "before" callbacks answer and its "after" ones are not called
+  (`Mods_Asking`): nothing was fused;
+- the random numbers an answer draws, the game's and the mods' own, are put
+  back.
+
+What it cannot put back is a mod's own memory. **A mod must only answer in a
+"before" callback or such a hook, and count in "after"**: the CPU's search asks
+hundreds of times for one hand. The answers are kept until the hand, the
+picks, the field, or the mods' hooks, subscriptions or options change.
+
+A hook on `DuelScene_UpdateCardPlacement` or `Duel_CalcCardStats` is no
+question the helper can ask. With one it shows its answer and adds whose code
+may change it: **Twin-headed Thunder Dragon ATK 2800 DEF 2100 (Some Mod may
+change it)**, or after **No fusions in hand**. Up to v0.3.1-preview.4 the
+helper turned itself off for any of these. Data/table/card mods need no extra
+integration.
 
 This ports the in-duel assistant concept and pick-order behaviour from the
 static recomp's `psx_fusion_assist.c` / `psx_fusion_overlay.c`. The standalone
