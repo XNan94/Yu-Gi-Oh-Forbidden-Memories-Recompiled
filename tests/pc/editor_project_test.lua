@@ -375,6 +375,72 @@ do
     for _, odd in ipairs({"x", 5, true}) do assert(#Starters.list(project({starter_pools = odd}), "pool") == 0, "no list") end
 end
 
+-- The Guardian Stars: the bonus of each pair as stars.c works it out, and what a change writes.
+do
+    local Stars = dofile((project_path:gsub("project%.lua$", "star_rules.lua")))
+    local function list(...) return setmetatable({...}, {__list = true}) end
+    local function gets(section, a, d, bonus, what)
+        local got = Stars.bonus(project({guardian_stars = section}), a, d)
+        assert(got == bonus, what .. ": " .. got)
+    end
+    local MARS, JUPITER, NEPTUNE, MERCURY, SUN, VENUS = 1, 2, 6, 7, 8, 10
+    gets(nil, MARS, JUPITER, 500, "the next of its cycle")
+    gets(nil, JUPITER, MARS, -500, "and back")
+    gets(nil, NEPTUNE, MARS, 500, "round the first cycle")
+    gets(nil, VENUS, MERCURY, 500, "round the second")
+    gets(nil, MARS, 3, 0, "not two on")
+    gets(nil, MARS, MERCURY, 0, "nor across")
+    for other = 1, 15 do gets(nil, 11, other, 0, "a new one is neutral") gets(nil, other, 13, 0, "both ways") end
+    gets({default_bonus = 300}, MARS, JUPITER, 300, "another default")
+    gets({default_bonus = 40000}, MARS, JUPITER, 500, "one past the most")
+    gets({replace = true}, MARS, JUPITER, 0, "no cycles")
+    local fire = {id = 11, name = {fr = "Feu", ["en-us"] = "Fire"}, beats = list("Grass", SUN)}
+    local stars = list(fire, {id = 12, name = "Grass"}, {id = 1, name = "Ares"})
+    gets({stars = stars}, 11, 12, 500, "beats, by a name further down")
+    gets({stars = stars}, 12, 11, -500, "and the opposite")
+    gets({stars = stars, default_bonus = 700}, SUN, 11, -700, "by the default")
+    gets({stars = stars, matchups = list({attacker = "feu", defender = "Ares", bonus = 1000, mirror = true})}, 11, 1, 1000, "by any name")
+    gets({stars = stars, matchups = list({attacker = "feu", defender = "Mars", bonus = 1000, mirror = true})}, 1, 11, -1000, "the mirror")
+    gets({stars = list({id = 11, name = "Mars"}), matchups = list({attacker = "Mars", defender = 3, bonus = 7})}, 1, 3, 7, "the disc's name first")
+    gets({stars = list({id = 11, name = "Old"}, {id = 11, name = "New"}), matchups = list({attacker = "Old", defender = 3, bonus = 7})}, 11, 3, 0,
+         "a later name takes the earlier one's place")
+    gets({matchups = list({attacker = "1", defender = " 3", bonus = 7, mirror = 1})}, 3, 1, -7, "a number as text, and 1 for true")
+    gets({matchups = list({attacker = 1, defender = 3}, {attacker = 1, defender = 3, bonus = "x"})}, 1, 3, 500, "no bonus is the default")
+    gets({stars = list({id = 9, beats = list(2)}, {id = 2, beats = list(9)})}, 2, 9, 500, "of two that beat each other, the later in the list")
+    gets({stars = list({id = 1, beats = list(1)})}, 1, 1, -500, "one that beats itself, as the game reads it")
+    for _, odd in ipairs({"x", 5, list(1), {stars = 5, matchups = "x"}, {stars = list(1, {id = "x"})}}) do gets(odd, MARS, JUPITER, 500, "odd") end
+    local p = project({guardian_stars = {stars = stars, mine = 1}})
+    assert(Stars.name(p, 11) == "Fire" and Stars.name(p, 1) == "Ares" and Stars.name(p, 2) == "Jupiter", "names")
+    local names = Stars.names(p)
+    assert(#names == 12 and names[11] == "Fire" and names[0] == "None", "for the lists")
+    Stars.set_bonus(p, 11, 1, 900)
+    local section = p:member("guardian_stars")
+    assert(#section.matchups == 1 and section.matchups[1].bonus == 900 and section.mine == 1, "a matchup of its own")
+    Stars.set_bonus(p, 11, 1, 800)
+    assert(#p:member("guardian_stars").matchups == 1 and Stars.bonus(p, 11, 1) == 800 and Stars.bonus(p, 1, 11) == 0, "changed, one way")
+    Stars.set_bonus(p, 11, 1, 0)
+    assert(p:member("guardian_stars").matchups == nil and not p:unsaved(), "what the rest gives needs none")
+    local q = project({guardian_stars = {matchups = list({attacker = 1, defender = 3, bonus = 5, mirror = true, note = "n"})}})
+    Stars.set_bonus(q, 1, 3, 9)
+    assert(Stars.bonus(q, 1, 3) == 9 and Stars.bonus(q, 3, 1) == -5, "over a mirror, whose other side stays")
+    Stars.set_name(p, 11, "Flame")
+    assert(p:member("guardian_stars").stars[1].name.fr == "Feu" and Stars.name(p, 11) == "Flame" and fire.name["en-us"] == "Fire", "in its language")
+    Stars.set_name(p, 1, "Mars")
+    assert(#p:member("guardian_stars").stars == 2, "its own name back says nothing")
+    Stars.set_bonus(p, 2, 12, 50)
+    Stars.remove(p, 12)
+    section = p:member("guardian_stars")
+    assert(#section.stars == 1 and #section.stars[1].beats == 1 and section.stars[1].beats[1] == SUN and section.matchups == nil, "gone, and what named it")
+    assert(Stars.add(p) == 12 and Stars.name(p, 12) == "Star 12", "the first number free")
+    for _ = 1, 3 do Stars.add(p) end
+    assert(Stars.add(p) == nil, "fifteen at most")
+    local r = project()
+    Stars.set_default(r, 300) Stars.set_cycles(r, false) Stars.set_choice(r, 3)
+    assert(same(r:member("guardian_stars"), {default_bonus = 300, replace = true, choice = "best"}) and Stars.choice(r) == 3, "what goes for all")
+    Stars.set_default(r, 500) Stars.set_cycles(r, true) Stars.set_choice(r, 1)
+    assert(r:member("guardian_stars") == nil and not r:unsaved(), "and back")
+end
+
 -- The list of a monster's effects: kept as the file has it, whatever it holds, and set whole.
 do
     local odd = {{when = "summon", ["do"] = "boost", attack = 5, mine = {1, {a = true}}}, 7, "x"}

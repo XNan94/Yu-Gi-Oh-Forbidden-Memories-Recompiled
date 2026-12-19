@@ -27,6 +27,7 @@ local screens = {
     rituals = ui.include("rituals.lua")(app),
     duelists = ui.include("duelists.lua")(app),
     starter = ui.include("starter.lua")(app),
+    stars = ui.include("stars.lua")(app),
     values = ui.include("values.lua")(app),
     info = ui.include("info.lua")(app),
 }
@@ -36,7 +37,7 @@ local screen = "mods"
 local TABS = {{name = "cards", title = "Cards"}, {name = "drops", title = "Drops"}, {name = "decks", title = "Decks"},
               {name = "fusions", title = "Fusions"}, {name = "equips", title = "Equips"},
               {name = "rituals", title = "Rituals"}, {name = "duelists", title = "Duelists"},
-              {name = "starter", title = "Starter"}, {name = "values", title = "Values"}, {name = "info", title = "Mod"}}
+              {name = "starter", title = "Starter"}, {name = "stars", title = "Stars"}, {name = "values", title = "Values"}, {name = "info", title = "Mod"}}
 
 -- The pools the editor works with: the game's disc and names, the editor's own arithmetic (pools.lua).
 local Pools = ui.include("pools.lua")
