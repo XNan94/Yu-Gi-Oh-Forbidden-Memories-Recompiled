@@ -114,6 +114,32 @@ def logged(label, words):
     return (OUT / label / "run.log").read_text(errors="replace").count(words)
 
 
+def code_mods(opening, plain):
+    """A mod's code does not turn the helper off, and the helper makes no
+    fusion of its own for it to count. `plain`: the green pixels of the same
+    picks with no mod. Each mod plays the opening itself: a state is refused
+    with other mods than it was saved with."""
+    numbers, rules = code_mod("numbers", NUMBERS), code_mod("rules", RULES)
+    run("numbers-hand", 6560, opening, mods=numbers)
+    state = OUT / "numbers-hand/end.state"
+    _, pixels = run("numbers", 6640, PICKS, state, mods=numbers, color="green")
+    assert pixels > 100, "The helper is off with a code mod that changes no fusion"
+    assert pixels > plain, "The helper does not say whose code may change the fusion"
+    assert logged("numbers", "fusion made") == 0, "The helper's search was told to the mod as fusions"
+    summoned, _ = run("numbers-summoned", 7500, SUMMON, state, mods=numbers)
+    assert struct.unpack_from("<h", summoned, 0x1A7AE4)[0] == 531 and logged("numbers-summoned", "fusion made") >= 1, \
+        "The mod is not told of the fusion made"
+    run("rules-hand", 6560, opening, mods=rules)
+    state = OUT / "rules-hand/end.state"
+    on, pixels = run("rules", 6640, PICKS, state, mods=rules, color="green")
+    off, _ = run("rules-off", 6640, PICKS, state, mode=0, mods=rules)
+    assert pixels == 0 and logged("rules", "asked") > 0, "The helper does not ask a mod that hooks CardRules_Fusion"
+    assert logged("rules-off", "asked") == 0, "Something else asked, so the line above proves nothing"
+    assert on[0x1A7AD8:0x1A7AD8 + 30 * 28] == off[0x1A7AD8:0x1A7AD8 + 30 * 28] and any(on[0x1A7AD8:0x1A7AD8 + 30 * 28]), \
+        "Asking changed the cards, or there is no duel"
+    assert on[0xFE6F8:0xFE6FC] == off[0xFE6F8:0xFE6FC], "Asking changed game RNG"
+
+
 def main():
     opening = json.loads((ROOT / "tests/pc/smoke/duel-hand-camera.json").read_text())["input"]
     ram, pixels = run("hand", 6560, opening)
@@ -126,8 +152,8 @@ def main():
     assert on[0x1A7AD8:0x1A7AD8 + 30 * 28] == off[0x1A7AD8:0x1A7AD8 + 30 * 28], "Helper changed cards"
     selected, pixels = run("selected", 6640, PICKS.split(",6590")[0], state)
     assert pixels > 100 and selected[0xEA039] == 1, "Target not white after one right pick"
-    _, pixels = run("picked", 6640, PICKS, state, color="green")
-    assert pixels > 100, "Target not green once the picks make it"
+    _, plain = run("picked", 6640, PICKS, state, color="green")
+    assert plain > 100, "Target not green once the picks make it"
     _, pixels = run("wrong", 6660, WRONG, state, color="red")
     assert pixels > 100, "Target not red once the picks miss it"
     summoned, pixels = run("summoned", 7500, SUMMON, state)
@@ -149,20 +175,7 @@ def main():
     summoned, pixels = run("modded-summoned", 7500, SUMMON, OUT / "modded/end.state", mods=mods)
     assert pixels == 0
     assert struct.unpack_from("<3h", summoned, 0x1A7AE4) == (723, 4200, 3100)
-
-    # A mod's code does not turn the helper off, and the helper makes no fusion of its own for it to count.
-    numbers = code_mod("numbers", NUMBERS)
-    _, pixels = run("numbers", 6640, PICKS, state, mods=numbers, color="green")
-    assert pixels > 100, "The helper is off with a code mod that changes no fusion"
-    assert logged("numbers", "fusion made") == 0, "The helper's search was told to the mod as fusions"
-    run("numbers-summoned", 7500, SUMMON, state, mods=numbers)
-    assert logged("numbers-summoned", "fusion made") >= 1, "The mod is not told of the fusion made"
-    rules = code_mod("rules", RULES)
-    on, pixels = run("rules", 6640, PICKS, state, mods=rules, color="green")
-    off, _ = run("rules-off", 6640, PICKS, state, mode=0, mods=rules)
-    assert pixels == 0 and logged("rules", "asked") > 0, "The helper does not ask a mod that hooks CardRules_Fusion"
-    assert logged("rules-off", "asked") == 0, "Something else asked, so the line above proves nothing"
-    assert on[0xFE6F8:0xFE6FC] == off[0xFE6F8:0xFE6FC], "Asking changed game RNG"
+    code_mods(opening, plain)
     print(f"fusion helper: live stock/modded summons, selection, visibility and unchanged RNG/cards passed; {OUT}")
 
 
