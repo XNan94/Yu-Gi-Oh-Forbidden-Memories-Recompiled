@@ -116,7 +116,7 @@ end
 local INFO = {"author", "version", "description"} -- a mod's own texts, beside its name
 
 function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is the folder's, or mod.json's "id"
-    local self = setmetatable({game = game, names = names, folder = folder, name = name, touched = {}, written = {}, entries = {},
+    local self = setmetatable({game = game, names = names, folder = folder, name = name, file_name = name, touched = {}, written = {}, entries = {},
                                changed = {}, disc_cards = {}, by_name = nil, is_new = manifest == nil,
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
@@ -290,7 +290,7 @@ end
 function Project:set_about(key, text)
     if key == "name" then
         if not is_text(text) then return end
-        self.info_edits.name = not self.is_new and text ~= self.file_name and text or nil
+        self.info_edits.name = text ~= self.file_name and text or nil
         self.name = text
     else
         self.info_edits[key] = text ~= (self.info[key] or self.is_new and key == "version" and "1.0" or "") and text or nil

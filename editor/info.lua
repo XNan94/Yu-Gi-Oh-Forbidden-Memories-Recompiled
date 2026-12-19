@@ -1,7 +1,7 @@
 -- What the mod says of itself, as the Mods window shows it: its name, author, version and description.
 return function(app)
     local ui, w = app.ui, app.w
-    local typed = {} -- the name as it is being typed, which may be empty
+    local typed = {} -- the name as it is being typed, which may be empty, and the one it was before
     local screen = {}
     local FIELDS = {{"name", "Name", 60}, {"author", "Author", 60}, {"version", "Version", 20}}
 
@@ -54,11 +54,15 @@ return function(app)
         end
     end
 
+    function screen.shown() typed = {} end
+
     function screen.act(action)
         local key = action.id and action.id:match("^info_(%a+)$")
         if not key then return end
-        app.project:set_about(key, action.text)
-        if key == "name" then typed.name = action.kind == "change" and action.text or nil end
+        if key ~= "name" then return app.project:set_about(key, action.text) end
+        typed.old = typed.old or app.project:about("name") -- an emptied name is the one it had
+        app.project:set_about("name", action.text ~= "" and action.text or typed.old)
+        typed = action.kind == "change" and {name = action.text, old = typed.old} or {}
     end
 
     return screen

@@ -1607,10 +1607,10 @@ check("32. a mod is renamed, an emptied name is the one it had, and an emptied a
     show()
     for _ = 1, 3 do key("backspace") end
     key("enter")
-    assert(has("O") and not has_part("nil"), "never without a name: the last letter stays")
+    assert(has("Old") and not project_unsaved(), "never without a name: it is the one it had")
     event({type = "down", x = name.x + 300, y = name.middle, button = 1})
     show()
-    key("backspace")
+    for _ = 1, 3 do key("backspace") end
     type("New")
     key("enter")
     press("Ana")
@@ -1620,6 +1620,21 @@ check("32. a mod is renamed, an emptied name is the one it had, and an emptied a
     press("Save")
     assert(saved[#saved].info.author == "", "taken away")
     assert(saved[#saved].name == "New", "renamed: " .. tostring(saved[#saved].name))
+end)
+
+check("33. a new mod's name is changed before its first Save", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Mod")
+    local name = has("Name")
+    event({type = "down", x = name.x + 500, y = name.middle, button = 1})
+    show()
+    key("end")
+    type("?")
+    key("enter")
+    press("Save")
+    assert(saved[1] and saved[1].name == "My Mod 2!?" and saved[1].folder == "my-mod-2", "written, its folder the same")
+    assert(not project_unsaved(), "and saved")
 end)
 
 for _, c in ipairs(checks) do
