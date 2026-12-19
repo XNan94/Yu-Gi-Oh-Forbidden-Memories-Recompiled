@@ -18,8 +18,8 @@ each opens what the other saved.
   hold. **As on the disc** takes the mod's changes to that card away.
 - **Password, price, text**, on the card: what the Password screen asks for the card and what it costs, and its text. The
   password is up to eight digits (empty: none), the price 0 to 999999 starchips. Of two cards with one password the game
-  gives the lower number, and the pane says so. They are the mod's `"passwords"` table, read as the game reads it: `"all"`
-  first, then the card's own entries. Save writes only what you changed there; one put back to what `"all"` or the disc
+  gives the lower number, and the pane says so. They are the mod's `"passwords"` table, read as the game reads it: a password
+  in the card's own `"cards"` entry, then `"all"`, then the card's entries there. Save writes only what you changed there; one put back to what `"all"` or the disc
   gives is taken out. The text's button opens a pane that breaks its lines as the game does, twenty
   letters each (`editor/card_text.lua`), and counts them, as the card shows eight; Enter breaks one by hand. On a phone the tabs
   give way to it while its keyboard is up.

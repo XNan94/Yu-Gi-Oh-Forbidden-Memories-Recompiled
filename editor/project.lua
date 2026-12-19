@@ -123,7 +123,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
                                equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
-                               password_file = {}, password_of = {}, password_written = {}, password_lock = false,
+                               password_file = {}, password_of = {}, password_own = {}, password_written = {}, password_lock = false,
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
                                declared = declared_settings(manifest),
                                monster_types = declared_types(manifest, names.first_magic or 20)}, Project)
@@ -200,8 +200,7 @@ function Project:read_entry(id, entry)
     end
     -- An empty one is none: the game shows the disc's.
     if is_text(entry.description) and entry.description ~= "" then card.description = entry.description end
-    -- The password and price are not the card entry's (they are "passwords": read_passwords reads them
-    -- after the cards, so they go over what this entry says).
+    self.password_own[id] = entry -- its "password", which the mod's "passwords" go over (file_shop)
     self.changed[id] = self:differs(card, disc) or nil
 end
 
@@ -365,11 +364,11 @@ Project.PRICE_MAX = 999999
 
 -- A "password" member as the game reads it (tables.c read_shop_password): eight digits, "" for none (a null, or an
 -- empty text), a text or number of up to eight digits with its zeros in front, "card number" the card's own; or
--- nil for one it refuses.
+-- nil for one it refuses. A "cards" entry's has no "card number" (cards.c read_password): no `id`.
 local function read_password(entry, id)
     local value = entry.password
     if is_null(entry, "password") or value == "" then return "" end
-    if type(value) == "string" and letters(value) == "cardnumber" then return string.format("%08d", id) end
+    if id and type(value) == "string" and letters(value) == "cardnumber" then return string.format("%08d", id) end
     if type(value) == "string" and #value <= 8 and value:find("^%d+$") then return string.format("%08d", tonumber(value)) end
     if math.type(value) == "integer" and value >= 0 and value <= 99999999 then return string.format("%08d", value) end
 end
@@ -388,12 +387,8 @@ end
 -- The manifest's "passwords", and what it makes of each card. One that is no object is locked: nothing is read of it,
 -- and Save writes nothing there.
 function Project:read_passwords(passwords)
-    if passwords == nil then return end
-    if not is_object(passwords) then
-        self.password_lock = true
-        return
-    end
-    for _, member in ipairs(self:members_in_order(passwords)) do
+    self.password_lock = passwords ~= nil and not is_object(passwords)
+    for _, member in ipairs(self.password_lock and {} or self:members_in_order(passwords)) do
         local all = letters(member[1]) == "all"
         local card = not all and self:number_of(member[1]) or nil
         self:add_password_entry({name = member[1], all = all, card = card, entry = member[2]})
@@ -416,10 +411,10 @@ function Project:add_password_entry(each)
 end
 
 -- A card's password and price as the file makes them: "all"'s, then its own entries in the file's order, over the
--- disc's. `others` leaves its own out.
+-- password of its "cards" entry (the last one) and the disc's. `others` leaves its own of "passwords" out.
 function Project:file_shop(id, others)
     local disc = self:disc(id)
-    local password, price = disc.password, disc.price
+    local password, price = self.password_own[id] and read_password(self.password_own[id]) or disc.password, disc.price
     for _, entries in ipairs({self.password_of.all or {}, not others and self.password_of[id] or {}}) do
         for _, entry in ipairs(entries) do
             password = read_password(entry, id) or password
