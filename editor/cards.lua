@@ -54,13 +54,22 @@ return function(app)
     local function value_name(list, value) return list[value] or tostring(value) end
     local function effect_name(id) return string.format("%03d  %s", id, app.project:disc(id).name) end
 
-    local function names_of(choice) return choice.stars and Stars.names(app.project) or choice.names end
+    -- The names of a choice, 0 to the last. A star the card has and the mod no longer declares is one of them too: out of the
+    -- list, the first key pressed in it would give the card another.
+    local function names_of(choice, value)
+        if not choice.stars then return choice.names end
+        local names = Stars.names(app.project)
+        if math.type(value) == "integer" and value <= Stars.MOST then
+            for star = #names + 1, value do names[star] = "Star " .. star .. " (not set)" end
+        end
+        return names
+    end
 
     -- The rows of the list open: how many, the name of each, and the one the card has.
     local function choice_rows(id, card)
         local choice = CHOICES[choosing]
         if not choice.list then
-            local list = names_of(choice)
+            local list = names_of(choice, card[choosing])
             return #list + 1, function(i) return list[i - 1] end,
                 math.type(card[choosing]) == "integer" and card[choosing] + 1 or nil
         end
@@ -133,7 +142,7 @@ return function(app)
         local function choice(y, column, key, title)
             local at = x + column * (half + 2 * gap)
             w:label(at, y, tag, title, app.colors.muted)
-            w:button(key, at + tag, y, half - tag, value_name(names_of(CHOICES[key]), card[key]))
+            w:button(key, at + tag, y, half - tag, value_name(names_of(CHOICES[key], card[key]), card[key]))
         end
         add(line, field, choice, {gap = gap, half = half, tag = tag, pad = 24 * u})
         for i = first, #lines do

@@ -2135,6 +2135,11 @@ check("47. Guardian Stars: a new one named, its bonuses, and the card's list by 
         press("Remove star")
         press("Save")
         assert(saved[3].members.guardian_stars == false, touch .. ": taken away")
+        press("Cards")
+        press("Star 11 (not set)")
+        key("down")
+        key("enter")
+        assert(not project_unsaved() and has("Star 11 (not set)"), touch .. ": a card keeps it until another is chosen")
     end
     ui.touch = 0
 end)
