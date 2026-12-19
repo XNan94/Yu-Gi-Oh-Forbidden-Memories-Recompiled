@@ -518,7 +518,40 @@ typedef struct SaveEquip {
 typedef struct SaveEquips {
     SaveEquip *entries;
     int count, room;
+    ModProjectEquipStep *steps; /* freed by the Save */
+    int step_count;
 } SaveEquips;
+
+/* The list as a change of a bonus leaves it (editor/project.lua bonus_steps): {{at =, card =, points = {ATK, DEF}, false for
+ * none, or nil for an entry as it was}, ...}. */
+static int collect_equip_steps(lua_State *L, SaveEquips *equips)
+{
+    lua_Integer i, n;
+    if (lua_getfield(L, 2, "steps") == LUA_TNIL) { lua_pop(L, 1); return 0; }
+    luaL_checktype(L, -1, LUA_TTABLE);
+    n = (lua_Integer)lua_rawlen(L, -1);
+    equips->steps = calloc((size_t)n + 1, sizeof(*equips->steps));
+    if (!equips->steps) return luaL_error(L, "not enough memory");
+    for (i = 1; i <= n; i++) {
+        ModProjectEquipStep *step = &equips->steps[equips->step_count++];
+        int points;
+        lua_rawgeti(L, -1, i);
+        luaL_checktype(L, -1, LUA_TTABLE);
+        lua_getfield(L, -1, "at"); step->at = (int)luaL_checkinteger(L, -1); lua_pop(L, 1);
+        points = lua_getfield(L, -1, "points");
+        step->change = points != LUA_TNIL;
+        step->points = points == LUA_TTABLE;
+        if (step->points) {
+            lua_rawgeti(L, -1, 1); step->attack = (int)luaL_checkinteger(L, -1); lua_pop(L, 1);
+            lua_rawgeti(L, -1, 2); step->defense = (int)luaL_checkinteger(L, -1); lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        if (step->change) { lua_getfield(L, -1, "card"); step->card = (int)luaL_checkinteger(L, -1); lua_pop(L, 1); }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return 0;
+}
 /* The ritual rules the script changed: one entry per ritual card, its card and
  * its whole body (tributes, tributes_from, result...) as JSON object text, every
  * key the screen has. */
@@ -704,6 +737,7 @@ static int collect_equips(lua_State *L)
 {
     SaveEquips *equips = lua_touserdata(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
+    collect_equip_steps(L, equips);
     for (lua_Integer i = 1; i <= (lua_Integer)lua_rawlen(L, 2); i++) {
         SaveEquip *entry;
         int present = 0;
@@ -1061,7 +1095,7 @@ static int project_save(lua_State *L)
     SaveRequest request = {cards, fields, 0, CARD_COUNT};
     SavePools drops = {edits, bodies, pool_keys, 0, POOL_EDITS_MAX};
     SaveFusions fusions = {fusion_edits, 0, FUSION_EDITS_MAX, fusion_removed, 0, FUSION_EDITS_MAX};
-    SaveEquips equips = {equip_entries, 0, EQUIP_EDITS_MAX};
+    SaveEquips equips = {equip_entries, 0, EQUIP_EDITS_MAX, NULL, 0};
     SaveRituals rituals = {ritual_edits, ritual_bodies, 0, RITUAL_EDITS_MAX};
     SaveDuelists duelists_written = {duelist_edits, duelist_texts, 0, DUELIST_EDITS_MAX};
     ModProject project = {.id = folder, .name = name, .cards = cards, .card_named = card_named,
@@ -1142,6 +1176,8 @@ static int project_save(lua_State *L)
         for (int i = 0; i < equips.count; i++) equip_edits[i] = equips.entries[i].edit;
         project.equips = equip_edits;
         project.equip_count = equips.count;
+        project.equip_steps = equips.steps;
+        project.equip_step_count = equips.step_count;
         project.rituals = rituals.edits;
         project.ritual_count = rituals.count;
         project.duelists = duelist_edits;
@@ -1160,6 +1196,7 @@ static int project_save(lua_State *L)
     for (int i = 0; i <= drops.count; i++) JsonText_Free(&bodies[i]);
     for (int i = 0; i < drops.count; i++) free(pool_keys[i]);
     for (int i = 0; i <= equips.count; i++) JsonText_Free(&equip_entries[i].body);
+    free(equips.steps);
     for (int i = 0; i <= rituals.count; i++) JsonText_Free(&ritual_bodies[i]);
     for (int i = 0; i <= duelists_written.count; i++) JsonText_Free(&duelist_texts[i]);
     JsonText_Free(&out);

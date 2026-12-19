@@ -19,6 +19,7 @@ local names = {
     -- The traps that destroy an attacker, House of Adhesive Tape (681) to Widespread Ruin, by the highest ATK each stops on
     -- the disc (tables.c trap_threshold).
     attack_traps = {[681] = 500, [682] = 1000, [683] = 1500, [684] = 2000, [685] = 3000, [686] = 25500},
+    equip_points = {[657] = 1000, default = 500}, -- what an equip adds on the disc: Megamorph, and every other
     equip_type = 23,  -- the type of an equip card
 }
 return names

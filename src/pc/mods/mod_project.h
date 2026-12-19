@@ -37,6 +37,12 @@ typedef struct ModProjectFusion { int a, b, result; } ModProjectFusion;
  * script decides it: the entry at that place is the one it reads as its own. */
 typedef struct ModProjectEquip { int card; int present; const char *body; int own_at; } ModProjectEquip;
 
+/* The old file's "equips" list as a change of an equip's bonus leaves it, entry by entry: `at` the place (1-based) of the old
+ * entry, 0 for a new one of `card`, and `change` whether its "bonus", "bonus_attack" and "bonus_defense" go, for `attack` and
+ * `defense` when `points` is 1. An old entry the steps do not name is left out; the edits' `own_at` still count places in the
+ * old list. */
+typedef struct ModProjectEquipStep { int at, card, change, points, attack, defense; } ModProjectEquipStep;
+
 /* One ritual rule the editor set, as the game reads a "rituals" entry (tables.c read_rituals): `card` the
  * ritual card, `body` the entry's other members as JSON object text (what tributes it takes, from where, and
  * what it summons), which is written as it is -- every key the entry had, none left out. A `card` of 0 is
@@ -89,6 +95,8 @@ typedef struct ModProject {
     int fusion_removed_count;        /* how many there are */
     const ModProjectEquip *equips;    /* no card twice; may be NULL when equip_count is 0 */
     int equip_count;
+    const ModProjectEquipStep *equip_steps; /* the whole list; NULL when no bonus changed */
+    int equip_step_count;
     const ModProjectRitual *rituals; /* no ritual card twice; may be NULL when ritual_count is 0 */
     int ritual_count;
     const ModProjectDuelist *duelists; /* no place twice; may be NULL when duelist_count is 0 */

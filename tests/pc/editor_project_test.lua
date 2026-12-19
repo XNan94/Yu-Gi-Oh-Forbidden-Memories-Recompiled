@@ -255,6 +255,92 @@ do
     assert(n:notes(4) == "" and next(n:fields(4)) == nil, "emptied, they are none")
 end
 
+-- What an equip adds: cards 1 to 3 made equips, 3 playing as 2.
+do
+    local cards = {{replace = 1, type = "Equip"}, {replace = 2, type = "Equip"}, {replace = 3, type = "Equip", effect = 2}}
+    local function opened(equips, default) return project({cards = cards, equips = equips, equip_bonus_default = default}) end
+    local function adds(p, equip, attack, defense, what)
+        local a, d = p:equip_bonus(equip)
+        assert(a == attack and d == defense, what .. ": " .. tostring(a) .. " " .. tostring(d))
+    end
+    -- The list as a Save leaves it, read again: the same for every equip.
+    local function again(p, what)
+        local q = opened(p:equip_list_with(p:equip_edits()))
+        q.bonus_default = p.bonus_default
+        for equip = 1, 3 do
+            local a, d = p:equip_bonus(equip)
+            adds(q, equip, a, d, what .. ", read again, " .. equip)
+        end
+        return q
+    end
+    adds(opened(), 1, 500, 500, "the disc's")
+    adds(opened(nil, 700), 1, 700, 700, "the mod's for every one")
+    adds(opened(nil, 40000), 1, 500, 500, "past the most")
+    local p = opened({{card = 1, bonus = 100}, {card = 1, bonus_attack = 300}, {card = 2, bonus = -50, bonus_if = {Dragon = 9}},
+                      {card = 1, bonus = "x"}, {card = 4, bonus = 1}})
+    adds(p, 1, 300, 100, "the latest that says something of each")
+    adds(p, 3, -50, -50, "as the card it plays as")
+    assert(p:bonus_changed(1) and not p:bonus_changed(3) and p:is_changed(1) and not p:unsaved(), "its own, or not")
+    assert(p:bonus_by_type(2) and p:bonus_by_type(3) and not p:bonus_by_type(1), "by type too")
+    p:set_equip_bonus(2, 10, 20)
+    adds(p, 2, 10, 20, "set")
+    adds(p, 3, 10, 20, "and the one that plays as it")
+    assert(p:unsaved(), "to save")
+    local list = p:equip_list_with(p:equip_edits())
+    assert(#list == 5 and list[3].bonus == nil and list[3].bonus_attack == 10 and list[3].bonus_if.Dragon == 9, "in its place, its bonus_if too")
+    again(p, "set")
+    p:set_equip_bonus(2, -50, -50)
+    assert(not p:unsaved(), "set back")
+    p:set_equip_bonus(3, 900, 900)
+    adds(p, 3, 900, 900, "its own, over the card it plays as")
+    adds(p, 2, -50, -50, "which keeps its")
+    again(p, "its own")
+    p:set_equip_bonus(2, 1, 1)
+    adds(p, 3, 900, 900, "still its own")
+    again(p, "both")
+    p:set_equip_bonus(1)
+    adds(p, 1, 500, 500, "none of its own")
+    assert(not p:bonus_changed(1), "as the disc's")
+    list = p:equip_list_with(p:equip_edits())
+    for _, entry in ipairs(list) do assert(entry.card ~= 1, "its entries of a bonus alone are gone") end
+    again(p, "none")
+    -- A new one goes before the author's bonus by type.
+    local q = opened({{card = 1, bonus_if = {Dragon = 9}}})
+    q:set_equip_bonus(1, 70000, 0)
+    adds(q, 1, 32767, 0, "held at the most")
+    list = q:equip_list_with(q:equip_edits())
+    assert(#list == 2 and list[1].bonus_attack == 32767 and list[2].bonus_if.Dragon == 9, "before it")
+    q:reset(1)
+    assert(not q:bonus_changed(1) and q:type_of(1) == 0, "as on the disc, no equip")
+    q:set(1, "type", 23)
+    adds(q, 1, 500, 500, "an equip again")
+    -- Beside a change of the pairs, and after a Save.
+    q:set_equip_bonus(1, 5, 5)
+    q:set_equip(1, 5, true)
+    local saved
+    assert(q:save(function(...) saved = select(6, ...) return true end))
+    assert(#saved == 1 and #saved.steps == 2 and saved.steps[1].at == 0 and saved.steps[1].card == 1 and saved.steps[2].at == 1, "both are handed")
+    adds(q, 1, 5, 5, "after the Save")
+    assert(not q:unsaved() and q:equip_bonus(1) == 5, "with nothing left to save")
+    assert(q:save(function(...) saved = select(6, ...) return true end) and saved.steps == nil, "nor handed again")
+    -- A card that is no equip any more: its bonus is kept, and not written.
+    q:set_equip_bonus(1, 8, 8)
+    q:set(1, "type", 0)
+    assert(#q:bonus_cards() == 0 and q:save(function(...) saved = select(6, ...) return true end) and saved.steps == nil, "not written")
+    assert(not q:unsaved(), "nor anything left to save")
+    q:set(1, "type", 23)
+    adds(q, 1, 8, 8, "kept for the type given back")
+    assert(q:unsaved(), "to save then")
+    -- A card with a lower number than the one it plays as, both new.
+    local low = project({cards = {{replace = 1, type = "Equip", effect = 3}, {replace = 3, type = "Equip"}}})
+    low:set_equip_bonus(1, 900, 900)
+    low:set_equip_bonus(3, 5, 5)
+    adds(low, 1, 900, 900, "its own")
+    adds(low, 3, 5, 5, "and the other's")
+    local gated = project({cards = cards, settings = {{key = "hard"}}, equips = {{card = 1, bonus = 9, setting = "hard"}}})
+    adds(gated, 1, 500, 500, "a setting's is not read")
+end
+
 -- --- drops ----------------------------------------------------------------
 
 -- The disc's decks have the 16 cards a deck test needs to stay over the game's 14, but Jono's has 10 only.

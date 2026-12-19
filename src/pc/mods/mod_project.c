@@ -665,7 +665,7 @@ static int add_fusions(JsonText *out, int *first, const JsonValue *value, const 
 
 static int equips_edited(const ModProject *project)
 {
-    return project->equip_count > 0;
+    return project->equip_count > 0 || project->equip_steps != NULL;
 }
 
 /* One entry the editor set, as the game reads it: its card first, then its members. */
@@ -689,6 +689,28 @@ static void add_equip_entry(JsonText *out, int *first, const ModProjectEquip *ed
     }
 }
 
+/* An old entry with another bonus, or a new one: its other members as they were, then the points. */
+static void add_equip_bonus(JsonText *out, int *first, const JsonValue *entry, const ModProjectEquipStep *change)
+{
+    const JsonValue *member;
+    int inner = 1;
+    add_comma(out, first);
+    JsonText_Add(out, "{");
+    if (!entry) add_number_member(out, &inner, "card", change->card);
+    for (member = Json_At(entry, 0); member; member = Json_Next(member)) {
+        const char *name = Json_Name(member) ? Json_Name(member) : "";
+        if (strcmp(name, "bonus") && strcmp(name, "bonus_attack") && strcmp(name, "bonus_defense"))
+            add_member(out, &inner, name, member);
+    }
+    if (change->points && change->attack == change->defense) {
+        add_number_member(out, &inner, "bonus", change->attack);
+    } else if (change->points) {
+        add_number_member(out, &inner, "bonus_attack", change->attack);
+        add_number_member(out, &inner, "bonus_defense", change->defense);
+    }
+    JsonText_Add(out, "}");
+}
+
 /* The "equips" list: every old entry as it was, less the own entries the editor's rules name
  * (own_at, the script's: the place in this list of the entry the editor wrote), then one entry
  * per rule the script gives, at the end (the game takes the last entry that says anything,
@@ -699,22 +721,33 @@ static int add_equips(JsonText *out, int *first, const JsonValue *value, const M
 {
     JsonText text = {0};
     const JsonValue *entry;
-    int inner = 1, i, any = 0, at = 0;
+    int inner = 1, i, any = 0, at, step;
     const JsonValue *entries = Json_TypeOf(value) == JSON_ARRAY ? value : NULL;
     JsonText_Add(&text, "[");
-    for (entry = Json_At(entries, 0); entry; entry = Json_Next(entry)) {
+    if (project->equip_steps) any = value != NULL;
+    for (step = 0, entry = Json_At(entries, 0); project->equip_steps ? step < project->equip_step_count : entry != NULL; step++) {
+        const ModProjectEquipStep *change = NULL;
         int own = 0;
-        at++;
-        for (i = 0; i < project->equip_count; i++) own = own || project->equips[i].own_at == at;
+        at = step + 1;
+        if (project->equip_steps) {
+            at = project->equip_steps[step].at;
+            change = project->equip_steps[step].change ? &project->equip_steps[step] : NULL;
+            entry = at > 0 ? Json_At(entries, at - 1) : NULL;
+        }
+        for (i = 0; at > 0 && i < project->equip_count; i++) own = own || project->equips[i].own_at == at;
         if (own) {
             /* The editor's own entry: written at the end instead (or not at all, when
              * nothing is left of it). */
             any = 1; /* its list stays, even when nothing is written in it */
-            continue;
+        } else if (change) {
+            add_equip_bonus(&text, &inner, entry, change);
+            any = 1;
+        } else if (entry) {
+            /* Not the editor's own entry: as it was, byte for byte. */
+            add_element(&text, &inner, entry);
+            any = 1;
         }
-        /* Not the editor's own entry: as it was, byte for byte. */
-        add_element(&text, &inner, entry);
-        any = 1;
+        if (!project->equip_steps) entry = Json_Next(entry);
     }
     for (i = 0; i < project->equip_count; i++) {
         const ModProjectEquip *edit = &project->equips[i];
@@ -1084,6 +1117,11 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     int tables_present[TABLE_COUNT] = { 0, 0 }, tables_exist[TABLE_COUNT] = { 0, 0 };
 
     if (!project || !out) return fail(why, why_size, "no project");
+    for (i = 0; i < (project->equip_steps ? project->equip_step_count : 0); i++) {
+        const ModProjectEquipStep *step = &project->equip_steps[i];
+        if (step->at < 0 || (step->at == 0 && (step->card < 1 || step->card > 722 || !step->change || !step->points)))
+            return fail(why, why_size, "an equip's bonus has no card");
+    }
     docs = calloc((size_t)(count > 0 ? count : 1), sizeof *docs);
     bodies = calloc((size_t)(pool_count > 0 ? pool_count : 1), sizeof *bodies);
     equip_docs = calloc((size_t)(equip_count > 0 ? equip_count : 1), sizeof *equip_docs);
