@@ -2418,34 +2418,38 @@ static int unpack_files(const char *directory)
     return ok;
 }
 
-/* The build's files out of the APK into <internal>/program, when this build
- * has not unpacked them yet (its buildid differs). Symbol tables of earlier
- * builds stay: a state saved by one of them is carried over by name
- * (state.c). The asset paths (build/...) are not the unpacked ones, since
- * SDL looks in the internal folder before the assets. */
+/* The first line of a file or an asset, "" when there is none. */
+static void load_line(const char *path, char *line, size_t size)
+{
+    size_t length = 0;
+    char *text = SDL_LoadFile(path, &length);
+    snprintf(line, size, "%.*s", (int)(length < size ? length : size - 1), text ? text : "");
+    line[strcspn(line, "\r\n")] = '\0';
+    SDL_free(text);
+}
+
+/* The build's files out of the APK into <internal>/program, when these are
+ * not the ones unpacked last: build/stamp is the sum of them all
+ * (package_android.py). The buildid is not enough: it is the program's
+ * symbols, the same when only a mod, a language or the editor changed.
+ * Symbol tables of earlier builds stay: a state saved by one of them is
+ * carried over by name (state.c). The asset paths (build/...) are not the
+ * unpacked ones, since SDL looks in the internal folder before the assets. */
 static void unpack_program(void)
 {
     const char *internal = SDL_GetAndroidInternalStoragePath();
-    char directory[900], path[1100], asset[200], id[32] = "", have[32] = "";
-    size_t size = 0;
-    char *text;
-    FILE *file;
+    char directory[900], path[1100], asset[200], id[32], stamp[80], have[80];
     int ok;
     if (!internal || !*internal) return;
     snprintf(directory, sizeof(directory), "%s/program", internal);
-    if ((text = SDL_LoadFile("build/buildid", &size)) != NULL) {
-        snprintf(id, sizeof(id), "%.*s", (int)(size < sizeof(id) ? size : sizeof(id) - 1), text);
-        id[strcspn(id, "\r\n")] = '\0';
-        SDL_free(text);
-    }
-    snprintf(path, sizeof(path), "%s/buildid", directory);
-    if ((file = fopen(path, "r")) != NULL) {
-        if (fgets(have, sizeof(have), file)) have[strcspn(have, "\r\n")] = '\0';
-        fclose(file);
-    }
+    load_line("build/buildid", id, sizeof(id));
+    load_line("build/stamp", stamp, sizeof(stamp));
+    snprintf(path, sizeof(path), "%s/stamp", directory);
+    load_line(path, have, sizeof(have));
     if (!id[0]) {
         fprintf(stderr, "memories-pc: the APK has no build/buildid; save states cannot tell builds apart\n");
-    } else if (strcmp(id, have)) {
+    } else if (!stamp[0] || strcmp(stamp, have)) {
+        remove(path); /* until all is there, nothing is marked as there */
         snprintf(path, sizeof(path), "%s/symbols", directory);
         Paths_MakeDirs(path);
         snprintf(asset, sizeof(asset), "build/symbols/%s.txt", id);
@@ -2457,9 +2461,11 @@ static void unpack_program(void)
         copy_asset(asset, path);
         ok = unpack_files(directory) && ok;
         snprintf(path, sizeof(path), "%s/commit", directory);
-        copy_asset("build/commit", path);
+        ok = copy_asset("build/commit", path) && ok;
         snprintf(path, sizeof(path), "%s/buildid", directory);
-        ok = ok && copy_asset("build/buildid", path); /* last: it marks the rest as there */
+        ok = copy_asset("build/buildid", path) && ok;
+        snprintf(path, sizeof(path), "%s/stamp", directory);
+        if (ok) copy_asset("build/stamp", path); /* last: it marks the rest as there */
         fprintf(stderr, "memories-pc: build %s %s %s\n", id, ok ? "unpacked into" : "could not be unpacked into",
                 directory);
     }
