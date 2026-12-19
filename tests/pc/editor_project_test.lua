@@ -494,6 +494,14 @@ do
                            number = 5, list = list(1), heavy = {name = "H", cards = {["1"] = 1000000, ["2"] = 1}}}) do
         assert(Packs.problem(p, odd, 1), "left out: " .. why)
     end
+    local bare = project({packs = list({cards = 5}, {tiers = {a = 5}})})
+    Packs.set(bare, 1, "name", "Now")
+    assert(bare:member("packs")[1].id == "pack", "one with no name has an id to keep")
+    Packs.set_card(bare, 1, Packs.tiers(bare, bare:member("packs")[1])[1], 2, 1)
+    assert(bare:member("packs")[1].cards[1] == "Kuriboh", "a pool that was none")
+    Packs.set_tier(bare, 2, Packs.tiers(bare, bare:member("packs")[2])[1], "odds", 4)
+    Packs.set_card(bare, 2, Packs.tiers(bare, bare:member("packs")[2])[1], 2, 1)
+    assert(bare:member("packs")[2].tiers.a.odds == 4 and bare:member("packs")[2].tiers.a.cards[1] == "Kuriboh", "a tier that was none")
     local two = project({packs = list({name = "One", cards = list(1)}, {name = "one!", cards = list(1)})})
     assert(Packs.problem(two, two:member("packs")[2], 2):find("Another") and not Packs.problem(two, two:member("packs")[1], 1), "the second of one id")
     two = project({packs = list({name = "One"}, {name = "one!", cards = list(1)})})

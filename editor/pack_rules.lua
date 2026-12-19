@@ -76,8 +76,8 @@ end
 function Packs.set(project, at, key, value)
     local entry = Packs.list(project)[at]
     if not is_object(entry) then return end
-    if key == "name" and entry.id == nil and type(entry.name) == "string" and slug(entry.name) ~= slug(value or "pack") then
-        entry = with(entry, "id", slug(entry.name))
+    if key == "name" and entry.id == nil and Packs.id(entry) ~= slug(value or "pack") then
+        entry = with(entry, "id", Packs.id(entry))
     end
     if key == "price" and is_object(entry.cost) and entry.cost.starchips ~= nil then
         entry = with(entry, "cost", with(entry.cost, "starchips", value or 100))
@@ -211,12 +211,13 @@ end
 local function put_pool(project, at, tier, pool)
     local entry = Packs.list(project)[at]
     if tier.only then return put_entry(project, at, with(entry, "cards", pool)) end
-    put_entry(project, at, with(entry, "tiers", with(entry.tiers, tier.name, with(entry.tiers[tier.name], "cards", pool))))
+    local own = is_object(entry.tiers[tier.name]) and entry.tiers[tier.name] or {}
+    put_entry(project, at, with(entry, "tiers", with(entry.tiers, tier.name, with(own, "cards", pool))))
 end
 
 -- A card's weight in a pool, 0 to take it out. A list, whose cards weigh 1 each, stays one while that is enough.
 function Packs.set_card(project, at, tier, id, weight)
-    local pool, disc = tier.cards, project:disc(id).name
+    local pool, disc = type(tier.cards) == "table" and tier.cards or nil, project:disc(id).name
     local name = project:number_of(disc) == id and disc or tostring(id)
     if type(pool) == "table" and not is_object(pool) or pool == nil then
         local items, had = {}, nil
@@ -248,7 +249,9 @@ end
 
 function Packs.set_tier(project, at, tier, key, value)
     local entry = Packs.list(project)[at]
-    if not tier.only then put_entry(project, at, with(entry, "tiers", with(entry.tiers, tier.name, with(entry.tiers[tier.name], key, value)))) end
+    if tier.only then return end
+    local own = is_object(entry.tiers[tier.name]) and entry.tiers[tier.name] or {}
+    put_entry(project, at, with(entry, "tiers", with(entry.tiers, tier.name, with(own, key, value))))
 end
 
 -- Another rarity after the others, its name; a pack of one pool has that one as the first of its tiers.
