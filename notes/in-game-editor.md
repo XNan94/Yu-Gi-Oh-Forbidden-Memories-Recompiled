@@ -32,6 +32,11 @@ each opens what the other saved.
   button opens a pane that breaks its lines as the game does, twenty
   letters each (`editor/card_text.lua`), and counts them, as the card shows eight; Enter breaks one by hand. On a phone the tabs
   give way to it while its keyboard is up.
+- **Picture**, in the same pane, shows the card's two pictures: the big one of the battle and the Library, and the small
+  one of the hand and the field. They are drawn from the record the game makes of them, so the crop and the colors are the
+  ones a duel shows: the mod's PNG (`"art"`, `"thumbnail"`, `"art_transparent"`) or the disc's own, read from the disc
+  whatever the mods and packs in play. A PNG that cannot be read says why, and the disc's stands in its place, as in the
+  game. Choosing another picture is the FM Editor's still.
 - **Effects**, in that pane: what the monster does on the field, up to eight, in the order they resolve. **Add** makes one and
   opens it; a row pressed twice, or **Change**, opens the one it says; **Up**, **Down** and **Remove** act on the row lit. An
   effect is a list of lines (when, what it does, to whom, how much, for each of which monsters), each opened by a press; only
@@ -364,7 +369,7 @@ Each step ends with the FM Editor still working and able to open what this one s
    `kind = "decks"` (the deck is one pool, weighted or fixed, shown and saved as the drops are), and a duelist the mod
    adds has its deck and drops there too. Of a duelist, its name is what the tab edits: its other keys (a portrait, an
    unlock, its AI) are kept as the file has them.
-5. **New cards and pictures**.
+5. **New cards and pictures**. A card's pictures are shown (Cards, **Picture**); choosing one is next.
 6. **The map**, edited on the map.
 7. **The desktop editor goes** once every screen of it has its place here. Its checks and its importer of modded discs
    stay as command line tools, and as the tests' second opinion on what this editor writes.
@@ -407,6 +412,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | `src/pc/platform/editor_ui.c` | `yfm.ui`: what they draw with |
 | `src/pc/platform/editor_data.c` | `yfm.cards` and `yfm.project`: the disc's cards, and the player's mods |
 | `src/pc/mods/mod_project.c`, `json_write.c` | a mod.json with some cards changed, laid out as the FM Editor does |
+| `src/pc/cards/disc_card.c`, `card_picture.c` | a card's art record from the disc itself, and a record as pixels (`yfm.ui.picture`) |
 | `src/pc/cards/disc_fusions.c`, `disc_rituals.c` | the disc's own fusion and ritual tables, as the game reads them |
 
 The scripts are read each time the editor opens, so a change to one shows the next time, with no build. A build copies
@@ -421,6 +427,8 @@ read or write another mod. They themselves can write one file, `mods/<folder>/mo
 
 - `pc_editor_widgets`, `pc_editor_project` and `pc_editor_screens` (which presses and types as a player does) run the Lua that needs no game (`tests/pc/lua_script_test.c`);
   `pc_json_write` and `pc_mod_project` check the file it writes; `pc_lua_runtime` the calls with arguments.
+- `pc_editor_ui` draws with the real `yfm.ui.picture` on a canvas of its own: the two pictures, twice their size, under the
+  clip, the PNGs kept and dropped, and the paths refused. `pc_disc_card` and `pc_card_picture` are the two readers under it.
 - `pc_editor_save` is Save end to end: the real `editor/project.lua` reads a mod.json, a pool is changed, and the
   save goes through the real C writer (`yfm.project.save`, `src/pc/platform/editor_data.c`) and `ModProject_Merge`.
 - `pc_editor_pools_save` is the same for random files of drops and decks: 150 mods, each edited and saved three

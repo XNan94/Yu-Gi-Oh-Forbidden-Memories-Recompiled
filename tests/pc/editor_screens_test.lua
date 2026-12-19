@@ -21,14 +21,21 @@ function ui.fill(x, y, w, h, color)
     fills[#fills + 1] = {x = x, y = y, w = w, h = h, color = color}
 end
 function ui.clip() end
-function ui.text(x, middle, text) texts[#texts + 1] = {x = x, middle = middle, text = text} end
+function ui.text(x, middle, text, color) texts[#texts + 1] = {x = x, middle = middle, text = text, color = color} end
 local pictures = {}     -- every ui.picture call: {x = , y = , w = , h = , source = , small = , see_through = , why = }
 local picture_fails = {} -- the source whose picture cannot be read, with its why
 local folders = {}      -- every ui.folder call
-function ui.folder(name) folders[#folders + 1] = name return name end
+local order = {}        -- "folder" and "picture", in the order they were called
+function ui.folder(name)
+    folders[#folders + 1] = name
+    order[#order + 1] = "folder"
+    return name
+end
 function ui.picture(x, y, w, h, source, small, see_through)
     local why = picture_fails[source]
-    pictures[#pictures + 1] = {x = x, y = y, w = w, h = h, source = source, small = small, see_through = see_through, why = why}
+    pictures[#pictures + 1] = {x = x, y = y, w = w, h = h, source = source, small = small, see_through = see_through,
+                              why = why}
+    order[#order + 1] = "picture"
     if why then return nil, why end
     return true
 end
@@ -117,7 +124,8 @@ yfm = {ui = ui, cards = cards, project = project, pools = pools}
 -- A fresh editor, drawn once; `options` may give the mods and their manifests.
 local function start(options)
     texts, closed, saved, played, save_fails = {}, false, {}, {}, false
-    pictures, picture_fails, folders = {}, options and options.picture_fails or {}, {}
+    pictures, folders, order = {}, {}, {}
+    picture_fails = options and options.picture_fails or {}
     mods, manifests = {}, {}
     cards.on_screen = options and options.on_screen or nil
     if options then
@@ -131,7 +139,7 @@ local function start(options)
 end
 
 local function show()
-    texts, fills = {}, {}
+    texts, fills, pictures = {}, {}, {}
     draw(960, 720)
 end
 
@@ -1824,6 +1832,171 @@ check("40. notes are written in their own pane, and are no change of the card", 
     end
     ui.touch = 0
 end)
+
+-- --- the card's picture ---------------------------------------------------------
+
+-- The Picture pane of a card: the button that opens it, what it draws, and where.
+local function picture_tests()
+    local colors = dofile(folder .. "widgets.lua").colors
+
+    -- The Picture pane of the card shown, opened from its "more" page.
+    local function open_picture()
+        press(has("Effects, frame, text") and "Effects, frame, text" or "Password, frame, text")
+        press(has("The mod's") and "The mod's" or "The disc's")
+        assert(has_part("Battle and Library: "), "the picture pane is open")
+    end
+
+    check("40a. the Picture button shares the Effects line of a monster, and is alone for another card", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        press("Effects, frame, text")
+        local button, effects = button_of("The disc's"), button_of("No effects")
+        assert(button and effects, "both buttons are there")
+        assert(button.y == effects.y, "on one line")
+        assert(button.x >= effects.x + effects.w or effects.x >= button.x + button.w, "and side by side")
+        press("Done")
+        press("020  Card 20")
+        press("Password, frame, text")
+        assert(has("The disc's") and not has("Effects"), "a card that is no monster has no Effects line")
+        local alone, others = button_of("The disc's"), {}
+        for _, t in ipairs(texts) do
+            -- The list of cards, on the left, has a row there too.
+            if t.x >= has("Picture").x and t.text ~= "Picture" and t.text ~= "The disc's" and t.middle == has("Picture").middle then
+                others[#others + 1] = t.text
+            end
+        end
+        assert(#others == 0, "nothing else beside it: " .. table.concat(others, ", "))
+    end)
+
+    check("40b. the button says the mod's picture when the entry has one", function()
+        for _, entry in ipairs({{art = "a.png"}, {thumbnail = "t.png"}}) do
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {name = "Old", cards = {{replace = 1, art = entry.art, thumbnail = entry.thumbnail}}}}})
+            press("Old")
+            press("Effects, frame, text")
+            assert(button_of("The mod's"), "the mod's, for " .. (entry.art or entry.thumbnail))
+            assert(not has("The disc's"), "not the disc's")
+        end
+    end)
+
+    check("40c. the pane draws the mod's big and small pictures, see-through, and says whose", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {name = "Old", cards = {{replace = 1, art = "a.png", art_transparent = true}}}}})
+        press("Old")
+        open_picture()
+        assert(#pictures == 2, "two pictures drawn: " .. #pictures)
+        assert(pictures[1].source == "a.png" and not pictures[1].small and pictures[1].see_through == true, "the big one")
+        assert(pictures[2].source == "a.png" and pictures[2].small and pictures[2].see_through == true, "the small one")
+        assert(pictures[2].w < pictures[1].w, "the small one narrower")
+        assert(#folders == 1 and folders[1] == "old", "the project's folder is given: " .. tostring(folders[1]))
+        assert(order[1] == "folder" and order[2] == "picture" and order[3] == "picture", "before the pictures")
+        assert(has("Battle and Library: a.png, from the mod"), "the big one's place and whose")
+        assert(has("Hand and field: a.png, from the mod"), "the small one's")
+    end)
+
+    check("40d. a card of no entry draws the disc's own, twice", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        assert(#pictures == 2, "two pictures: " .. #pictures)
+        assert(pictures[1].source == "1" and not pictures[1].small, "the disc's card 1, big")
+        assert(pictures[2].source == "1" and pictures[2].small, "and small")
+        assert(has("Battle and Library: the disc's own") and has("Hand and field: the disc's own"), "said twice")
+    end)
+
+    check("40e. a mod's picture that cannot be read gives way to the disc's, with why", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {name = "Old", cards = {{replace = 1, art = "a.png"}}}},
+               picture_fails = {["a.png"] = "not a PNG it could read"}})
+        press("Old")
+        open_picture()
+        local sources = {}
+        for i, p in ipairs(pictures) do sources[i] = (p.small and "small " or "big ") .. p.source end
+        local all = table.concat(sources, "; ")
+        assert(#pictures == 4, "each picture asked twice: " .. all)
+        assert(table.concat(sources, "; ", 1, 2) == "big a.png; big 1", "the big one: " .. all)
+        assert(table.concat(sources, "; ", 3, 4) == "small a.png; small 1", "the small one: " .. all)
+        local reason = has("a.png: not a PNG it could read")
+        assert(reason, "the reason is written")
+        assert(reason.color == colors.text, "in the text's colour: " .. tostring(reason.color))
+    end)
+
+    check("40f. a thumbnail that cannot be read gives way to the art, never to the disc's", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {name = "Old", cards = {{replace = 1, art = "a.png", thumbnail = "t.png"}}}},
+               picture_fails = {["t.png"] = "cut short"}})
+        press("Old")
+        open_picture()
+        assert(#pictures == 3, "three calls: " .. #pictures)
+        assert(pictures[1].source == "a.png" and not pictures[1].small, "the big one is the art")
+        assert(pictures[2].source == "t.png" and pictures[2].small, "the small one asks the thumbnail")
+        assert(pictures[3].source == "a.png" and pictures[3].small, "then the art")
+        for _, p in ipairs(pictures) do assert(p.source ~= "1", "never the disc's") end
+        assert(has("t.png: cut short"), "and says why the thumbnail could not be read")
+    end)
+
+    check("40g. the disc's own picture failing is said, and does not stop the pane", function()
+        start({picture_fails = {["1"] = "the disc cannot be read"}})
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        assert(has("the disc cannot be read"), "the reason is written")
+        assert(has("Done"), "the pane is still there")
+    end)
+
+    check("40h. Done and Escape go back to the card's page", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press("Done")
+        assert(has("The disc's") and has("Password"), "back at the card's page")
+        press("The disc's")
+        key("escape")
+        assert(has("The disc's") and has("Password"), "Escape goes back too")
+        key("escape")
+        assert(has("Type") and not has("The disc's"), "then to the card")
+    end)
+
+    check("40i. the pane fits at 640x480 and 1280x720, finger or not", function()
+        for _, size in ipairs({{640, 480}, {1280, 720}}) do
+            for _, touch in ipairs({0, 44}) do
+                ui.touch = touch
+                start({mods = {{name = "Old", folder = "old"}},
+                       manifests = {old = {name = "Old", cards = {{replace = 1, art = "a.png"}}}}})
+                press("Old")
+                open_picture()
+                local width, height = size[1], size[2]
+                texts, fills, pictures = {}, {}, {}
+                draw(width, height)
+                local where = width .. "x" .. height .. ", touch " .. touch .. ": "
+                assert(#pictures == 2, where .. "two pictures: " .. #pictures)
+                local big, small = pictures[1], pictures[2]
+                local left = width * 2 // 5 + 24 * ui.unit
+                for _, p in ipairs({big, small}) do
+                    assert(p.w > 0 and p.h > 0, where .. "a picture with room: " .. p.w .. "x" .. p.h)
+                    assert(p.x >= left and p.x + p.w <= width, where .. "inside the right part: " .. p.x .. "+" .. p.w)
+                    assert(p.y >= 0 and p.y + p.h <= height, where .. "inside the window's height")
+                end
+                assert(big.x + big.w <= small.x or small.x + small.w <= big.x, where .. "the pictures do not overlap")
+                local top, bottom = math.min(big.y, small.y), math.max(big.y + big.h, small.y + small.h)
+                local said = 0
+                for _, t in ipairs(texts) do
+                    if t.x >= left then
+                        said = said + 1
+                        assert(t.middle < top or t.middle > bottom, where .. "a text clear of them: " .. t.text)
+                        assert(t.x <= width and t.middle >= 0 and t.middle <= height, where .. "a text in the window: " .. t.text)
+                    end
+                end
+                assert(said >= 3, where .. "the pane's texts are there: " .. said)
+            end
+        end
+        ui.touch = 0
+    end)
+end
+picture_tests()
 
 check("41. a trap that destroys an attacker has the highest ATK it stops", function()
     local names = dofile(folder .. "names.lua")
