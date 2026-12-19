@@ -2022,7 +2022,7 @@ check("45b. a window too narrow for the tabs has More for the next ones, and bac
     local seen = {}
     for page = 1, 5 do
         local here = 0
-        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Stars", "Values", "Mod"}) do
+        for _, title in ipairs({"Cards", "Drops", "Decks", "Fusions", "Equips", "Rituals", "Duelists", "Starter", "Packs", "Stars", "Values", "Mod"}) do
             local tab = has(title)
             if tab and tab.middle < 100 then
                 seen[title], here = true, here + 1
@@ -2037,7 +2037,7 @@ check("45b. a window too narrow for the tabs has More for the next ones, and bac
     end
     local count = 0
     for _ in pairs(seen) do count = count + 1 end
-    assert(count == 11, "each is in one of the pages: " .. count)
+    assert(count == 12, "each is in one of the pages: " .. count)
 end)
 
 check("46. starter decks and pools: made, filled, weighed, copied and removed", function()
@@ -2140,6 +2140,64 @@ check("47. Guardian Stars: a new one named, its bonuses, and the card's list by 
         key("down")
         key("enter")
         assert(not project_unsaved() and has("Star 11 (not set)"), touch .. ": a card keeps it until another is chosen")
+    end
+    ui.touch = 0
+end)
+
+check("48. packs: made, named, priced, filled, a second rarity, and moved", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        tab("Packs")
+        assert(has_part("sells no packs") and not project_unsaved(), touch .. ": none")
+        press("New")
+        assert(has("left out") and has_part("It has no cards"), touch .. ": one with no cards")
+        press("Price in starchips")
+        assert(has_part("0 to 999999"), touch .. ": its bounds")
+        type("250")
+        key("enter")
+        press("250")
+        type("-1")
+        key("enter")
+        press("Done")
+        assert(has("1"), touch .. ": a minus is no digit of a price")
+        press("Cards a pack")
+        type("41")
+        key("enter")
+        press("Done")
+        assert(has("5  (the game's)") and not has("41"), touch .. ": past the most is not taken")
+        press("Price in starchips")
+        type("250")
+        key("enter")
+        press("Done")
+        assert(has("250"), touch .. ": priced")
+        press("Its cards")
+        press("Add a card")
+        type("Kuriboh")
+        key("enter")
+        type("30")
+        if touch > 0 then assert(not has("Odds"), "the line typed in is the first") end
+        key("enter")
+        assert(has("30  100.0%"), touch .. ": its weight and chance")
+        press("Done")
+        assert(not has("left out"), touch .. ": sold")
+        press("Save")
+        local pack = saved[1].members.packs[1]
+        assert(pack.id == "pack-1" and pack.price == 250 and pack.cards.Kuriboh == 30, touch .. ": saved")
+        press("Copy")
+        press("Up")
+        press("Save")
+        assert(saved[2].members.packs[1].id == "pack-1-copy", touch .. ": copied and moved")
+        press("Remove")
+        press("Name")
+        key("end")
+        type("!")
+        key("enter")
+        key("escape")
+        press("Save")
+        assert(#saved[3].members.packs == 1 and saved[3].members.packs[1].name == "Pack 1!" and saved[3].members.packs[1].id == "pack-1", touch .. ": renamed")
     end
     ui.touch = 0
 end)
