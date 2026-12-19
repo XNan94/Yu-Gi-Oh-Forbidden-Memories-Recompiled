@@ -16,6 +16,7 @@ return function(app)
         if adding then adding = false return true end
         if not open and not deck_open and not chips_open and not cards_open then return false end
         shut()
+        w:scroll_to("tower_lines", row)
         return true
     end
 
@@ -272,7 +273,9 @@ return function(app)
         elseif key == "tower_lines" then
             row = action.row
             if not action.keys then press_line(lines()[row]) end
-        elseif key == "tower_done" then shut()
+        elseif key == "tower_done" then
+            shut()
+            w:scroll_to("tower_lines", row) -- back where it was pressed
         elseif key == "tower_value" and open then
             local value = action.text
             if open.kind == "number" then

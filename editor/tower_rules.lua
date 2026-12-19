@@ -26,7 +26,7 @@ end
 -- What the tower says of itself: `game` is what the game takes when it says nothing.
 local YES = {{true, "Yes"}, {false, "No"}}
 Tower.FIELDS = {
-    {key = "name", title = "Name", kind = "text", max = 63},
+    {key = "name", title = "Name", kind = "text", max = 63, none = "The mod's id"},
     {key = "label", title = "The menu button's words", kind = "text", game = "TOWER", max = 31},
     {key = "unlock", title = "When it opens", kind = "choice", game = "always",
      choices = {{"always", "From the start"}, {"after_ending", "After the ending"}}},
