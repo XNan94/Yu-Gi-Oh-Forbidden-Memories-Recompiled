@@ -21,6 +21,8 @@ typedef struct {
 #define HOOK_LIMIT 4096
 static Hook hooks[HOOK_LIMIT], snapshots[MEMORIES_EVENT_COUNT][HOOK_LIMIT];
 static int count, serial;
+static unsigned generation;
+unsigned Mods_EventsGeneration(void) { return generation; }
 static volatile int mutating;
 static State states[MODS_MAX];
 static unsigned dispatching;
@@ -46,6 +48,7 @@ int Mods_Subscribe(int owner, unsigned event, int priority, MemoriesModCallback 
         hooks[i] = hooks[i - 1];
     hooks[i] = hook;
     count++;
+    generation++;
     __asm__ volatile("" ::: "memory");
     mutating = 0;
     return hook.token;
@@ -56,6 +59,7 @@ void Mods_Unsubscribe(int owner, int token)
     for (i = 0; i < count; i++)
         if (hooks[i].owner == owner && hooks[i].token == token) {
             mutating = 1;
+            generation++;
             memmove(hooks + i, hooks + i + 1, (size_t)(--count - i) * sizeof(*hooks));
             __asm__ volatile("" ::: "memory");
             mutating = 0;
@@ -129,6 +133,8 @@ void Mods_Dispatch(MemoriesModEvent *event)
     Hook *snapshot;
     int i, n = count;
     unsigned bit;
+    if (event && event->type == MEMORIES_EVENT_SETTINGS)
+        generation++; /* a mod may answer otherwise with its option changed */
     if (!event || event->type >= MEMORIES_EVENT_COUNT || !n || mutating)
         return;
     if (asking && event->phase == MEMORIES_AFTER &&

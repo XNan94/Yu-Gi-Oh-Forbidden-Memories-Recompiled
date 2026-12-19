@@ -157,12 +157,13 @@ static void look(void)
          * on a phone: its answer is kept while what it reads is the same.
          * That is the hand and the picks, the caps, the field (a fused
          * card's terrain bonus, for every type a mod may add), the tower
-         * floor's rules, the mods' tables and their hooks (one on the rules
-         * may come or go with the hand open). */
+         * floor's rules, the mods' tables, their hooks and subscriptions
+         * (one on the rules may come or go with the hand open) and their
+         * options. */
         static struct {
             FusionCard hand[FUSION_HAND];
             int prefix[FUSION_HAND], picked, caps[2], field, tower, boosts[FUSION_HELPER_TYPES];
-            unsigned tables, hooks;
+            unsigned tables, hooks, events;
             int code;
         } key, kept;
         static int have;
@@ -180,6 +181,7 @@ static void look(void)
         for (type = 0; type < FUSION_HELPER_TYPES; type++) key.boosts[type] = Duel_GetTerrainBoost(type);
         key.tables = Tables_Generation();
         key.hooks = Hooks_Generation();
+        key.events = Mods_EventsGeneration();
         key.code = rules == &code;
         Fusion_SetCaps(key.caps[0], key.caps[1]); /* Draw's describe reads them too */
         if (!have || memcmp(&key, &kept, sizeof(key))) {

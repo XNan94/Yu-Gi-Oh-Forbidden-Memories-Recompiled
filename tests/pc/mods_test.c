@@ -470,7 +470,14 @@ int main(void)
         after.phase = MEMORIES_AFTER;
         other = after;
         other.type = MEMORIES_EVENT_DAMAGE;
+        unsigned events = Mods_EventsGeneration();
+        int equip = Mods_Subscribe(patcher, MEMORIES_EVENT_EQUIP, 0, preview_probe);
+        assert(Mods_EventsGeneration() != events);
         Mods_Asking(1);
+        other.type = MEMORIES_EVENT_EQUIP;
+        Mods_Dispatch(&other);
+        assert(heard[1] == 0);
+        other.type = MEMORIES_EVENT_DAMAGE;
         Mods_Dispatch(&before); Mods_Dispatch(&after);
         assert(heard[0] == 1 && heard[1] == 0);
         Mods_Dispatch(&other);
@@ -478,7 +485,14 @@ int main(void)
         Mods_Asking(0);
         Mods_Dispatch(&after);
         assert(heard[1] == 2);
+        events = Mods_EventsGeneration();
         Mods_Unsubscribe(patcher, damage);
+        Mods_Unsubscribe(patcher, equip);
+        assert(Mods_EventsGeneration() != events);
+        events = Mods_EventsGeneration();
+        other.type = MEMORIES_EVENT_SETTINGS; /* an option changed in the Mods window */
+        Mods_Dispatch(&other);
+        assert(Mods_EventsGeneration() != events);
     }
     Mods_Unsubscribe(patcher, preview_token);
     assert(!Mods_HasSubscribers(MEMORIES_EVENT_FUSION));

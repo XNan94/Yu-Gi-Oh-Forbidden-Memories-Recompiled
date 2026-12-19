@@ -63,11 +63,12 @@ With the helper off the hand ran at about 105 frames a second.
 
 Looking at the hand must not change the duel. With no code mod on the rules
 the search reads the tables and no mod is asked. When one subscribes to the
-`FUSION` or `EQUIP` event, or hooks `Duel_CheckFusion`, `Duel_CheckEquip`,
-`CardRules_Fusion` or `CardRules_Equip`, the search asks the functions the
-duel asks when a card is placed, so the helper shows what that mod makes or
-forbids. The CPU's search (`ai_script.c`) and AI Hard Mode's ask them the same
-way. While the helper asks:
+`FUSION` or `EQUIP` event, or hooks `Duel_CheckFusion` or `Duel_CheckEquip`,
+the search asks these two functions, as the duel does when a card is placed,
+so the helper shows what that mod makes or forbids. A hook on
+`CardRules_Fusion` or `CardRules_Equip`, where both ways lead, is asked too.
+The CPU's search (`ai_script.c`) and AI Hard Mode's ask them the same way.
+While the helper asks:
 
 - an event's "before" callbacks answer and its "after" ones are not called
   (`Mods_Asking`): nothing was fused;
@@ -77,7 +78,7 @@ way. While the helper asks:
 What it cannot put back is a mod's own memory. **A mod must only answer in a
 "before" callback or such a hook, and count in "after"**: the CPU's search asks
 hundreds of times for one hand. The answers are kept until the hand, the
-picks, the field or the mods' hooks change.
+picks, the field, or the mods' hooks, subscriptions or options change.
 
 A hook on `DuelScene_UpdateCardPlacement` or `Duel_CalcCardStats` is no
 question the helper can ask. With one it shows its answer and adds whose code
