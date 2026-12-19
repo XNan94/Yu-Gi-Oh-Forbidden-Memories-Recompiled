@@ -121,7 +121,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
-                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {},
+                               equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
                                password_file = {}, password_of = {}, password_own = {}, password_written = {}, password_lock = false,
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
@@ -214,12 +214,13 @@ function Project:read_entry(id, entry)
         if value and value >= 0 and value < 1000000 then card[key] = value end
     end
     card.type = index_of(self.names.types, entry.type, card.type)
-    -- The card it plays as (Cards_EffectId): what the equip rules read it for too (Tables_Equip). A
-    -- card's name counts, as the game reads it (Cards_Reference). Kept apart from the card's fields:
-    -- the Cards tab edits none of it (ModProject_Fields), so "As on the disc" of the card keeps it, and
-    -- differs() does not mark an effect-only entry as a change of the card.
+    -- The card it plays as (Cards_EffectId): what the equip rules read it for too (Tables_Equip). A card's name counts,
+    -- as the game reads it (Cards_Reference). Kept apart from the card's fields, with what the file wrote for it.
     local effect = self:number_of(entry.effect)
     if effect then self.card_effects[id] = effect end
+    if effect or not self.card_effects[id] then
+        self.effect_text[id] = (is_text(entry.effect) or math.type(entry.effect) == "integer") and entry.effect or nil
+    end
     card.attribute = index_of(self.names.attributes, entry.attribute, card.attribute, all_letters)
     if type(entry.stars) == "table" then
         card.star1 = index_of(self.names.stars, entry.stars[1] or 0, card.star1, all_letters)
@@ -315,14 +316,32 @@ function Project:touch(id, change, equip)
 end
 
 function Project:set(id, key, value)
-    -- The "effect" is file-only: read_entry reads it into card_effects, and no screen sets it (the
-    -- mod.json is where it is changed). Setting it would leave the file's and the card's apart.
-    if key == "effect" then return false end
+    if key == "effect" then return self:set_effect(id, value) end
     -- The password and the price are under "passwords" (set_password).
     if key == "password" or key == "price" then return self:set_password(id, key, value) end
     if key == "tags" then value = Project.read_tags(value) end
     if self:card(id)[key] == value then return end
     self:touch(id, function() self:edit(id)[key] = value end, EQUIP_FIELDS[key] == true)
+end
+
+-- The card this one plays as, its own when `effect` is the one it has with no "effect" in the mod.
+function Project:set_effect(id, effect)
+    if self:effect_of(id) == effect and self.card_effects[id] then return end
+    self:touch(id, function()
+        self.card_effects[id], self.effect_text[id] = nil, nil
+        if self:effect_of(id) ~= effect then self.card_effects[id] = effect end
+    end, true)
+end
+
+-- The disc's cards whose effect a Magic, Trap or Ritual card may have: those of its type, as the game plays one by the
+-- type its effect has on the disc (Cards_RetailType). None for a monster or an equip, which play by their own rules.
+function Project:effects_for(id)
+    local type_, out = self:type_of(id), {}
+    if math.type(type_) ~= "integer" or type_ < self.names.first_magic or type_ >= self.names.equip_type then return out end
+    for other = 1, self.game.count do
+        if self:disc(other).type == type_ then out[#out + 1] = other end
+    end
+    return out
 end
 
 -- What the mod says of itself: its "name", and its "author", "version" and "description", "" for one it has not.
@@ -345,12 +364,14 @@ end
 -- The card back as the disc has it.
 function Project:reset(id)
     self:touch(id, function()
-        self.entries[id] = nil
+        self.entries[id], self.card_effects[id], self.effect_text[id] = nil, nil, nil
         self:password_touched(id)
     end, true)
 end
 
-function Project:is_changed(id) return self.changed[id] == true or self:password_changed(id) end
+function Project:is_changed(id)
+    return self.changed[id] == true or self.card_effects[id] ~= nil or self:password_changed(id)
+end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.info_edits) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
     #self:equip_edits() > 0 or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() or
     next(self.password_written) ~= nil end
@@ -380,6 +401,7 @@ function Project:fields(id)
     end
     if card.frame ~= 0 then out.frame = self.names.frame_words[card.frame] or card.frame end
     if card.tags then out.tags = card.tags end
+    out.effect = self.effect_text[id] or self.card_effects[id] -- as the file wrote it, until the screen changes it
     return out
 end
 

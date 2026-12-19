@@ -14,6 +14,7 @@ return function(app)
         star2 = {title = "Guardian star 2", names = names.stars},
         frame = {title = "Frame", names = names.frames, pane = "more"}, -- picked from that pane, which it goes back to
     }
+    CHOICES.effect = {title = "Plays as", list = function(id) return app.project:effects_for(id) end}
     local LIMITS = {attack = 5110, defense = 5110, level = 12, price = 999999}
 
     local function filter()
@@ -47,16 +48,28 @@ return function(app)
     end
 
     local function value_name(list, value) return list[value] or tostring(value) end
+    local function effect_name(id) return string.format("%03d  %s", id, app.project:disc(id).name) end
 
-    local function draw_choices(x, y, width, height, card)
+    -- The rows of the list open: how many, the name of each, and the one the card has.
+    local function choice_rows(id, card)
+        local choice = CHOICES[choosing]
+        if not choice.list then
+            return #choice.names + 1, function(i) return choice.names[i - 1] end,
+                math.type(card[choosing]) == "integer" and card[choosing] + 1 or nil
+        end
+        local list, at = choice.list(id), nil
+        for i, value in ipairs(list) do if value == app.project:effect_of(id) then at = i end end
+        return #list, function(i) return effect_name(list[i]) end, at
+    end
+
+    local function draw_choices(x, y, width, height, id, card)
         local choice = CHOICES[choosing]
         local button = ui.text_width("Cancel") + 24 * ui.unit
         w:label(x, y, width - button, choice.title, app.colors.text)
         w:button("cancel", x + width - button, y, button, "Cancel")
         y = y + w.row + 8 * ui.unit
-        w:list("choices", x, y, width, height - w.row - 8 * ui.unit, #choice.names + 1, function(i)
-            return choice.names[i - 1]
-        end, math.type(card[choosing]) == "integer" and card[choosing] + 1 or nil)
+        local count, name, at = choice_rows(id, card)
+        w:list("choices", x, y, width, height - w.row - 8 * ui.unit, count, name, at)
     end
 
     -- The card's text, in the lines the game breaks it in. Written in with a finger's keyboard up, it has all the room
@@ -166,6 +179,15 @@ return function(app)
                 choice(y, 0, "type", "Type")
                 w:button("more", x + g.half + 2 * g.gap, y, g.half, "Password, frame, text")
             end)
+            if #app.project:effects_for(id) > 0 then
+                line({}, function(y)
+                    local effect = app.project:effect_of(id)
+                    local plays = app.project:disc(effect)
+                    w:label(x, y, g.tag, "Effect", app.colors.muted)
+                    w:button("effect", x + g.tag, y, width - g.tag,
+                             plays and plays.type == card.type and effect_name(effect) or "None: pick the card it plays as")
+                end)
+            end
         end)
     end
 
@@ -187,7 +209,7 @@ return function(app)
         elseif choosing == "more" then
             draw_more(x, top, width - x - gap, id, card)
         elseif choosing then
-            draw_choices(x, top, width - x - gap, height - top - gap, card)
+            draw_choices(x, top, width - x - gap, height - top - gap, id, card)
         else
             draw_card(x, top, width - x - gap, id, card)
         end
@@ -227,7 +249,8 @@ return function(app)
             app.project:set(id, key, action.text)
             typed[key] = action.kind == "change" and action.text or nil -- put in order when it is done: a password's zeros
         elseif key == "choices" then
-            app.project:set(id, choosing, action.row - 1)
+            local list = CHOICES[choosing].list
+            app.project:set(id, choosing, list and list(id)[action.row] or action.row - 1)
             -- A row chosen with the keys moves the light; a press is the choice made.
             if not action.keys then choosing = CHOICES[choosing].pane end
         elseif key == "reset" then
@@ -245,7 +268,8 @@ return function(app)
         elseif CHOICES[key] then
             choosing = key
             w:keys_to("choices")
-            w:scroll_to("choices", (math.type(app.project:card(id)[key]) == "integer" and app.project:card(id)[key] or 0) + 1)
+            local _, _, at = choice_rows(id, app.project:card(id))
+            w:scroll_to("choices", at or 1)
         end
     end
 

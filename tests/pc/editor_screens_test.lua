@@ -1751,6 +1751,40 @@ check("38. Escape in the list of frames goes back to the pane", function()
     assert(has("Type") and not has("Done"), "then the card")
 end)
 
+-- The button beside a label: its own text may be in the list of cards too.
+local function press_beside(text)
+    local label = has(text)
+    event({type = "down", x = label.x + 300, y = label.middle, button = 1})
+    event({type = "up", x = label.x + 300, y = label.middle, button = 1})
+    show()
+end
+
+check("39. the card a Magic, Trap or Ritual card plays as is picked from the disc's of its type", function()
+    start()
+    create_mod("My Mod 2!")
+    assert(not has("Effect"), "a monster has none")
+    press("004  Card 4")
+    assert(has("Type") and not has("Effect"), "nor an equip")
+    press("020  Card 20")
+    assert(has("Effect") and starts("020  Card 20"), "a ritual card plays as itself")
+    press_beside("Effect")
+    local title, rituals = assert(has("Plays as"), "the list"), {}
+    for _, t in ipairs(texts) do if t.x >= title.x and t.text:match("^%d%d%d  ") then rituals[#rituals + 1] = t end end
+    assert(#rituals == 4 and rituals[2].text == "024  Card 24" and rituals[4].text == "030  Card 30", "the disc's rituals alone")
+    event({type = "down", x = rituals[2].x + 5, y = rituals[2].middle, button = 1})
+    event({type = "up", x = rituals[2].x + 5, y = rituals[2].middle, button = 1})
+    show()
+    assert(has("Type") and has("024  Card 24"), "picked, and back on the card")
+    press("Save")
+    assert(saved[1].cards[20].effect == 24, "saved")
+    press_beside("Effect")
+    press("Cancel")
+    assert(has("Type") and not project_unsaved(), "nothing picked")
+    press("As on the disc")
+    press("Save")
+    assert(next(saved[2].cards[20]) == nil, "as on the disc, none is written")
+end)
+
 for _, c in ipairs(checks) do
     local ok, why = pcall(c.f)
     if not ok then error(c.name .. ": " .. tostring(why), 0) end

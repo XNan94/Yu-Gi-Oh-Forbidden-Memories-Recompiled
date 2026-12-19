@@ -16,6 +16,7 @@ each opens what the other saved.
   each group by card number); the one chosen on the right: name, ATK,
   DEF, level, attribute, guardian stars and type. ATK and DEF go in tens, up to 5110, which is what the disc's records
   hold. **As on the disc** takes the mod's changes to that card away.
+  A Magic, Trap or Ritual card has an **Effect** too: the card of the disc it plays as, picked from those of its type.
 - **Password, frame, text**, on the card: what the Password screen asks for the card and what it costs, the card's frame,
   its tags and its text. The
   password is up to eight digits (empty: none), the price 0 to 999999 starchips. Of two cards with one password the game

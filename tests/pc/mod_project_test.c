@@ -598,10 +598,19 @@ int main(void)
           "    \"cards\": [{\"replace\": \"Blue-Eyes\", \"attack\": 3000}]\n"
           "}\n");
     {
-        static const ModProjectCard framed[] = { { 3, "{\"level\": 4, \"frame\": \"Purple\", \"tags\": [\"god\", \"hero\"]}" } };
-        check("a frame and tags", "{\"cards\": [{\"replace\": 3, \"frame\": \"Gold\", \"frame_style\": \"x\", \"tags\": []}]}", framed, 1, NULL,
+        static const ModProjectCard framed[] = { { 3, "{\"level\": 4, \"frame\": \"Purple\", \"tags\": [\"god\", \"hero\"], \"effect\": 337}" } };
+        check("a frame and tags", "{\"cards\": [{\"replace\": 3, \"frame\": \"Gold\", \"frame_style\": \"x\", \"tags\": [], \"effect\": \"y\"}]}", framed, 1, NULL,
               "{\n"
-              "    \"cards\": [{\"replace\": 3, \"level\": 4, \"frame\": \"Purple\", \"tags\": [\"god\", \"hero\"], \"frame_style\": \"x\"}]\n"
+              "    \"cards\": [\n"
+              "        {\n"
+              "            \"replace\": 3,\n"
+              "            \"level\": 4,\n"
+              "            \"frame\": \"Purple\",\n"
+              "            \"tags\": [\"god\", \"hero\"],\n"
+              "            \"effect\": 337,\n"
+              "            \"frame_style\": \"x\"\n"
+              "        }\n"
+              "    ]\n"
               "}\n");
     }
     check("replace by number text", "{\"cards\": [{\"replace\": \"7\", \"name\": \"x\"}]}", seven, 1, NULL,

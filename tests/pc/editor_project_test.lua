@@ -183,6 +183,36 @@ do
     assert(p:card(1).tags[1] == string.rep("\u{e9}", 15), "31 bytes at most, no letter cut in two")
 end
 
+-- The card one plays as: what the file wrote stays while it says the same, one the disc lacks too.
+do
+    for _, text in ipairs({"dark hole", "4", 4, "Nobody's", 0, 999}) do
+        local p = project({cards = {{replace = 2, effect = text}}})
+        p:set(2, "attack", 10)
+        assert(p:fields(2).effect == text, "kept as written: " .. tostring(p:fields(2).effect))
+    end
+    for _, odd in ipairs({false, true, {4}, "", 4.5}) do
+        local none = project({cards = {{replace = 2, effect = odd}}})
+        none:set(2, "attack", 10)
+        assert(none:fields(2).effect == nil, "what names nothing is none: " .. tostring(odd))
+    end
+    local twice = project({cards = {{replace = 2, effect = 4}, {replace = 2, effect = "Nobody's"}}})
+    twice:set(2, "attack", 10)
+    assert(twice:effect_of(2) == 4 and twice:fields(2).effect == 4, "of two entries, the one that names a card")
+    local p = project({cards = {{replace = 2, effect = "Dark Hole"}}})
+    p:set(2, "effect", 4)
+    assert(not p:unsaved() and p:fields(2).effect == "Dark Hole", "the one it has is no change")
+    p:set(2, "effect", 5)
+    assert(p:unsaved() and p:effect_of(2) == 5 and p:fields(2).effect == 5, "another")
+    p:set(2, "effect", 2)
+    assert(p:effect_of(2) == 2 and p:fields(2).effect == nil and not p:is_changed(2) and p:unsaved(), "its own: left out")
+    assert(#p:effects_for(1) == 0, "a monster plays as none")
+    assert(same(p:effects_for(4), {4}), "a magic card as the disc's magic cards")
+    p:set(1, "type", 20)
+    assert(same(p:effects_for(1), {4}), "by the type the mod gives it")
+    p:set(1, "type", 23)
+    assert(#p:effects_for(1) == 0, "an equip has its own rules")
+end
+
 -- --- drops ----------------------------------------------------------------
 
 -- The disc's decks have the 16 cards a deck test needs to stay over the game's 14, but Jono's has 10 only.
@@ -767,16 +797,14 @@ local function ritual_merge_tests()
 end
 
 local function ritual_effect_tests()
-    -- F1: a card's mod "effect" is kept in one store (card_effects), not on the card: the Cards tab
-    -- does not mark an effect-only entry as a change, and "As on the disc" does not lose it.
+    -- F1: a card's mod "effect" is kept in one store (card_effects), a change of the card that "As on the disc" takes away.
     local inherited = ritualed({cards = {{replace = 5, effect = 4}}})
     assert(inherited:ritual_of(5) and inherited:ritual_of(5).result == 5, "5 plays by 4's recipe")
-    assert(not inherited:is_changed(5), "an effect-only entry is no change of the card")
+    assert(inherited:is_changed(5) and not inherited:unsaved(), "which is the mod's change of it")
     inherited:reset(5)
-    -- The table worked out again (any later change does): card_effects is all that is left of 5's effect.
-    inherited.ritual_cache = nil
-    assert(inherited:ritual_of(5) and inherited:ritual_of(5).result == 5,
-           "after As on the disc 5 still plays by 4: " .. tostring(inherited:ritual_of(5) and inherited:ritual_of(5).result))
+    assert(inherited:effect_of(5) == 5 and not inherited:is_changed(5) and inherited:unsaved(), "as on the disc it plays as itself")
+    assert(next(inherited:fields(5)) == nil, "and nothing is written of it")
+    assert(not same(inherited:ritual_of(5), ritualed({cards = {{replace = 5, effect = 4}}}):ritual_of(5)), "nor is the ritual 4's")
     -- F4: a card playing by another card's ritual (its mod "effect") is LOCKED: the game's answer
     -- is the other card's, which this tab cannot show or write safely. The note says why, and Save
     -- writes nothing for it.
