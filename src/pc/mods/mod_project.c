@@ -1012,12 +1012,13 @@ static int rituals_edited(const ModProject *project)
 /* One entry the editor set, as the game reads it: its card and the rest of the
  * entry, every key of it (a body the editor made from what the screen has). A
  * gate the body has is written as it is, after the card. */
-static void add_ritual_rule(JsonText *out, int *first, const ModProjectRitual *edit, const JsonValue *body)
+static void add_ritual_rule(JsonText *out, int *first, const ModProjectRitual *edit, const JsonValue *body,
+                            const ModProject *project)
 {
     const JsonValue *member;
     add_comma(out, first);
     JsonText_Add(out, "{\"card\": ");
-    JsonText_Number(out, edit->card);
+    add_card_name(out, edit->card, project);
     for (member = Json_At(body, 0); member; member = Json_Next(member)) {
         int first_member = 1;
         JsonText_Add(out, ", ");
@@ -1058,7 +1059,7 @@ static int add_rituals(JsonText *out, int *first, const JsonValue *value, const 
     for (i = 0; i < project->ritual_count; i++) {
         /* Nothing left of the rule: its own entry is gone, and no entry takes its place. */
         if (Json_Count(Json_Root(bodies[i])) == 0) continue;
-        add_ritual_rule(&text, &inner, &project->rituals[i], Json_Root(bodies[i]));
+        add_ritual_rule(&text, &inner, &project->rituals[i], Json_Root(bodies[i]), project);
         any = 1;
     }
     JsonText_Add(&text, "]");
@@ -1388,8 +1389,10 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     }
     for (i = 0; i < ritual_count; i++) {
         const char *body = project->rituals[i].body ? project->rituals[i].body : "{}";
-        if (project->rituals[i].card < 1) {
-            fail(why, why_size, "a ritual rule has no card");
+        if (project->rituals[i].card < 1 || (project->rituals[i].card > 722 && !own_has(project, project->rituals[i].card))) {
+            snprintf(message, sizeof message, "ritual card %d is not 1 to 722 and no card of the mod's own",
+                     project->rituals[i].card);
+            fail(why, why_size, message);
             goto done;
         }
         ritual_bodies[i] = Json_Parse(body, error, sizeof error);

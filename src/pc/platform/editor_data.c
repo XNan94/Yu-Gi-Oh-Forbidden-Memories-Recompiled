@@ -716,6 +716,8 @@ typedef struct SaveRituals {
     ModProjectRitual *edits;
     JsonText *bodies;
     int count, room;
+    const ModProjectOwn *own; /* the mod's own cards, which a rule may name (collected before it) */
+    int own_count;
 } SaveRituals;
 
 /* One duelist edit the script changed: an old entry's place (`place`, 0 for an added one), whether it
@@ -980,11 +982,25 @@ static const char *const ritual_keys[] = {"tributes", "tributes_from", "result",
  * nested as deeply as the JSON reader allows (json.c DEPTH_MAX); past RITUAL_VALUE_DEPTH it is an
  * error, and each level checks the Lua stack first (it recurses once per level). */
 #define RITUAL_VALUE_DEPTH 70
-static void add_ritual_value(lua_State *L, JsonText *out, const char *key, int depth)
+static void add_ritual_value(lua_State *L, JsonText *out, const char *key, int depth,
+                             const ModProjectOwn *own, int own_count, int card_slot)
 {
     luaL_checkstack(L, 5, "a ritual's value is nested too deeply");
     if (depth > RITUAL_VALUE_DEPTH) luaL_error(L, "a ritual's \"%s\" is nested too deeply", key);
-    if (lua_isinteger(L, -1)) JsonText_Number(out, (long)lua_tointeger(L, -1));
+    if (lua_isinteger(L, -1)) {
+        /* A card above the disc's is one of the mod's own, written as its text (as the equips do it):
+         * a plain tribute, a requirement's "card", or the result. Where a card belongs, one that is
+         * neither a disc card nor the mod's own is refused; any other number is what it is. */
+        lua_Integer card = lua_tointeger(L, -1);
+        const char *name = NULL;
+        for (int k = 0; card > CARD_COUNT && k < own_count; k++) {
+            if (own[k].id == card) name = own[k].text;
+        }
+        if (card_slot && card > CARD_COUNT && !name)
+            luaL_error(L, "a ritual's card is not a card: %d", (int)card);
+        if (name) JsonText_String(out, name);
+        else JsonText_Number(out, (long)card);
+    }
     else if (lua_type(L, -1) == LUA_TSTRING) JsonText_String(out, lua_tostring(L, -1));
     else if (lua_type(L, -1) == LUA_TBOOLEAN) JsonText_Add(out, lua_toboolean(L, -1) ? "true" : "false");
     else if (lua_istable(L, -1)) {
@@ -1000,7 +1016,7 @@ static void add_ritual_value(lua_State *L, JsonText *out, const char *key, int d
             for (lua_Integer i = 1; i <= count; i++) {
                 lua_rawgeti(L, -1, i);
                 if (i > 1) JsonText_Add(out, ", ");
-                add_ritual_value(L, out, key, depth + 1);
+                add_ritual_value(L, out, key, depth + 1, own, own_count, card_slot);
                 lua_pop(L, 1);
             }
             JsonText_Add(out, "]");
@@ -1013,7 +1029,8 @@ static void add_ritual_value(lua_State *L, JsonText *out, const char *key, int d
                 first = 0;
                 JsonText_String(out, lua_tostring(L, -2));
                 JsonText_Add(out, ": ");
-                add_ritual_value(L, out, key, depth + 1);
+                add_ritual_value(L, out, key, depth + 1, own, own_count,
+                                 lua_type(L, -2) == LUA_TSTRING && strcmp(lua_tostring(L, -2), "card") == 0);
             }
             JsonText_Add(out, "}");
         }
@@ -1031,7 +1048,7 @@ static int collect_rituals(lua_State *L)
         if (!lua_istable(L, -1)) return luaL_error(L, "a ritual rule is a table");
         if (rituals->count == rituals->room) return luaL_error(L, "too many rituals");
         lua_getfield(L, -1, "card");
-        rituals->edits[rituals->count].card = fusion_card(L, -1, "a ritual's card", NULL, 0);
+        rituals->edits[rituals->count].card = fusion_card(L, -1, "a ritual's card", rituals->own, rituals->own_count);
         lua_pop(L, 1);
         /* Where the editor's own entry of the card was in the file, so it is not written again. */
         lua_getfield(L, -1, "own_at");
@@ -1059,7 +1076,8 @@ static int collect_rituals(lua_State *L)
                 first = 0;
                 JsonText_String(text, ritual_keys[k]);
                 JsonText_Add(text, ": ");
-                add_ritual_value(L, text, ritual_keys[k], 0);
+                add_ritual_value(L, text, ritual_keys[k], 0, rituals->own, rituals->own_count,
+                                 strcmp(ritual_keys[k], "tributes") == 0 || strcmp(ritual_keys[k], "result") == 0);
             }
             lua_pop(L, 1);
         }
@@ -1427,6 +1445,8 @@ static int project_save(lua_State *L)
         fusions.own_count = own.count;
         equips.own = own.cards;
         equips.own_count = own.count;
+        rituals.own = own.cards;
+        rituals.own_count = own.count;
     }
     if (status == LUA_OK && !lua_isnil(L, 5)) {
         lua_pushcfunction(L, collect_fusions);

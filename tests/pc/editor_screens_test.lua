@@ -827,13 +827,13 @@ check("8g21. the Rituals screen at a phone's size: its rows on the screen, and a
         end
         assert(#rows == #disc_rituals, "the rows are on the screen: " .. #rows)
         press(rows[1].text)
-        -- The recipe takes the place of "Pick a ritual below": its line is the right column's.
+        -- The recipe takes the place of "Pick a ritual": its line is the right column's.
         local recipe
         for _, t in ipairs(texts) do
             if t.text:find(" = ", 1, true) and t.x > 700 and t.middle < 700 then recipe = t end
         end
         assert(recipe, "a row pressed shows its recipe: " .. (recipe and recipe.text or "no recipe"))
-        assert(not has("Pick a ritual below"), "and the prompt is gone")
+        assert(not has("Pick a ritual"), "and the prompt is gone")
     end)
 end)
 
@@ -4180,6 +4180,236 @@ local function naming_tests()
         press("Equips")
         press("Save")
         assert(#saved == 0, "nothing changed: the equips are left as they are")
+    end)
+
+    check("55a. Rituals: an own copy of a Ritual card is listed first, its page its base's with the hint", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 24, id = "rit", name = "Rit"}}}}})
+        press("Old")
+        press("Rituals")
+        local own, disc = has("+  Rit"), has("024  Card 24")
+        assert(own, "the own ritual is listed")
+        assert(disc and own.middle < disc.middle,
+               "and first: " .. tostring(own.middle) .. " is not above " .. tostring(disc and disc.middle))
+        press("+  Rit")
+        local line = starts("Card 2 + Card 3 + Card 4 = Card 5")
+        assert(line, "its base's recipe: " .. tostring(line and line.text))
+        assert(has("It makes what Card 24 makes, as its copy"),
+               "with the hint: " .. tostring((has_part("It makes") and has_part("It makes").text)))
+        press("Save")
+        assert(#saved == 0, "nothing is unsaved by looking: " .. #saved)
+    end)
+
+    check("55b. Rituals: a tribute changed to an own monster: both own cards by number, their texts in `own`", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   cards = {{copy = 24, id = "rit", name = "Rit"}, {copy = 7, id = "mon", name = "Mon"}}}}})
+        press("Old")
+        press("Rituals")
+        press("+  Rit")
+        press("Card 2")
+        press("A name or number")
+        type("mon")
+        press("+  Mon")
+        local line = starts("Mon + Card 3 + Card 4 = Card 5")
+        assert(line, "the tribute shown: " .. tostring(line and line.text))
+        press("Save")
+        local s = saved[#saved]
+        local rules = s and s.rituals or {}
+        local rule
+        for _, each in ipairs(rules) do if each.card == 723 then rule = each end end
+        assert(rule, "a rule for the own ritual")
+        assert(rule.tributes and rule.tributes[1] == 724,
+               "its tribute is the own monster: " .. tostring(rule.tributes and rule.tributes[1]))
+        local own = (s and s.own) or {}
+        assert(own[723] == "mod:rit:1", "the ritual's text: " .. tostring(own[723]))
+        assert(own[724] == "mod:mon:1", "the monster's text: " .. tostring(own[724]))
+        for _, each in ipairs(rules) do assert(each.card ~= 24, "no rule for the base: " .. tostring(each.card)) end
+        press("024  Card 24")
+        local base = starts("Card 2 + Card 3 + Card 4 = Card 5")
+        assert(base, "the base's ritual is unchanged: " .. tostring(base and base.text))
+    end)
+
+    check("55c. Rituals: the result an own card, then As its base: the base's recipe, and no body saved", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   cards = {{copy = 24, id = "rit", name = "Rit"}, {copy = 25, id = "alt", name = "Alt"}},
+                                   rituals = {{card = "mod:rit:1", tributes = {2}, result = 5}}}}})
+        press("Old")
+        press("Rituals")
+        press("+  Rit")
+        press("Card 5")
+        press("A name or number")
+        type("alt")
+        press("+  Alt")
+        local line = starts("Card 2 = Alt")
+        assert(line, "the result shown: " .. tostring(line and line.text))
+        press("As its base")
+        line = starts("Card 2 + Card 3 + Card 4 = Card 5")
+        assert(line, "the base's recipe again: " .. tostring(line and line.text))
+        assert(has("It makes what Card 24 makes, as its copy"),
+               "with the hint: " .. tostring((has_part("It makes") and has_part("It makes").text)))
+        press("Save")
+        local rules = saved[#saved] and saved[#saved].rituals or {}
+        local rule
+        for _, each in ipairs(rules) do if each.card == 723 then rule = each end end
+        assert(rule, "a rule for it")
+        assert(rule.own_at == 1, "the file's entry: " .. tostring(rule.own_at))
+        assert(rule.tributes == nil and rule.result == nil,
+               "no body: " .. tostring(rule.tributes) .. " " .. tostring(rule.result))
+    end)
+
+    check("55d. Rituals: a file's rule by texts is shown with the names, and is not unsaved", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   cards = {{copy = 24, id = "rit", name = "Rit"}, {copy = 7, id = "mon", name = "Mon"}},
+                                   rituals = {{card = "mod:rit:1", tributes = {2, {card = "mod:mon:1"}}, result = 5}}}}})
+        press("Old")
+        press("Rituals")
+        press("+  Rit")
+        local line = starts("Card 2 + Mon = Card 5")
+        assert(line, "the names of the file's texts: " .. tostring(line and line.text))
+        assert(not project_unsaved(), "not unsaved: " .. #saved)
+        local count = #saved
+        press("Save")
+        assert(#saved == count, "a second Save writes nothing: " .. #saved)
+    end)
+
+    check("55e. Rituals: Take it out is refused while a ritual names the card, each way, and goes after", function()
+        local function take_out()
+            press("Cards")
+            press("+  Mon")
+            press("Frame, text, drops")
+            press("Take it out")
+        end
+        local function refused()
+            local said = starts("Still in a ritual of")
+            assert(said, "refused: " .. tostring(texts[#texts] and texts[#texts].text))
+        end
+        local function open(rituals)
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {id = "mod", name = "Old",
+                                       cards = {{copy = 24, id = "rit", name = "Rit"},
+                                                {copy = 24, id = "mon", name = "Mon"}},
+                                       rituals = rituals}}})
+            press("Old")
+        end
+        -- As the ritual of a rule: its own rule, set on the screen.
+        open()
+        press("Rituals")
+        press("+  Mon")
+        press("Card 2")
+        press("A name or number")
+        type("card 1")
+        press("001  Card 1")
+        take_out()
+        refused()
+        press("Rituals")
+        press("+  Mon")
+        press("As its base")
+        press("Cards")
+        press("+  Mon")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Mon"), "taken out after As its base")
+        -- As a tribute of another ritual.
+        open()
+        press("Rituals")
+        press("024  Card 24")
+        press("Card 2")
+        press("A name or number")
+        type("mon")
+        press("+  Mon")
+        take_out()
+        refused()
+        press("Rituals")
+        press("024  Card 24")
+        press("Mon")
+        press("A name or number")
+        type("card 1")
+        press("001  Card 1")
+        press("Cards")
+        press("+  Mon")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Mon"), "taken out after another tribute")
+        -- As the result.
+        open()
+        press("Rituals")
+        press("024  Card 24")
+        press("Card 5")
+        press("A name or number")
+        type("mon")
+        press("+  Mon")
+        take_out()
+        refused()
+        press("Rituals")
+        press("024  Card 24")
+        press("Mon")
+        press("A name or number")
+        type("card 9")
+        press("009  Card 9")
+        press("Cards")
+        press("+  Mon")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Mon"), "taken out after another result")
+    end)
+
+    check("55f. Rituals: the own rule deleted and the card taken out in one Save: the entry is left out", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   cards = {{copy = 24, id = "rit", name = "Rit"}, {copy = 7, id = "mon", name = "Mon"}},
+                                   rituals = {{card = "mod:rit:1", tributes = {"mod:mon:1"}, result = 5}}}}})
+        press("Old")
+        press("Rituals")
+        press("+  Rit")
+        press("As its base")
+        press("Cards")
+        press("+  Mon")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Mon"), "the card goes: the rule no longer names it")
+        press("Save")
+        assert(#saved == 1, "Save happens: " .. #saved)
+        local rules = saved[1].rituals or {}
+        local rule
+        for _, each in ipairs(rules) do if each.card == 723 then rule = each end end
+        assert(rule and rule.own_at == 1, "the file's own entry: " .. tostring(rule and rule.own_at))
+        assert(rule.tributes == nil and rule.result == nil,
+               "left out, no body: " .. tostring(rule.tributes) .. " " .. tostring(rule.result))
+        assert(not project_unsaved(), "nothing is unsaved after")
+    end)
+
+    check("55g. Rituals: a copy shows its base's gate, and still gets a rule of its own", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   settings = {{key = "gate", type = "toggle"}},
+                                   cards = {{copy = 24, id = "rit", name = "Rit"},
+                                            {copy = 24, id = "mon", name = "Mon"}},
+                                   rituals = {{card = 24, tributes = {2, 3, 4}, result = 9,
+                                               setting = "gate", value = 1}}}}})
+        press("Old")
+        press("Rituals")
+        -- The copy has no rule of its own: it makes what its base makes, its gate too.
+        press("+  Rit")
+        assert(starts("Another rule takes over while"), "the copy's page notes the base's gate: " ..
+               tostring(texts[#texts] and texts[#texts].text))
+        -- Its result changed: it gets a rule of its own, whatever the base's.
+        press("Card 5")
+        press("A name or number")
+        type("mon")
+        press("+  Mon")
+        press("Save")
+        assert(#saved == 1, "Save happens: " .. #saved)
+        local rules = saved[1].rituals or {}
+        local own
+        for _, each in ipairs(rules) do
+            assert(each.card ~= 24, "nothing is written for the gated base")
+            if each.card == 723 then own = each end
+        end
+        assert(own, "the copy's rule is written, card 723")
+        assert(own.result == 724, "with the own monster picked as its result: " .. tostring(own.result))
     end)
 
     check("53e. the Fusions picker's row of the longest own name fits at 640x480 and 1600x720 with touch 90", function()

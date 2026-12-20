@@ -421,6 +421,8 @@ static void check_rituals(const char *what, const char *old, const ModProjectRit
     project.card_named = named;
     project.rituals = rituals;
     project.ritual_count = ritual_count;
+    project.own = test_own;
+    project.own_count = test_own_count;
     if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
         printf("FAIL %s: refused (%s)\n", what, why);
         failures++;
@@ -441,6 +443,8 @@ static void refuse_rituals(const char *what, const char *old, const ModProjectRi
     project.card_named = named;
     project.rituals = rituals;
     project.ritual_count = ritual_count;
+    project.own = test_own;
+    project.own_count = test_own_count;
     if (ModProject_Merge(old, &project, &out, why, sizeof why)) {
         printf("FAIL %s: accepted\n", what);
         failures++;
@@ -1511,6 +1515,18 @@ int main(void)
                      "{\n    \"id\": \"m\",\n    \"equips\": [{\"card\": 5, \"add\": [7]}, "
                      "{\"card\": \"mod:ding:1\", \"add\": [12], \"remove\": [13]}]\n}\n");
         refuse_equips("an own card the mod does not have", "{}", own_unknown, 1);
+        /* The same for rituals: an own card as the rule's card, a plain tribute, a requirement's
+         * "card" (with a second condition) and the result, written by the writer as the texts the
+         * body already has; and a card above the disc's that own has not, refused. */
+        static const ModProjectRitual own_ritual[] = { { 723, "{\"tributes\": [\"mod:ding:1\", "
+            "{\"card\": \"mod:ding:1\", \"type\": \"Dragon\", \"max_level\": 4}], \"result\": \"mod:ding:1\"}", 0 } };
+        static const ModProjectRitual own_rule_unknown[] = { { 725, "{}", 0 } };
+        check_rituals("an own card in a ritual's card, tribute, requirement and result", "{\"id\": \"m\"}",
+                      own_ritual, 1,
+                      "{\n    \"id\": \"m\",\n    \"rituals\": [\n        {\n            \"card\": \"mod:ding:1\",\n"
+                      "            \"tributes\": [\"mod:ding:1\", {\"card\": \"mod:ding:1\", \"type\": \"Dragon\", "
+                      "\"max_level\": 4}],\n            \"result\": \"mod:ding:1\"\n        }\n    ]\n}\n");
+        refuse_rituals("an own card the mod does not have", "{\"id\": \"m\"}", own_rule_unknown, 1);
         test_own = NULL;
         test_own_count = 0;
         check_equips("a file without own cards is kept as it is",

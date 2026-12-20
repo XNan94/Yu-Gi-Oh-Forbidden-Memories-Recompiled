@@ -780,6 +780,10 @@ return function(Project, Names)
             if edited[card] then
                 untouched_skipped = untouched_skipped + 1
                 skip("the untouched rituals", "an edit touched the card")
+            elseif edited[select(2, reference(saved_manifest_, card))] then
+                -- It plays as a card an edit touched (its "effect"), so its answer is that one's, changed too.
+                untouched_skipped = untouched_skipped + 1
+                skip("the untouched rituals", "an edit touched the card it plays as")
             else
                 untouched_checked = untouched_checked + 1
                 if not same_row(start[card], after[card]) then

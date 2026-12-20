@@ -20,6 +20,14 @@ return function(app)
 
     local function name(id) return id and app.project:ritual_name(id) or "" end
 
+    -- A card's row: its disc number (three digits) and its name, or "+  name" for one the mod adds.
+    local function card_row(id)
+        if type(id) ~= "number" then return "" end
+        local text = name(id)
+        if id > app.project.game.count then return "+  " .. text end
+        return string.format("%03d  %s", id, text)
+    end
+
     -- A tribute as one reads it: a card's name, or what a condition asks for.
     local CONDITION_KEYS = {"card", "type", "fusion_group", "min_attack", "min_defense", "max_attack",
                             "max_defense", "min_level", "max_level", "defense_gt_attack"}
@@ -39,16 +47,18 @@ return function(app)
 
     -- The list: every ritual of the mod's table whose name has the search in it.
     local function rows()
-        local list, wanted = {}, search:lower()
+        local list, wanted, own = {}, search:lower(), {}
         for _, row in ipairs(app.project:ritual_rows()) do
             -- A ritual the mod added and then took away leaves nothing to show.
             if not (row.removed and not app.project:disc_ritual(row.ritual)) then
                 local text = name(row.ritual)
                 if wanted == "" or text:lower():find(wanted, 1, true) or tostring(row.ritual) == wanted then
-                    list[#list + 1] = row
+                    -- The mod's own first, then the disc's.
+                    if row.ritual > app.project.game.count then own[#own + 1] = row else list[#list + 1] = row end
                 end
             end
         end
+        for i = #own, 1, -1 do table.insert(list, 1, own[i]) end
         return list
     end
 
@@ -71,19 +81,19 @@ return function(app)
         return false
     end
 
-    -- The picker: a search and the disc's cards it finds.
+    -- The picker: a search and the cards it finds -- the mod's own first (pool_search).
     local function draw_picker(x, y, room, height, gap)
         local u = ui.unit
         local tag = ui.text_width("Search") + 8 * u
         local cancel = ui.text_width("Cancel") + 24 * u
-        local found = app.project:search(pick_search)
+        local found = app.project:pool_search(pick_search)
         w:label(x, y, tag, "Search", app.colors.muted)
         w:field("pick_search", x + tag, y, room - tag - cancel - gap, pick_search,
                 {max = 30, keeps = true, placeholder = "A name or number"})
         w:button("cancel_pick", x + room - cancel, y, cancel, "Cancel")
         y = y + w.row + gap // 2
         w:list("pick_found", x, y, room, math.max(height - y - gap, w.row), #found, function(i)
-            return string.format("%03d  %s", found[i], app.project:disc(found[i]).name)
+            return card_row(found[i])
         end, found[1])
     end
 
@@ -113,6 +123,9 @@ return function(app)
             if conditional(row) then
                 lines[#lines + 1] = {text = "This ritual's tributes have conditions: edit conditions in mod.json"}
             end
+            if row.from_base then
+                lines[#lines + 1] = {text = "It makes what " .. name(row.from_base) .. " makes, as its copy"}
+            end
             if row.from and row.from ~= "field" then
                 lines[#lines + 1] = {text = "Tributes from the " .. row.from}
             end
@@ -126,7 +139,7 @@ return function(app)
                 lines[#lines + 1] = {text = "this rule is not used by the game: " .. why}
             end
         else
-            lines[#lines + 1] = {text = "Pick a ritual below"}
+            lines[#lines + 1] = {text = "Pick a ritual"}
         end
         return lines
     end
@@ -185,7 +198,8 @@ return function(app)
         end
 
         local function reset_button(bx, by, bwidth)
-            w:button("reset", bx, by, bwidth, "As on the disc",
+            local own = selected ~= nil and selected > app.project.game.count
+            w:button("reset", bx, by, bwidth, own and "As its base" or "As on the disc",
                      {disabled = locked or only_gated or not (selected and app.project:ritual_changed(selected))})
         end
 
@@ -193,8 +207,8 @@ return function(app)
             w:list("rituals", lx, ly, lroom, math.max(lheight - ly - gap, w.row), #list, function(i)
                 local each = list[i]
                 local result = each.removed and "taken away" or
-                               (each.result and string.format("%03d  %s", each.result, name(each.result)) or "never")
-                return string.format("%03d  %s", each.ritual, name(each.ritual)), (each.mod and "mod " or "") .. result
+                               (each.result and card_row(each.result) or "never")
+                return card_row(each.ritual), (each.mod and "mod " or "") .. result
             end, row_of(list, selected))
         end
 
@@ -278,7 +292,7 @@ return function(app)
         elseif key == "cancel_pick" then
             picking = nil
         elseif key == "pick_found" and action.row then
-            local found = app.project:search(pick_search)
+            local found = app.project:pool_search(pick_search)
             if found[action.row] then picked(found[action.row]) end
         elseif key and key:match("^pick_tribute%d$") then
             picking, pick_search = key:sub(6), ""
