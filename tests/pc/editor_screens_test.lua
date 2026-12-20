@@ -535,6 +535,253 @@ check("8i. taking out a mod-added pair lets go of it: the buttons act on nothing
     assert(button_of("As on the disc").color == colors.disabled, "As on the disc is off too")
 end)
 
+check("8g1. a rule of the file's taken out is saved as a null, once", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {4, 5}, result = 9}}}}})
+    press("Fusions")
+    press("004  Card 4 + Card 5")
+    press("Take out")
+    assert(not has("004  Card 4 + Card 5"), "the row is gone")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    local rules = saved[1].fusions
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].with[1] == 4 and rules[1].with[2] == 5 and rules[1].result == nil, "the pair, no result")
+    press("Save")
+    assert(#saved == 1, "nothing unsaved: a second Save writes nothing")
+end)
+
+check("8g2. a fusion added on the screen and taken out before the Save writes nothing", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Fusions")
+    pick("First card", 20)
+    pick("Second card", 21)
+    pick("Result card", 22)
+    press("Add fusion")
+    press("020  Card 20 + Card 21")
+    press("Take out")
+    assert(not has("020  Card 20 + Card 21"), "the row is gone")
+    press("Save")
+    assert(not saved[1] or not saved[1].fusions or next(saved[1].fusions) == nil, "nothing written for the pair")
+end)
+
+check("8g3. the row of a taken out rule stays gone after the Save, and the pair set anew is saved", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {4, 5}, result = 9}}}}})
+    press("Fusions")
+    press("004  Card 4 + Card 5")
+    press("Take out")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    assert(not has("004  Card 4 + Card 5"), "the row is still gone after the Save")
+    pick("First card", 4)
+    pick("Second card", 5)
+    pick("Result card", 9)
+    press("Add fusion")
+    assert(has("004  Card 4 + Card 5"), "the pair is listed again")
+    press("Save")
+    assert(#saved == 2, "saved twice")
+    local rules = saved[2].fusions
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].with[1] == 4 and rules[1].with[2] == 5 and rules[1].result == 9, "the pair and its result")
+end)
+
+check("8g4. a pair whose file rule the editor cannot read is left alone", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {4, 5}, result = 9},
+                                                       {with = {4, 5}, result = "other:card:1"}}}}})
+    press("Fusions")
+    assert(not project_unsaved(), "nothing to write as it is")
+    -- A card changed: the fusions still write nothing.
+    press("Cards")
+    press("001  Card 1")
+    press(after("ATK"))
+    key("end")
+    for _ = 1, 6 do key("backspace") end
+    type("2000")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    assert(not saved[1].fusions or next(saved[1].fusions) == nil, "no fusion written")
+    -- Taken out: one null, the row gone, and nothing after.
+    press("Fusions")
+    press("004  Card 4 + Card 5")
+    press("Take out")
+    press("Save")
+    assert(#saved == 2, "saved twice")
+    local rules = saved[2].fusions
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].with[1] == 4 and rules[1].with[2] == 5 and rules[1].result == nil, "the pair, no result")
+    assert(not has("004  Card 4 + Card 5"), "the row is gone after the Save")
+    press("Save")
+    assert(#saved == 2, "a second Save writes nothing")
+end)
+
+check("8g6. a file nobody touched has nothing to save", function()
+    local files = {
+        {{remove = 4}},
+        {{with = {2, 3}, result = 4}, {remove = 4}},
+        {{with = {1, 3}, result = "other:card:1"}, {with = {2, 3}, result = 4}, {remove = 4}},
+        {{with = {1, 3}, result = "other:card:1"}, {remove = 4}},
+    }
+    for i, fusions in ipairs(files) do
+        start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+               manifests = {old = {name = "Old", fusions = fusions}}})
+        press("Fusions")
+        assert(not project_unsaved(), i .. ": nothing to write as it is")
+    end
+end)
+
+check("8g7. a pair added on the screen is the only rule saved", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {2, 3}, result = 4}, {remove = 4}}}}})
+    press("Fusions")
+    pick("First card", 4)
+    pick("Second card", 5)
+    pick("Result card", 9)
+    press("Add fusion")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    local rules = saved[1].fusions
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].with[1] == 4 and rules[1].with[2] == 5 and rules[1].result == 9, "the pair and its result")
+end)
+
+check("8g9. As on the disc of a pair the file changed is saved as the disc's rule", function()
+    for _, rule in ipairs({{with = {1, 2}, result = 5},
+                           setmetatable({with = {1, 2}, result = false}, {__null = {result = true}})}) do
+        start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+               manifests = {old = {name = "Old", fusions = {rule}}}})
+        press("Fusions")
+        press("001  Card 1 + Card 2")
+        press("As on the disc")
+        press("Save")
+        assert(#saved == 1, "saved once")
+        local rules = saved[1].fusions
+        assert(rules and #rules == 1, "one rule written")
+        assert(rules[1].with[1] == 1 and rules[1].with[2] == 2 and rules[1].result == 3, "the disc's result")
+        assert(not has_part("mod "), "the row is the disc's: no mod")
+        press("001  Card 1 + Card 2")
+        assert(button_of("As on the disc").color == dofile(folder .. "widgets.lua").colors.disabled,
+               "the row is the disc's: As on the disc is off")
+        press("Save")
+        assert(#saved == 1, "a second Save writes nothing")
+    end
+end)
+
+check("8g10. a pair a remove took away, added again, is the one rule saved", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{remove = 4}}}}})
+    press("Fusions")
+    pick("First card", 1)
+    pick("Second card", 3)
+    pick("Result card", 4)
+    press("Add fusion")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    local rules = saved[1].fusions
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].with[1] == 1 and rules[1].with[2] == 3 and rules[1].result == 4, "the pair and its result")
+end)
+
+check("8g11. a result the file sets, set to it again on the screen, writes nothing", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {1, 2}, result = 5}}}}})
+    press("Fusions")
+    press("001  Card 1 + Card 2")
+    pick("First card", 1)
+    pick("Second card", 2)
+    pick("Result card", 5)
+    press("Add fusion")
+    press("Save")
+    assert(not saved[1] or not saved[1].fusions or next(saved[1].fusions) == nil, "nothing written for the pair")
+end)
+
+check("8g12. a file rule that says what the disc says is no mod, until the screen changes it", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {1, 2}, result = 3}}}}})
+    press("Fusions")
+    assert(has("001  Card 1 + Card 2") and not has_part("mod "), "the row is the disc's: no mod")
+    press("001  Card 1 + Card 2")
+    pick("First card", 1)
+    pick("Second card", 2)
+    pick("Result card", 5)
+    press("Add fusion")
+    assert(has_part("mod "), "changed on the screen: the row is the mod's")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    local rules = saved[1].fusions
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].with[1] == 1 and rules[1].with[2] == 2 and rules[1].result == 5, "the pair and its result")
+end)
+
+check("8g13. a rule the disc already makes is no fusion to write", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Fusions")
+    pick("First card", 1)
+    pick("Second card", 2)
+    pick("Result card", 3)
+    press("Add fusion")
+    press("Save")
+    local s = saved[#saved]
+    assert(s == nil or s.fusions == nil or next(s.fusions) == nil, "no fusion written: " .. tostring(s and s.fusions))
+end)
+
+check("8g14. a pair the file has twice is set once, and setting it again writes nothing", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {4, 5}, result = 9},
+                                                        {with = {4, 5}, result = "other:card:1"}}}}})
+    press("Fusions")
+    press("004  Card 4 + Card 5")
+    pick("First card", 4)
+    pick("Second card", 5)
+    pick("Result card", 8)
+    press("Add fusion")
+    press("Save")
+    local rules = saved[#saved] and saved[#saved].fusions
+    assert(rules and #rules == 1 and rules[1].with[1] == 4 and rules[1].with[2] == 5 and rules[1].result == 8,
+           "one rule, 8: " .. tostring(rules and rules[1]))
+    press("004  Card 4 + Card 5")
+    pick("First card", 4)
+    pick("Second card", 5)
+    pick("Result card", 8)
+    press("Add fusion")
+    local count = #saved
+    press("Save")
+    assert(#saved == count or next(saved[#saved].fusions or {}) == nil, "a second Save writes no fusion")
+end)
+
+check("8g8. both recipes of a result taken out are written as their pairs", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Fusions")
+    press("001  Card 1 + Card 3")
+    press("Take out")
+    press("002  Card 2 + Card 3")
+    press("Take out")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    local rules = saved[1].fusions
+    assert(rules and #rules == 2, "two rules written")
+    assert(rules[1].with[1] == 1 and rules[1].with[2] == 3 and rules[1].result == nil and rules[1].remove == nil,
+           "the first pair, no result")
+    assert(rules[2].with[1] == 2 and rules[2].with[2] == 3 and rules[2].result == nil and rules[2].remove == nil,
+           "the second pair, no result")
+end)
+
+check("8g5. a disc fusion taken out is written as before", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Fusions")
+    press("001  Card 1 + Card 3")
+    press("Take out")
+    press("Save")
+    local rules = saved[1] and saved[1].fusions
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].with[1] == 1 and rules[1].with[2] == 3 and rules[1].result == nil, "the pair, no result")
+end)
+
 check("8h. the fusions screen draws whole at 960 and at 640", function()
     for _, width in ipairs({960, 640}) do
         start()

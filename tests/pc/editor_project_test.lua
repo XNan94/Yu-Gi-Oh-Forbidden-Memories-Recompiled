@@ -1378,11 +1378,11 @@ local function fusion_tests()
            "a null result forbids the disc's pair")
     assert(#qn:fusion_edits() == 0, "and the file's own forbid is not written again")
 
-    -- A remove of a result the disc makes is written as the result (the rule the game reads).
+    -- A remove of a result the disc makes, the file's own and nobody's edit: the rows are gone, and
+    -- nothing is written (Save writes only what the screen edited).
     local r = fused({fusions = {{remove = 5}}})
     assert(#r:fusion_rows() == 1 and row_of(r, 1, 2), "the disc's pairs that make 5 are gone")
-    local removes = r:fusion_edits()
-    assert(#removes == 1 and removes[1].remove == 5, "and the remove is written")
+    assert(#r:fusion_edits() == 0, "and the file's own remove is not written again")
     -- A remove of all, as the file has it, is not shown: the rows are the mod's and the disc's off.
     local all = fused({fusions = {{remove = "all"}}})
     assert(#all:fusion_rows() == 0 and #all:fusion_edits() == 0, "a remove of all is the file's, not written again")
@@ -1418,14 +1418,11 @@ local function fusion_tests()
         assert(not (rule.with and rule.with[1] == 1 and rule.result == nil), "Save does not rewrite A + B as null")
     end
 
-    -- Two results whose every recipe a remove takes away: each is written as its own remove.
+    -- Two results whose every recipe a remove takes away, the file's own and nobody's edit: the
+    -- rows are gone, and nothing is written.
     local v = fused({fusions = {{remove = 3}, {remove = 5}}})
     assert(#v:fusion_rows() == 0, "every disc pair is gone")
-    local two = {}
-    for _, rule in ipairs(v:fusion_edits()) do
-        if rule.remove then two[#two + 1] = rule.remove end
-    end
-    assert(#two == 2 and two[1] == 3 and two[2] == 5, "every fully removed result is written")
+    assert(#v:fusion_edits() == 0, "and neither of the file's removes is written again")
 
     -- Taking a pair back to the disc's is no change.
     s:set_fusion(1, 4, nil)
