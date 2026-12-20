@@ -2712,6 +2712,13 @@ local function added_tests()
         event({type = "picture", card = "card-1-ii", path = path})
         show()
         assert(pictures[1] and pictures[1].source == path, "the page shows the file: " .. tostring(pictures[1] and pictures[1].source))
+        -- An art alone serves the small picture too: both lines say its file.
+        local big, small_pic = pictures[#pictures - 1], pictures[#pictures]
+        assert(big and big.source == path and not big.small, "the big one is the art: " .. tostring(big and big.source))
+        assert(small_pic and small_pic.source == path and small_pic.small, "the small one too: " .. tostring(small_pic and small_pic.source))
+        local named_count = 0
+        for _, t in ipairs(texts) do named_count = named_count + (t.text:sub(1, 10) == path:sub(1, 10) and 1 or 0) end
+        assert(named_count == 2, "the file's name is on the page twice: " .. named_count)
         press("Save")
         assert(saved_added().fields.art == path, "saved as art: " .. tostring(saved_added().fields.art))
         for _, d in ipairs(dropped) do assert(d.path ~= path, "the file is not dropped: " .. d.path) end
