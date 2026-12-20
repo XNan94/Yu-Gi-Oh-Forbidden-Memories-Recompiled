@@ -617,6 +617,54 @@ check("8g4. a pair whose file rule the editor cannot read is left alone", functi
     assert(#saved == 2, "a second Save writes nothing")
 end)
 
+check("8g6. a file nobody touched has nothing to save", function()
+    local files = {
+        {{remove = 4}},
+        {{with = {2, 3}, result = 4}, {remove = 4}},
+        {{with = {1, 3}, result = "other:card:1"}, {with = {2, 3}, result = 4}, {remove = 4}},
+        {{with = {1, 3}, result = "other:card:1"}, {remove = 4}},
+    }
+    for i, fusions in ipairs(files) do
+        start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+               manifests = {old = {name = "Old", fusions = fusions}}})
+        press("Fusions")
+        assert(not project_unsaved(), i .. ": nothing to write as it is")
+    end
+end)
+
+check("8g7. a pair added on the screen is the only rule saved", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {2, 3}, result = 4}, {remove = 4}}}}})
+    press("Fusions")
+    pick("First card", 4)
+    pick("Second card", 5)
+    pick("Result card", 9)
+    press("Add fusion")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    local rules = saved[1].fusions
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].with[1] == 4 and rules[1].with[2] == 5 and rules[1].result == 9, "the pair and its result")
+end)
+
+check("8g8. both recipes of a result taken out are written as their pairs", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Fusions")
+    press("001  Card 1 + Card 3")
+    press("Take out")
+    press("002  Card 2 + Card 3")
+    press("Take out")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    local rules = saved[1].fusions
+    assert(rules and #rules == 2, "two rules written")
+    assert(rules[1].with[1] == 1 and rules[1].with[2] == 3 and rules[1].result == nil and rules[1].remove == nil,
+           "the first pair, no result")
+    assert(rules[2].with[1] == 2 and rules[2].with[2] == 3 and rules[2].result == nil and rules[2].remove == nil,
+           "the second pair, no result")
+end)
+
 check("8g5. a disc fusion taken out is written as before", function()
     start()
     create_mod("My Mod 2!")

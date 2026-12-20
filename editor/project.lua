@@ -1434,10 +1434,15 @@ function Project:set_fusion(a, b, result)
     self:fusion_touched()
 end
 
--- The rules Save writes: what the mod's table differs from the disc's by, the rules the file
--- last read or written has left out.
+-- The rules Save writes: only what the screen edited, as the mod's table differs from the disc's
+-- by it, and the rules the file last read or written has left out of it.
 function Project:fusion_edits()
     if self.fusion_edit_cache then return self.fusion_edit_cache end
+    -- Nothing edited on the screen: a file read as it is has nothing to write, whatever it says.
+    if #self.fusion_screen == 0 then
+        self.fusion_edit_cache = {}
+        return self.fusion_edit_cache
+    end
     local eff, order = {}, {}
     for _, e in ipairs(self:fusion_table()) do
         local k = pair_key(e.a, e.b)
@@ -1450,15 +1455,20 @@ function Project:fusion_edits()
         groups[row.result] = groups[row.result] or {}
         table.insert(groups[row.result], pair_key(row.a, row.b))
     end
-    -- The results whose every recipe is gone, and not by a "remove": "all".
+    -- The pairs the screen edited: only those are written.
+    local screen_at = {}
+    for _, edit in ipairs(self.fusion_screen) do screen_at[pair_key(edit.a, edit.b)] = true end
+    -- The results whose every recipe is gone, and not by a "remove": "all", and one of whose
+    -- recipes the screen edited.
     local removed, taken = {}, {}
     for result, keys in pairs(groups) do
-        local gone = true
+        local gone, edited = true, false
         for _, k in ipairs(keys) do
             local e = eff[k]
             if not e or not e.gone or e.all then gone = false end
+            if screen_at[k] then edited = true end
         end
-        if gone then removed[#removed + 1] = result end
+        if gone and edited then removed[#removed + 1] = result end
     end
     table.sort(removed)
     for _, result in ipairs(removed) do taken[result] = true end
@@ -1480,17 +1490,14 @@ function Project:fusion_edits()
     local function written(k, result)
         return file_named[k] == true and not self.fusion_unread[k] and file_result[k] == result
     end
-    -- A pair whose file rule the editor cannot read, and that the screen has not edited, is left
-    -- alone: the game reads it, and the editor does not know what it says (fusion_unread, read_fusions).
-    local screen_at = {}
-    for _, edit in ipairs(self.fusion_screen) do screen_at[pair_key(edit.a, edit.b)] = true end
-    local function sure(k) return not self.fusion_unread[k] or screen_at[k] end
     for _, row in ipairs(disc) do
         local k, e = pair_key(row.a, row.b), eff[pair_key(row.a, row.b)]
-        if e.gone then
-            if not e.all and not taken[row.result] then out[#out + 1] = {with = {row.a, row.b}} end
-        elseif e.result ~= row.result and not written(k, e.result) and sure(k) then
-            out[#out + 1] = {with = {row.a, row.b}, result = e.result}
+        if screen_at[k] then
+            if e.gone then
+                if not e.all and not taken[row.result] then out[#out + 1] = {with = {row.a, row.b}} end
+            elseif e.result ~= row.result and not written(k, e.result) then
+                out[#out + 1] = {with = {row.a, row.b}, result = e.result}
+            end
         end
     end
     -- The pairs the disc does not fuse: a result the mod sets, and a rule of the file's taken back.
@@ -1500,15 +1507,15 @@ function Project:fusion_edits()
     end
     for _, k in ipairs(order) do
         local e = eff[k]
-        if not self:disc_result(e.a, e.b) then
+        if screen_at[k] and not self:disc_result(e.a, e.b) then
             if e.gone then
                 if named[k] and not e.all then out[#out + 1] = {with = {e.a, e.b}} end
             elseif e.result == nil then
                 -- Taken out: a result the file gives (or may, unread) is written as a null.
-                if ((named[k] and file_result[k] ~= nil) or self.fusion_unread[k]) and sure(k) then
+                if (named[k] and file_result[k] ~= nil) or self.fusion_unread[k] then
                     out[#out + 1] = {with = {e.a, e.b}}
                 end
-            elseif not written(k, e.result) and sure(k) then
+            elseif not written(k, e.result) then
                 out[#out + 1] = {with = {e.a, e.b}, result = e.result}
             end
         end
