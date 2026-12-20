@@ -521,6 +521,8 @@ static void check_equips(const char *what, const char *old, const ModProjectEqui
     project.card_named = named;
     project.equips = equips;
     project.equip_count = equip_count;
+    project.own = test_own;
+    project.own_count = test_own_count;
     if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
         printf("FAIL %s: refused (%s)\n", what, why);
         failures++;
@@ -558,6 +560,8 @@ static void refuse_equips(const char *what, const char *old, const ModProjectEqu
     project.card_named = named;
     project.equips = equips;
     project.equip_count = equip_count;
+    project.own = test_own;
+    project.own_count = test_own_count;
     if (ModProject_Merge(old, &project, &out, why, sizeof why)) {
         printf("FAIL %s: accepted\n", what);
         failures++;
@@ -1489,6 +1493,31 @@ int main(void)
         refuse_equips("no card", "{}", none_card, 1);
         static const ModProjectEquip bad_json[] = { { 20, 1, "{", 0 } };
         refuse_equips("a body that is not JSON", "{}", bad_json, 1);
+        /* The mod's own cards: an equip of one is written as its text ("<mod id>:<key>:1"), and the
+         * file's entry at own_at whose card is that text is the editor's own, replaced once. */
+        static const ModProjectOwn own_cards[] = { { 723, "mod:ding:1" }, { 724, "mod:dong:1" } };
+        static const ModProjectEquip own_card[] = { { 723, 1, "{\"add\": [12], \"remove\": []}", 0 } };
+        static const ModProjectEquip own_replaced[] = { { 723, 1, "{\"add\": [12], \"remove\": [13]}", 2 } };
+        static const ModProjectEquip own_unknown[] = { { 725, 1, "{}", 0 } };
+        test_own = own_cards;
+        test_own_count = 2;
+        check_equips("an own equip card is written as its text", "{\"id\": \"m\"}", own_card, 1,
+                     "{\n    \"id\": \"m\",\n    \"equips\": [{\"card\": \"mod:ding:1\", \"add\": [12], "
+                     "\"remove\": []}]\n}\n");
+        check_equips("the file's own entry of an own card is replaced once",
+                     "{\"id\": \"m\", \"equips\": [{\"card\": 5, \"add\": [7]}, "
+                     "{\"card\": \"mod:ding:1\", \"add\": [1], \"remove\": []}]}",
+                     own_replaced, 1,
+                     "{\n    \"id\": \"m\",\n    \"equips\": [{\"card\": 5, \"add\": [7]}, "
+                     "{\"card\": \"mod:ding:1\", \"add\": [12], \"remove\": [13]}]\n}\n");
+        refuse_equips("an own card the mod does not have", "{}", own_unknown, 1);
+        test_own = NULL;
+        test_own_count = 0;
+        check_equips("a file without own cards is kept as it is",
+                     "{\"id\": \"m\", \"equips\": [{\"card\": 20, \"add\": [5]}, {\"card\": \"Six\", \"remove\": [7]}]}",
+                     none, 0,
+                     "{\n    \"id\": \"m\",\n    \"equips\": [{\"card\": 20, \"add\": [5]}, "
+                     "{\"card\": \"Six\", \"remove\": [7]}]\n}\n");
     }
     {
         /* The duelists: the file's list, the editor's edits of it.

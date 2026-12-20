@@ -51,7 +51,8 @@ each opens what the other saved.
   `"id"`) is made from the name once and never changes: a player's save knows the card by it. It can now be put in an
   opponent's drops and deck too (Drops, Decks, **Add a card**: the mod's own stand first, with a +). mod.json has it
   as "mod-id:key:1", the identity the game knows it by; it takes its part of the 2048 and counts for the 14 cards a
-  deck needs. **Take it out** refuses while the mod still names the card, in a fusion too, and says where. An entry
+  deck needs. **Take it out** refuses while the mod still names the card, in a fusion, in an equip or in a rule
+  that takes a pair away, and says where. An entry
   that makes several cards, and another mod's card, stay in the file as they are, outside the sums the screen shows.
   An entry with `"count"`, `"count_setting"` or `"variant_permille"`, or whose copy is no disc card, is shown and
   kept, not edited. Left for later: naming it in packs, and its effects and password.
@@ -195,9 +196,13 @@ What it does, and what it writes:
 - It shows the disc's equip table with the mod's `"equips"` entries applied over it, as the game does: on the left
   the equip cards (`yfm.cards.equips`, `src/pc/cards/disc_equips.c`, plus any card the mod's entries name), each with
   how many monsters it fits, and a search by monster name or number; on the right the monsters the chosen equip fits,
-  each pair a mod entry decided marked "mod" (a disc pair the mod says nothing of is not). **Add a monster** opens a
-  picker (a search and the disc's cards it finds), **Take it out** stops the chosen equip fitting the chosen monster,
+  each pair a mod entry decided marked "mod" (a disc pair the mod says nothing of is not). The mod's own cards come
+  too, after the disc's in the list with a +. **Add a monster** opens a picker (a search, the mod's own cards first
+  with a +, then the disc's cards it finds), **Take it out** stops the chosen equip fitting the chosen monster,
   and **As on the disc** takes the mod's change to that pair back.
+- The mod's own cards can be the equip and the monster that takes it: in mod.json they are "mod-id:key:1", in
+  `"card"`, `"add"` and `"remove"`. In the game a copy of an equip fits what its base fits, and a copy of a monster
+  takes what its base takes; a rule that names the copy says otherwise. The screen says so for an own equip.
 - The rule order is `Tables_Equip`'s (`src/pc/cards/tables.c`): each entry is one order, and within it a card rule is
   surer than a type rule, and a type rule than `"replace"`; the latest entry that says anything about a pair decides.
   An entry's `"add"` rules are read before its `"remove"` ones, as `read_equips` reads them. `"replace": true` makes an
@@ -399,7 +404,8 @@ Each step ends with the FM Editor still working and able to open what this one s
    adds has its deck and drops there too. Of a duelist, its name is what the tab edits: its other keys (a portrait, an
    unlock, its AI) are kept as the file has them.
 5. **New cards and pictures**. A card's pictures are shown and chosen (Cards, **Picture**). New cards are made;
-   naming them in drops, decks and fusions is done; equips, rituals, packs, the starter deck and the tower are next.
+   naming them in drops, decks and fusions is done; equips are done too, and rituals, packs, the starter deck and the
+   tower are next.
 6. **The map**, edited on the map.
 7. **The desktop editor goes** once every screen of it has its place here. Its checks and its importer of modded discs
    stay as command line tools, and as the tests' second opinion on what this editor writes.

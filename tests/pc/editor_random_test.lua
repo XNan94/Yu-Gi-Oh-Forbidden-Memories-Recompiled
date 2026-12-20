@@ -4,9 +4,11 @@
 -- equals), and when no entry says anything, the disc's table as src/game/duel_scene.c CardRules_Equip reads it
 -- (the pair by base ids -- of the equip, or of the card it plays as -- and a card whose kind changed is out).
 -- The disc is a stand-in of 10 cards; the mod's cards are a "cards" list of type changes (a disc type, the
--- mod's own "card_types" id 24, a renamed id 0) and "effect"s by number or name, and 1 to 8 "equips" entries
--- mixing every form the game reads. Run from the end of editor_project_test.lua: dofile(...)(Project, Names).
-return function(Project, Names)
+-- mod's own "card_types" id 24, a renamed id 0) and "effect"s by number or name -- about half the mods also
+-- having a card or two of their own, {copy = N, id = "key"}, which the game gives ids past the disc's
+-- (added_cards.lua) -- and 1 to 8 "equips" entries mixing every form the game reads. Run from the end of
+-- editor_project_test.lua: dofile(...)(Project, Names).
+return function(Project, Names, Added)
     -- A seeded generator of its own (a Lehmer one: every product is exact in a double), so a run is the same
     -- every time and no math.random is used.
     local seed = 20240607
@@ -40,8 +42,21 @@ return function(Project, Names)
         card.attribute, card.star1, card.star2 = id % 6, 1, 2
     end
     local COUNT = #DISC
+    -- An own card's entry, {base =, type =, effect =} (its own "type" and "effect" over its base's).
     -- The disc's equip table (yfm.cards.equips: rows {equip, monster}), a repeated row too.
     local DISC_EQUIPS = {{1, 4}, {1, 5}, {2, 6}, {3, 4}, {3, 7}, {3, 4}}
+    -- How many own cards the mod being read has (added_cards.lua: the entries with a "copy" and no "replace",
+    -- in the file's order): ids COUNT + 1, COUNT + 2... All the reference's tables go over them too.
+    local ADDED = 0
+    -- An own card's entry, {base =, type =, effect =} (its own "type" and "effect" over its base's).
+    local OWN = {}
+    -- An own card's text, "mod:key:1", to its id (added_cards.lua text).
+    local OWN_TEXT = {}
+    local function is_own(id) return math.type(id) == "integer" and id > COUNT and id <= COUNT + ADDED end
+    -- Every id the tables go over: the disc's, then the mod's own.
+    local function id_count() return COUNT + ADDED end
+    -- A card's base id: an own card's is the disc card it copies (added_cards.lua), a disc card's its own.
+    local function base_card(id) return is_own(id) and OWN[id].base or DISC[id].base end
 
     -- The disc, as Project:disc reads it: a copy of the card, never the table's own.
     local function disc_card(id)
@@ -81,7 +96,20 @@ return function(Project, Names)
             if chance(60) then entry.effect = pick(effect_values) end
             manifest.cards[#manifest.cards + 1] = entry
         end
-        -- What an entry may name: the disc's cards by number and name, the disc's types, the mod's types.
+        -- About half the mods add 1 or 2 cards of their own: a copy of one of the disc's Equip cards, and one
+        -- of a monster, sometimes with a "type" of their own. The manifest has an "id", which their texts use.
+        if chance(50) then
+            manifest.id = "m"
+            local equips = {}
+            for id = 1, COUNT do if DISC[id].type == Names.equip_type then equips[#equips + 1] = id end end
+            for n = 1, rand(2) do
+                local entry = {copy = n == 1 and pick(equips) or rand(COUNT), id = "own" .. n}
+                if chance(40) then entry.type = pick(type_values) end
+                manifest.cards[#manifest.cards + 1] = entry
+            end
+        end
+        -- What an entry may name: the disc's cards by number and name, the disc's types, the mod's types, and
+        -- (for a mod with own cards) their texts, now and then in a wrong form, which names no card.
         local target_values = {}
         for id = 1, COUNT do
             target_values[#target_values + 1] = id
@@ -89,17 +117,38 @@ return function(Project, Names)
         end
         for _, id in ipairs({0, 3, 9}) do target_values[#target_values + 1] = RETAIL[id] end
         for _, spec in ipairs(declared) do target_values[#target_values + 1] = spec[2] end
+        local own_values = {}
+        for at, entry in ipairs(manifest.cards) do
+            if type(entry) == "table" and entry.copy ~= nil and entry.replace == nil then
+                local key = type(entry.id) == "string" and entry.id ~= "" and entry.id or "entry-" .. (at - 1)
+                local mod = manifest.id or "x"
+                own_values[#own_values + 1] = mod .. ":" .. key .. ":1"
+                own_values[#own_values + 1] = mod .. ":" .. key
+                own_values[#own_values + 1] = "other:" .. key .. ":1"
+                own_values[#own_values + 1] = mod .. ":nokey:1"
+            end
+        end
+        -- A value of a target: one in four an own form, the rest as before.
+        local function target()
+            if #own_values > 0 and chance(25) then return pick(own_values) end
+            return pick(target_values)
+        end
+        -- A "card": the disc's, or (for a mod with own cards) an own card's text, right or wrong.
+        local function card()
+            if #own_values > 0 and chance(25) then return pick(own_values) end
+            return chance(50) and rand(COUNT) or DISC[rand(COUNT)].name
+        end
         manifest.equips = {}
         for _ = 1, rand(8) do
-            local entry = {card = chance(50) and rand(COUNT) or DISC[rand(COUNT)].name}
+            local entry = {card = card()}
             if chance(30) then entry.replace = pick({true, false, 1, 0}) end
             if chance(85) then
                 entry.add = {}
-                for _ = 1, rand(4) do entry.add[#entry.add + 1] = pick(target_values) end
+                for _ = 1, rand(4) do entry.add[#entry.add + 1] = target() end
             end
             if chance(75) then
                 entry.remove = {}
-                for _ = 1, rand(4) do entry.remove[#entry.remove + 1] = pick(target_values) end
+                for _ = 1, rand(4) do entry.remove[#entry.remove + 1] = target() end
             end
             if chance(15) then entry.setting, entry.value = "gate", 1
             elseif chance(15) then entry.setting = "other" end
@@ -126,12 +175,14 @@ return function(Project, Names)
     -- Cards_Named (cards.c) over the disc: a number, a text of digits, or a name by its letters.
     local function number_of(value)
         if type(value) == "number" then
-            return math.type(value) == "integer" and value >= 1 and value <= COUNT and value or nil
+            return math.type(value) == "integer" and value >= 1 and value <= id_count() and value or nil
         end
         if type(value) ~= "string" then return nil end
+        -- An own card's text, "mod:key:1".
+        if OWN_TEXT[value] then return OWN_TEXT[value] end
         if value:match("^%d+$") then
             local id = tonumber(value)
-            return id >= 1 and id <= COUNT and id or nil
+            return id >= 1 and id <= id_count() and id or nil
         end
         local want = value:lower():gsub("[%p%s]", "")
         for id = COUNT, 1, -1 do
@@ -168,6 +219,12 @@ return function(Project, Names)
     end
     -- A mod's card as cards.c makes it: its type (type_choice) and effect (Cards_Reference).
     local function card_field(manifest, id)
+        if is_own(id) then
+            -- An own card: its base's fields as the mod has them, and its own type over that.
+            local own = OWN[id]
+            local base_type, base_effect = card_field(manifest, own.base)
+            return own.type ~= nil and own.type or base_type, base_effect
+        end
         local type_, effect = DISC[id].type, DISC[id].effect
         local type_entry, effect_entry
         for _, entry in ipairs(manifest.cards or {}) do
@@ -208,7 +265,7 @@ return function(Project, Names)
     local function disc_fits(manifest, equip, monster)
         local type_e, effect_e = card_field(manifest, equip)
         local type_m = card_field(manifest, monster)
-        local base_e, base_m = DISC[equip].base, DISC[monster].base
+        local base_e, base_m = base_card(equip), base_card(monster)
         local as = 0
         if type_e == Names.equip_type and DISC[effect_e] and DISC[effect_e].type == Names.equip_type then
             as = effect_e
@@ -228,9 +285,9 @@ return function(Project, Names)
     -- disc's (CardRules_Equip). Returns the answer (true, false) and the entry that said it (nil for none).
     local function reference(manifest, equip, monster)
         local type_m = card_field(manifest, monster)
-        local base_m = DISC[monster].base
+        local base_m = base_card(monster)
         local _, effect_e = card_field(manifest, equip)
-        local ids = {equip, DISC[equip].base, effect_e}
+        local ids = {equip, base_card(equip), effect_e}
         local best
         for order, entry in ipairs(manifest.equips or {}) do
             local card = number_of(entry.card)
@@ -459,7 +516,7 @@ return function(Project, Names)
         for i, entry in ipairs(p.equip_items or {}) do saved[i] = entry end
         -- The file's cards too: mod_project.c add_cards, mirrored (saved_cards_of).
         local saved_cards = saved_cards_of(manifest.cards, written_cards)
-        local saved_manifest = {cards = saved_cards, card_types = manifest.card_types,
+        local saved_manifest = {id = manifest.id, cards = saved_cards, card_types = manifest.card_types,
                                 settings = manifest.settings, equips = saved}
         local function reference_fits(equip, monster) return reference(saved_manifest, equip, monster) == true end
         -- Every edit holds: the pair is the wanted answer, read by the slow reference on the saved file. It is
@@ -622,7 +679,7 @@ return function(Project, Names)
         count("the untouched pairs", untouched_checked, untouched_skipped)
         -- A freshly opened project of the saved file shows the same rows, and has nothing unsaved.
         local fresh = Project.new({count = COUNT, disc = disc_card, equips = function() return DISC_EQUIPS end},
-                                  Names, "mods/x", "x", saved_manifest)
+                                  Names, "mods/x", manifest.id or "x", saved_manifest)
         local function rows(project)
             local at, out = project:equip_table(), {}
             for equip = 1, COUNT do
@@ -724,29 +781,66 @@ return function(Project, Names)
                                 {{4, "type", DISC[4].type}}, {{replace = 4, notes = "n"}})
     assert(#kept == 1 and kept[1].notes == "n", "an entry with a member of its own stays: " .. show(kept))
 
-    -- The mods, then each one's pairs.
+    -- The mods, then each one's pairs. `Added` is added_cards.lua's rules, handed by editor_project_test.
     for number = 1, 300 do
         local manifest = random_mod()
+        -- The own cards this mod adds, as the game makes them (added_cards.lua): id COUNT + 1, COUNT + 2...
+        -- in the entries' order, each a copy of a disc card with its own fields over it.
+        ADDED, OWN, OWN_TEXT = 0, {}, {}
+        for _, entry in ipairs(manifest.cards or {}) do
+            if type(entry) == "table" and entry.copy ~= nil and entry.replace == nil then
+                ADDED = ADDED + 1
+                local id, base = COUNT + ADDED, number_of(entry.copy)
+                local type_, effect = card_field(manifest, base)
+                if entry.type ~= nil then
+                    local value = math.type(entry.type) == "integer" and entry.type or type_named(manifest, entry.type)
+                    if value ~= nil and (value < 24 or value == 24) then type_ = value end
+                end
+                OWN[id] = {base = base, type = type_, effect = effect,
+                           key = type(entry.id) == "string" and entry.id ~= "" and entry.id or "entry-" .. (ADDED - 1)}
+                OWN_TEXT[(manifest.id or "x") .. ":" .. OWN[id].key .. ":1"] = id
+            end
+        end
+        -- The added cards' rules for a mod with own cards, and no others.
+        local had_added = Project.Added
+        Project.Added = ADDED > 0 and Added or had_added
         -- The stand-in disc as the game keeps it: Project:disc copies a card, and it changes its copies only,
         -- so DISC is the disc's own and the reference reads its types as the disc's.
         local p = Project.new({count = COUNT, disc = disc_card, equips = function() return DISC_EQUIPS end},
-                              Names, "mods/x", "x", manifest)
+                              Names, "mods/x", manifest.id or "x", manifest)
         local table_ = p:equip_table()
-        for equip = 1, COUNT do
-            for monster = 1, COUNT do
+        -- The editor numbers the mod's own cards from its FIRST_ID (723), not from the disc's count: the id it
+        -- knows a card by, nil for one it has locked (its entry is then no card the editor shows).
+        local function editor_id(id)
+            if id <= COUNT then return id end
+            for _, item in ipairs(p:added_cards()) do
+                if item.key == OWN[id].key then return item.id end
+            end
+            return nil
+        end
+        -- Every pair, the disc's ids and the mod's own. The editor is asked by its own ids, the reference by ours.
+        for equip = 1, id_count() do
+            for monster = 1, id_count() do
                 local want = reference(manifest, equip, monster)
-                local at = table_[equip] and table_[equip][monster]
-                local shown = at == true
-                local file = p:equip_file_answer(equip, monster)
-                if shown ~= want or file ~= want then
-                    error(string.format(
-                        "mod %d (%s): %d fits %d -- the screen says %s, the file %s, the game %s" ..
-                        "\n  the mod: %s", number, "random", equip, monster, tostring(shown), tostring(file),
-                        tostring(want), show(manifest)), 0)
+                local e, m = editor_id(equip), editor_id(monster)
+                if not e or not m then
+                    count("the pairs the editor has", 0, 1)
+                else
+                    local at = table_[e] and table_[e][m]
+                    local shown = at == true
+                    local file = p:equip_file_answer(e, m)
+                    count("the pairs the editor has", 1, 0)
+                    if shown ~= want or file ~= want then
+                        error(string.format(
+                            "mod %d (%s): %d fits %d -- the screen says %s, the file %s, the game %s" ..
+                            "\n  the mod: %s", number, "random", equip, monster, tostring(shown), tostring(file),
+                            tostring(want), show(manifest)), 0)
+                    end
                 end
             end
         end
         save_edits(p, number, manifest, show)
+        Project.Added = had_added
     end
     print("editor random: 300 mods, every pair: the screen, the file and the game agree")
     print("editor random: edits exempted", exempted_edits, "in", exempted_mods, "mods")
