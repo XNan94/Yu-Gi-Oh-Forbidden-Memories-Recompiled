@@ -17,6 +17,7 @@ local app = {
     on_screen = yfm.cards.on_screen,
     copies = {},     -- the pictures chosen into this mod's folder: {path = , saved = bool}
 }
+app.Project.Added = ui.include("added_cards.lua") -- the rules of the cards a mod adds (project.lua cannot include it)
 local drops = ui.include("drops.lua")
 local screens = {
     mods = ui.include("mods.lua")(app),

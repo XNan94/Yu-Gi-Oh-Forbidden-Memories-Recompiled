@@ -15,7 +15,8 @@
  *   yfm.project.list()              the mods in the player's own mods folder: {{id =, name =, folder =}, ...}
  *   yfm.project.id_used(id)         whether a mod of this run, the player's or the game's own, has that id
  *   yfm.project.read(folder)        a mod's mod.json as tables and values, or nil and why
- *   yfm.project.save(folder, name, cards, drops, fusions, equips)
+ *   yfm.project.save(folder, name, cards, drops, fusions, equips, rituals, duelists, info, passwords,
+ *                    members, added)
  *                                   writes the cards into the mod's mod.json (mod_project.h), making the mod when there
  *                                   is none (`name` is then needed; nil keeps the one it has): `cards` is {[id] = {field = value}}, all the fields the mod is to have
  *                                   for each card named. `drops` (or nil) is {[opponent] = {pow = edit, bcd = edit, tec = edit}}:

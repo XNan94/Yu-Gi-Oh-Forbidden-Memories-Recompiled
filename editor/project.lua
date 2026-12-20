@@ -120,6 +120,10 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
                                declared = declared_settings(manifest),
                                monster_types = declared_types(manifest, names.first_magic or 20)}, Project)
+    -- The added cards' rules (main.lua sets Project.Added), made with the helpers this file has.
+    local helpers = self:added_helpers()
+    self.added_rules = Project.Added and Project.Added(helpers) or nil
+    self.added = {}
     if manifest then
         self.manifest_id = manifest.id
         self.name = is_text(manifest.name) and manifest.name or name
@@ -131,6 +135,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
             local id = type(entry) == "table" and entry.replace ~= nil and self:number_of(entry.replace)
             if id then self:read_entry(id, entry) end
         end
+        self.added = self.added_rules and self.added_rules.read(manifest.cards) or {}
         self.file_name = self.name
         for _, name in ipairs(Project.MEMBERS) do self.file_members[name] = manifest[name] or nil end
         self:read_members()
@@ -502,7 +507,7 @@ function Project:is_changed(id)
 end
 function Project:unsaved() return next(self.touched) ~= nil or next(self.info_edits) ~= nil or next(self.drop_pools) ~= nil or #self:fusion_edits() > 0 or
     #self:equip_edits() > 0 or #self:bonus_cards() > 0 or next(self.member_edits) ~= nil or #self:ritual_edits() > 0 or self:ritual_incomplete() or self:duelist_unsaved() or
-    next(self.password_written) ~= nil end
+    next(self.password_written) ~= nil or self:added_touched() end
 
 -- Whether the rituals are what is unsaved: a ritual change Save writes, or one it cannot write yet.
 function Project:ritual_unsaved() return #self:ritual_edits() > 0 or self:ritual_incomplete() end
@@ -4272,6 +4277,52 @@ function Project:change_duelists(change)
     return true
 end
 
+-- The helpers added_cards.lua's rules are made with: this file's own functions, and the disc's cards.
+function Project:added_helpers()
+    return {names = self.names, is_text = is_text, is_true = is_true, index_of = index_of, named = named,
+            star = star, read_frame = read_frame, letters = letters,
+            base = function(id) return self:disc(id) end,
+            number_of = function(value) return self:number_of(value) end}
+end
+
+-- The added cards still there, in the list's order: none without the rules.
+function Project:added_cards()
+    local out = {}
+    for _, item in ipairs(self.added or {}) do
+        if not item.removed then out[#out + 1] = item end
+    end
+    return out
+end
+
+-- An added card as the game makes it.
+function Project:added_card(item)
+    return self.added_rules and self.added_rules.card(item) or nil
+end
+
+-- A new added card, a copy of disc card `base` with `name`; it is changed at once.
+function Project:new_card(base, name)
+    if not self.added_rules then return nil end
+    return self.added_rules.new(self.added, base, name)
+end
+
+-- A field of an added card set, nil to take it out: true when it was.
+function Project:set_added(item, field, value)
+    if not self.added_rules then return false end
+    return self.added_rules.set(item, field, value)
+end
+
+-- An added card taken out: true when it was.
+function Project:remove_added(item)
+    if not self.added_rules then return false end
+    return self.added_rules.remove(self.added, item)
+end
+
+-- Whether an added card was touched since the mod was opened or saved.
+function Project:added_touched()
+    for _, item in ipairs(self.added or {}) do if item.touched then return true end end
+    return false
+end
+
 -- Writes the cards, drops, fusions, equips, rituals and duelists changed since the mod was opened
 -- or saved: true, or nil and why.
 function Project:save(write)
@@ -4289,10 +4340,13 @@ function Project:save(write)
     local rituals = self:ritual_edits()
     local about = self.info_edits
     local passwords = self:password_edits()
+    local added = self.added_rules and self.added_rules.edits(self.added) or nil
+    if added and #added == 0 then added = nil end
     local ok, why = write(self.folder, (self.is_new or about.name) and self.name or nil, cards, drops, fusions, equips, rituals,
                         self:duelist_value(), next(about) ~= nil and about or nil, passwords,
-                        next(self.member_edits) ~= nil and self.member_edits or nil)
+                        next(self.member_edits) ~= nil and self.member_edits or nil, added)
     if not ok then return nil, why end
+    if self.added_rules then self.added_rules.saved(self.added) end
     for _, key in ipairs(INFO) do
         if self.is_new and key == "version" then self.info.version = "1.0" end
         if about[key] then self.info[key] = about[key] ~= "" and about[key] or nil end
