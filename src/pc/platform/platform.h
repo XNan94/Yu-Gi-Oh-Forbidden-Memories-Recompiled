@@ -44,13 +44,14 @@ int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size, un
  * -1 with why); Platform_PickedPicture is 0 while it is open, 1 once a picture
  * was chosen (its URI in `path`), -1 when none was, -2 on a failure (why);
  * Platform_FetchPicture then makes the picture a PNG and copies it into the
- * mod `mod_directory` for `card`, `relative` naming it as PictureImport does
- * (1; 0 with why). MEMORIES_PICK_PICTURE=<uri or file> takes that picture
- * instead of opening the picker (tests). */
+ * mod `mod_directory` under `stem` ("card-058", or "new-<key>" for a card a
+ * mod adds), `relative` naming it as PictureImport does (1; 0 with why).
+ * MEMORIES_PICK_PICTURE=<uri or file> takes that picture instead of opening
+ * the picker (tests). */
 int Platform_PickPicture(char *why, size_t why_size);
 int Platform_PickedPicture(char *path, size_t size, char *why, size_t why_size);
-int Platform_FetchPicture(const char *mod_directory, int card, const char *path, char *relative, size_t relative_size,
-                          char *why, size_t why_size);
+int Platform_FetchPicture(const char *mod_directory, const char *stem, const char *path, char *relative,
+                          size_t relative_size, char *why, size_t why_size);
 /* Android only: a .zip the player opened with the game, from "Open with" or
  * Share in another app (OpenWith.java writes the document's URI to a record
  * in the internal files folder). Platform_OpenedModWaiting is whether there

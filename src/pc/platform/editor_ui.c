@@ -257,18 +257,49 @@ static int ui_include(lua_State *L)
     return 1;
 }
 
-/* Opens the system's file chooser: its answer comes later, as an event (EditorWindow_Tick). */
+/* The longest key of a card a mod adds: the picture's stem is "new-" and it. */
+#define KEY_MAX 80
+
+/* Whether `key` may name a card a mod adds: 1 to KEY_MAX letters of a-z A-Z 0-9 _ -, and no other. */
+static int key_ok(const char *key)
+{
+    size_t length, i;
+    if (!key) return 0;
+    length = strlen(key);
+    if (length < 1 || length > KEY_MAX) return 0;
+    for (i = 0; i < length; i++) {
+        char c = key[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') continue;
+        return 0;
+    }
+    return 1;
+}
+
+/* Opens the system's file chooser: its answer comes later, as an event (EditorWindow_Tick).
+ * A card is the disc's, by its number, or one a mod adds, by its key. */
 static int ui_choose_picture(lua_State *L)
 {
     EditorUi *ui = ui_of(L);
-    lua_Integer card = luaL_checkinteger(L, 1);
-    char why[256] = "";
-    if (card < 1 || card > CARD_COUNT) snprintf(why, sizeof(why), "there is no such card");
-    else if (!ui->folder[0]) snprintf(why, sizeof(why), "no mod's folder to put it in");
-    else if (!ui->choose) snprintf(why, sizeof(why), "no file chooser here");
-    else if (ui->choose(ui, (int)card, why, sizeof(why))) {
-        lua_pushboolean(L, 1);
-        return 1;
+    char stem[KEY_MAX + 5] = "", why[256] = "";
+    const char *key = NULL;
+    int card = 0;
+    if (lua_type(L, 1) == LUA_TNUMBER && lua_isinteger(L, 1) && lua_tointeger(L, 1) >= 1 &&
+        lua_tointeger(L, 1) <= CARD_COUNT) {
+        card = (int)lua_tointeger(L, 1);
+        snprintf(stem, sizeof(stem), "card-%03d", card);
+    } else if (lua_type(L, 1) == LUA_TSTRING && key_ok(lua_tostring(L, 1))) {
+        key = lua_tostring(L, 1);
+        snprintf(stem, sizeof(stem), "new-%s", key);
+    } else {
+        snprintf(why, sizeof(why), "there is no such card");
+    }
+    if (card || key) {
+        if (!ui->folder[0]) snprintf(why, sizeof(why), "no mod's folder to put it in");
+        else if (!ui->choose) snprintf(why, sizeof(why), "no file chooser here");
+        else if (ui->choose(ui, stem, card, key, why, sizeof(why))) {
+            lua_pushboolean(L, 1);
+            return 1;
+        }
     }
     lua_pushnil(L);
     lua_pushstring(L, why[0] ? why : "the file chooser did not open");

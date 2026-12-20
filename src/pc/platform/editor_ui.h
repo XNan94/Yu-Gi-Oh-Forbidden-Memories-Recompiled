@@ -13,9 +13,11 @@
  *                                           true, or nil and why
  *   yfm.ui.folder(name)                     the mod, by its folder's name, whose PNGs those are (nil: none)
  *   yfm.ui.choose_picture(card)             the system's file chooser for a PNG, which becomes card's picture
- *                                           (1 to 722) in that mod; true when it opened, or nil and why. The
- *                                           answer arrives later as an event {type = "picture", card =,
- *                                           path =} or {type = "picture", card =, why =}
+ *                                           in that mod: a card of the disc (1 to 722), a whole number, or a
+ *                                           card a mod adds, by its key (a text of a-z A-Z 0-9 _ -, 80 at
+ *                                           most); true when it opened, or nil and why. The answer arrives
+ *                                           later as an event {type = "picture", card =, path =} or
+ *                                           {type = "picture", card =, why =}, card as it was given
  *   yfm.ui.drop_picture(path)              takes back a picture this run copied into the mod ("images/..."):
  *                                           true when it was removed, else false (a file it did not make stays)
  *   yfm.ui.clip(x, y, w, h), yfm.ui.clip()  drawing kept inside, and no more
@@ -47,8 +49,10 @@ typedef struct EditorUi {
     MenuCanvas *canvas;       /* the panel while draw() runs, NULL outside it */
     int clip_x, clip_y, clip_w, clip_h, clipped;
     int closing;              /* yfm.ui.close() was called */
-    /* yfm.ui.choose_picture (EditorWindow_SetPicturePicker's pick, 1 opened, 0 with why). */
-    int (*choose)(void *context, int card, char *why, size_t why_size);
+    /* yfm.ui.choose_picture (EditorWindow_SetPicturePicker's pick, 1 opened, 0 with why): `stem` names
+     * the pictures ("card-058", or "new-<key>" for a card a mod adds), `card` its number (0 for one a mod
+     * adds), and `key` that card's key (NULL for a disc card). */
+    int (*choose)(void *context, const char *stem, int card, const char *key, char *why, size_t why_size);
     /* yfm.ui.drop_picture (its drop: 1 removed, 0 not). */
     int (*drop)(const char *mod_directory, const char *relative);
     const char *directory;    /* the editor's scripts */

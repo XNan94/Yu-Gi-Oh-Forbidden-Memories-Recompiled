@@ -1,6 +1,6 @@
 /* A picture a modder chose, copied into a mod (pc/cards/picture_import.c) over the
  * real art.c: read once, capped at 32 MiB, checked as a PNG, then renamed to the
- * first free images/card-<NNN>-<n>.png, and nothing left behind when it fails. The
+ * first free images/<stem>-<n>.png, and nothing left behind when it fails. The
  * pictures are made here with libpng, in a folder of the test's own. */
 #ifdef NDEBUG
 #undef NDEBUG
@@ -193,13 +193,13 @@ int main(void)
     /* A good one: the bytes written are the source's, named card-058-1.png. */
     fresh(WORK "/good");
     write_png(WORK "/good/source.png", 32, 32);
-    assert(PictureImport_CopyFile(WORK "/good", 58, WORK "/good/source.png", relative, sizeof(relative), why,
+    assert(PictureImport_CopyFile(WORK "/good", "card-058", WORK "/good/source.png", relative, sizeof(relative), why,
                                   sizeof(why)));
     assert(!strcmp(relative, "images/card-058-1.png"));
     assert(same_file(WORK "/good/source.png", WORK "/good/images/card-058-1.png"));
     /* A second one is card-058-2.png beside it, and the first is untouched. */
     write_png(WORK "/good/second.png", 40, 20);
-    assert(PictureImport_CopyFile(WORK "/good", 58, WORK "/good/second.png", relative, sizeof(relative), why,
+    assert(PictureImport_CopyFile(WORK "/good", "card-058", WORK "/good/second.png", relative, sizeof(relative), why,
                                   sizeof(why)));
     assert(!strcmp(relative, "images/card-058-2.png"));
     assert(same_file(WORK "/good/source.png", WORK "/good/images/card-058-1.png"));
@@ -210,7 +210,7 @@ int main(void)
     assert(Paths_MakeDirs(WORK "/taken/images") == 0);
     write_bytes(WORK "/taken/images/card-009-1.png", "another hand's\n", 15);
     write_png(WORK "/taken/source.png", 16, 16);
-    assert(PictureImport_CopyFile(WORK "/taken", 9, WORK "/taken/source.png", relative, sizeof(relative), why,
+    assert(PictureImport_CopyFile(WORK "/taken", "card-009", WORK "/taken/source.png", relative, sizeof(relative), why,
                                   sizeof(why)));
     assert(!strcmp(relative, "images/card-009-2.png"));
     assert(same_file(WORK "/taken/images/card-009-1.png", WORK "/taken/images/card-009-1.png"));
@@ -223,13 +223,14 @@ int main(void)
     write_png(WORK "/slow/source.png", 24, 18);
     bytes = slurp(WORK "/slow/source.png", &size);
     reader = (Reader){bytes, size, 0, 1, -1};
-    assert(PictureImport_Copy(WORK "/slow", 12, reader_read, &reader, relative, sizeof(relative), why, sizeof(why)));
+    assert(PictureImport_Copy(WORK "/slow", "card-012", reader_read, &reader, relative, sizeof(relative), why,
+                              sizeof(why)));
     assert(!strcmp(relative, "images/card-012-1.png"));
     assert(same_file(WORK "/slow/source.png", WORK "/slow/images/card-012-1.png"));
     /* A reader that fails in the middle leaves nothing: no file, no images folder. */
     fresh(WORK "/failed");
     reader = (Reader){bytes, size, 0, 16, (long)(size / 2)};
-    assert(!PictureImport_Copy(WORK "/failed", 13, reader_read, &reader, relative, sizeof(relative), why,
+    assert(!PictureImport_Copy(WORK "/failed", "card-013", reader_read, &reader, relative, sizeof(relative), why,
                                sizeof(why)));
     assert(!strcmp(why, "the picture could not be copied"));
     assert(!file_exists(WORK "/failed/images/card-013.tmp"));
@@ -240,7 +241,7 @@ int main(void)
     fresh(WORK "/endless");
     {
         Endless endless = {0, PICTURE_IMPORT_BYTES + 5000, 4096};
-        assert(!PictureImport_Copy(WORK "/endless", 14, endless_read, &endless, relative, sizeof(relative), why,
+        assert(!PictureImport_Copy(WORK "/endless", "card-014", endless_read, &endless, relative, sizeof(relative), why,
                                    sizeof(why)));
         assert(!strcmp(why, "the picture is larger than 32 MB"));
         /* One read past the limit tells that there is more, and none after it. */
@@ -252,7 +253,7 @@ int main(void)
     /* An empty one is not a PNG. */
     fresh(WORK "/empty");
     write_bytes(WORK "/empty/empty.png", "", 0);
-    assert(!PictureImport_CopyFile(WORK "/empty", 15, WORK "/empty/empty.png", relative, sizeof(relative), why,
+    assert(!PictureImport_CopyFile(WORK "/empty", "card-015", WORK "/empty/empty.png", relative, sizeof(relative), why,
                                    sizeof(why)));
     assert(!strcmp(why, "not a PNG: choose a .png file"));
     assert(!file_exists(WORK "/empty/images/card-015.tmp"));
@@ -261,7 +262,7 @@ int main(void)
     /* A text file is not a PNG either. */
     fresh(WORK "/text");
     write_bytes(WORK "/text/text.png", "hello, not a picture\n", 21);
-    assert(!PictureImport_CopyFile(WORK "/text", 15, WORK "/text/text.png", relative, sizeof(relative), why,
+    assert(!PictureImport_CopyFile(WORK "/text", "card-015", WORK "/text/text.png", relative, sizeof(relative), why,
                                    sizeof(why)));
     assert(!strcmp(why, "not a PNG: choose a .png file"));
     assert(!folder_exists(WORK "/text/images"));
@@ -272,7 +273,7 @@ int main(void)
     bytes = slurp(WORK "/cut/full.png", &size);
     write_bytes(WORK "/cut/half.png", bytes, size / 2);
     free(bytes);
-    assert(!PictureImport_CopyFile(WORK "/cut", 16, WORK "/cut/half.png", relative, sizeof(relative), why,
+    assert(!PictureImport_CopyFile(WORK "/cut", "card-016", WORK "/cut/half.png", relative, sizeof(relative), why,
                                    sizeof(why)));
     assert(!strcmp(why, "the PNG is damaged, or too big for the memory left"));
     assert(!file_exists(WORK "/cut/images/card-016.tmp"));
@@ -281,64 +282,110 @@ int main(void)
     /* A PNG 4097 pixels wide is too large, before any decoding; 4096 is not. */
     fresh(WORK "/wide");
     write_png(WORK "/wide/wide.png", 4097, 1);
-    assert(!PictureImport_CopyFile(WORK "/wide", 17, WORK "/wide/wide.png", relative, sizeof(relative), why,
+    assert(!PictureImport_CopyFile(WORK "/wide", "card-017", WORK "/wide/wide.png", relative, sizeof(relative), why,
                                    sizeof(why)));
     assert(!strcmp(why, "the picture is too large: at most 4096 x 4096"));
     assert(!folder_exists(WORK "/wide/images"));
 
     write_png(WORK "/wide/edge.png", 1, 4096);
-    assert(PictureImport_CopyFile(WORK "/wide", 17, WORK "/wide/edge.png", relative, sizeof(relative), why, sizeof(why)));
+    assert(PictureImport_CopyFile(WORK "/wide", "card-017", WORK "/wide/edge.png", relative, sizeof(relative), why,
+                                  sizeof(why)));
 
     /* CopyFile from a missing file: the name the last one gave is gone. */
     fresh(WORK "/missing");
     assert(relative[0] != '\0');
-    assert(!PictureImport_CopyFile(WORK "/missing", 18, WORK "/missing/none.png", relative, sizeof(relative), why,
-                                   sizeof(why)));
+    assert(!PictureImport_CopyFile(WORK "/missing", "card-018", WORK "/missing/none.png", relative, sizeof(relative),
+                                   why, sizeof(why)));
     assert(!strcmp(why, "the picture could not be copied"));
     assert(!folder_exists(WORK "/missing/images") && relative[0] == '\0');
 
     /* A mod that was never saved has no folder: it is made with the picture, and goes again when there is none. */
     fresh(WORK "/new");
     write_png(WORK "/new/source.png", 20, 20);
-    assert(PictureImport_CopyFile(WORK "/new/mod", 19, WORK "/new/source.png", relative, sizeof(relative), why,
+    assert(PictureImport_CopyFile(WORK "/new/mod", "card-019", WORK "/new/source.png", relative, sizeof(relative), why,
                                   sizeof(why)));
     assert(!strcmp(relative, "images/card-019-1.png") && file_exists(WORK "/new/mod/images/card-019-1.png"));
     assert(!file_exists(WORK "/new/mod/images/card-019.tmp"));
     write_bytes(WORK "/new/text.png", "no picture", 10);
-    assert(!PictureImport_CopyFile(WORK "/new/other", 19, WORK "/new/text.png", relative, sizeof(relative), why,
+    assert(!PictureImport_CopyFile(WORK "/new/other", "card-019", WORK "/new/text.png", relative, sizeof(relative), why,
                                    sizeof(why)));
     assert(!folder_exists(WORK "/new/other") && relative[0] == '\0');
     /* A failure beside pictures that were there takes none of them, nor their folders. */
-    assert(!PictureImport_CopyFile(WORK "/new/mod", 19, WORK "/new/text.png", relative, sizeof(relative), why,
+    assert(!PictureImport_CopyFile(WORK "/new/mod", "card-019", WORK "/new/text.png", relative, sizeof(relative), why,
                                    sizeof(why)));
     assert(file_exists(WORK "/new/mod/images/card-019-1.png") && !file_exists(WORK "/new/mod/images/card-019.tmp"));
 
     /* A name or a path with no room is refused, never cut: nothing is left, and no name is given. */
     {
         char small[12] = "x", longer[1400];
-        assert(!PictureImport_CopyFile(WORK "/new/mod", 20, WORK "/new/source.png", small, sizeof(small), why,
+        assert(!PictureImport_CopyFile(WORK "/new/mod", "card-020", WORK "/new/source.png", small, sizeof(small), why,
                                        sizeof(why)));
         assert(small[0] == '\0' && !strcmp(why, "the picture could not be copied"));
         assert(!file_exists(WORK "/new/mod/images/card-020.tmp") && !file_exists(WORK "/new/mod/images/card-020-1.png"));
         memset(longer, 'a', sizeof(longer) - 1);
         longer[sizeof(longer) - 1] = '\0';
-        assert(!PictureImport_CopyFile(longer, 20, WORK "/new/source.png", relative, sizeof(relative), why, sizeof(why)));
+        assert(!PictureImport_CopyFile(longer, "card-020", WORK "/new/source.png", relative, sizeof(relative), why,
+                                       sizeof(why)));
         assert(relative[0] == '\0' && !strcmp(why, "the picture could not be copied"));
     }
+
+    /* A stem that is not 1 to 90 letters of a-z A-Z 0-9 _ - is refused: no folder, no .tmp, no name. */
+    {
+        static const char *const bad[] = {"", "../x", "a/b", "a b", NULL};
+        char too_long[PICTURE_STEM_MAX + 2];
+        for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+            fresh(WORK "/refused");
+            assert(!PictureImport_CopyFile(WORK "/refused/mod", bad[i], WORK "/new/source.png", relative,
+                                           sizeof(relative), why, sizeof(why)));
+            assert(relative[0] == '\0' && !strcmp(why, "the picture could not be copied"));
+            assert(!folder_exists(WORK "/refused/mod") && !file_exists(WORK "/refused/mod/images"));
+        }
+        memset(too_long, 'k', PICTURE_STEM_MAX + 1); /* 91 letters */
+        too_long[PICTURE_STEM_MAX + 1] = '\0';
+        fresh(WORK "/refused");
+        assert(!PictureImport_CopyFile(WORK "/refused/mod", too_long, WORK "/new/source.png", relative,
+                                       sizeof(relative), why, sizeof(why)));
+        assert(relative[0] == '\0' && !strcmp(why, "the picture could not be copied"));
+        assert(!folder_exists(WORK "/refused/mod"));
+    }
+
+    /* A stem of exactly PICTURE_STEM_MAX letters is taken, the name as long as it is. */
+    {
+        char stem[PICTURE_STEM_MAX + 1], want[256];
+        memset(stem, 'k', PICTURE_STEM_MAX);
+        stem[PICTURE_STEM_MAX] = '\0';
+        fresh(WORK "/long");
+        write_png(WORK "/long/source.png", 20, 20);
+        assert(PictureImport_CopyFile(WORK "/long", stem, WORK "/long/source.png", relative, sizeof(relative), why,
+                                      sizeof(why)));
+        snprintf(want, sizeof(want), "images/%s-1.png", stem);
+        assert(!strcmp(relative, want) && file_exists(WORK "/long/images"));
+        remove_tree(WORK "/long");
+    }
+
+    /* A stem of a card a mod adds, by its key: new-ding-1-1.png, and Drop takes it back. */
+    fresh(WORK "/key");
+    write_png(WORK "/key/source.png", 20, 20);
+    assert(PictureImport_CopyFile(WORK "/key/mod", "new-ding-1", WORK "/key/source.png", relative, sizeof(relative),
+                                  why, sizeof(why)));
+    assert(!strcmp(relative, "images/new-ding-1-1.png") && file_exists(WORK "/key/mod/images/new-ding-1-1.png"));
+    assert(PictureImport_Drop(WORK "/key/mod", relative));
+    assert(!file_exists(WORK "/key/mod/images/new-ding-1-1.png") && !folder_exists(WORK "/key/mod/images") &&
+           !folder_exists(WORK "/key/mod"));
 
     /* A picture copied is taken back by Drop, once: the file goes, and a second drop gives 0. */
     fresh(WORK "/drop");
     write_png(WORK "/drop/source.png", 20, 20);
-    assert(PictureImport_CopyFile(WORK "/drop/mod", 21, WORK "/drop/source.png", relative, sizeof(relative), why,
-                                  sizeof(why)));
+    assert(PictureImport_CopyFile(WORK "/drop/mod", "card-021", WORK "/drop/source.png", relative, sizeof(relative),
+                                  why, sizeof(why)));
     assert(!strcmp(relative, "images/card-021-1.png") && file_exists(WORK "/drop/mod/images/card-021-1.png"));
     assert(PictureImport_Drop(WORK "/drop/mod", relative));
     assert(!file_exists(WORK "/drop/mod/images/card-021-1.png"));
     assert(!PictureImport_Drop(WORK "/drop/mod", relative));
 
     /* A file put there by another hand, under the next free name, is no copy of this run: it stays. */
-    assert(PictureImport_CopyFile(WORK "/drop/mod", 21, WORK "/drop/source.png", relative, sizeof(relative), why,
-                                  sizeof(why)));
+    assert(PictureImport_CopyFile(WORK "/drop/mod", "card-021", WORK "/drop/source.png", relative, sizeof(relative),
+                                  why, sizeof(why)));
     assert(!strcmp(relative, "images/card-021-1.png"));
     write_bytes(WORK "/drop/mod/images/card-021-2.png", "not mine", 8);
     assert(!PictureImport_Drop(WORK "/drop/mod", "images/card-021-2.png"));
@@ -355,14 +402,14 @@ int main(void)
     /* A new mod's folders go with its only picture, and stay while another is in them. */
     fresh(WORK "/made");
     write_png(WORK "/made/source.png", 20, 20);
-    assert(PictureImport_CopyFile(WORK "/made/mod", 22, WORK "/made/source.png", relative, sizeof(relative), why,
-                                  sizeof(why)));
+    assert(PictureImport_CopyFile(WORK "/made/mod", "card-022", WORK "/made/source.png", relative, sizeof(relative),
+                                  why, sizeof(why)));
     assert(PictureImport_Drop(WORK "/made/mod", relative));
     assert(!folder_exists(WORK "/made/mod/images") && !folder_exists(WORK "/made/mod"));
-    assert(PictureImport_CopyFile(WORK "/made/mod", 22, WORK "/made/source.png", relative, sizeof(relative), why,
-                                  sizeof(why)));
-    assert(PictureImport_CopyFile(WORK "/made/mod", 22, WORK "/made/source.png", relative, sizeof(relative), why,
-                                  sizeof(why)));
+    assert(PictureImport_CopyFile(WORK "/made/mod", "card-022", WORK "/made/source.png", relative, sizeof(relative),
+                                  why, sizeof(why)));
+    assert(PictureImport_CopyFile(WORK "/made/mod", "card-022", WORK "/made/source.png", relative, sizeof(relative),
+                                  why, sizeof(why)));
     assert(!strcmp(relative, "images/card-022-2.png"));
     assert(PictureImport_Drop(WORK "/made/mod", "images/card-022-1.png"));
     assert(folder_exists(WORK "/made/mod/images") && file_exists(WORK "/made/mod/images/card-022-2.png"));
@@ -372,16 +419,16 @@ int main(void)
     /* The images folder of a mod that had one already is left by the last drop. */
     fresh(WORK "/had");
     assert(Paths_MakeDirs(WORK "/had/mod/images") == 0);
-    assert(PictureImport_CopyFile(WORK "/had/mod", 23, WORK "/made/source.png", relative, sizeof(relative), why,
-                                  sizeof(why)));
+    assert(PictureImport_CopyFile(WORK "/had/mod", "card-023", WORK "/made/source.png", relative, sizeof(relative),
+                                  why, sizeof(why)));
     assert(PictureImport_Drop(WORK "/had/mod", relative));
     assert(folder_exists(WORK "/had/mod/images") && !file_exists(WORK "/had/mod/images/card-023-1.png"));
 
     /* A name dropped is off the list: what another hand puts there later is not this run's to remove. */
     fresh(WORK "/again");
     write_png(WORK "/again/source.png", 20, 20);
-    assert(PictureImport_CopyFile(WORK "/again", 22, WORK "/again/source.png", relative, sizeof(relative), why,
-                                  sizeof(why)));
+    assert(PictureImport_CopyFile(WORK "/again", "card-022", WORK "/again/source.png", relative, sizeof(relative),
+                                  why, sizeof(why)));
     assert(PictureImport_Drop(WORK "/again", relative) == 1);
     assert(Paths_MakeDirs(WORK "/again/images") == 0);
     write_bytes(WORK "/again/images/card-022-1.png", "another hand's\n", 15);

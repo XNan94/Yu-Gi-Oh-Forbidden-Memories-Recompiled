@@ -148,11 +148,14 @@ int CardArt_FromImageSeeThrough(const char *path, unsigned char *record, char *w
 
 /* The editor's chooser (EditorWindow_SetPicturePicker's pick, yfm.ui.choose_picture). */
 static int choose_calls, choose_card, choose_refuses;
-static int test_choose(void *context, int card, char *why, size_t why_size)
+static char choose_stem[128], choose_key[128];
+static int test_choose(void *context, const char *stem, int card, const char *key, char *why, size_t why_size)
 {
     (void)context;
     choose_calls++;
     choose_card = card;
+    snprintf(choose_stem, sizeof(choose_stem), "%s", stem ? stem : "");
+    snprintf(choose_key, sizeof(choose_key), "%s", key ? key : "");
     if (!choose_refuses) return 1;
     snprintf(why, why_size, "the chooser said no");
     return 0;
@@ -179,6 +182,7 @@ static void reset_ui(void)
     ui.mod[0] = ui.folder[0] = '\0';
     ui.choose = NULL;
     choose_calls = choose_card = choose_refuses = 0;
+    choose_stem[0] = choose_key[0] = '\0';
     ui.drop = NULL;
     drop_calls = drop_answer = 0;
     drop_folder[0] = drop_relative[0] = '\0';
@@ -445,7 +449,30 @@ static void case_choose_picture(void)
     assert(global_is_nil("ok") && strcmp(global_text("why"), "the chooser said no") == 0);
     choose_refuses = 0;
     run("ok, why = yfm.ui.choose_picture(58)");
-    assert(global_is_true("ok") && choose_card == 58);
+    assert(global_is_true("ok") && choose_card == 58 && !strcmp(choose_stem, "card-058") && !choose_key[0]);
+    run("ok, why = yfm.ui.choose_picture(9)");
+    assert(global_is_true("ok") && choose_card == 9 && !strcmp(choose_stem, "card-009") && !choose_key[0]);
+    run("ok, why = yfm.ui.choose_picture('ding-1')");
+    assert(global_is_true("ok") && choose_card == 0 && !strcmp(choose_stem, "new-ding-1") &&
+           !strcmp(choose_key, "ding-1"));
+    /* A number that is no whole card, or a text that is no key: refused, and the chooser is not called. */
+    {
+        static const char *const refused[] = {"''", "'a b'", "'../x'", "string.rep('k', 81)", "0", "723"};
+        for (int i = 0; i < (int)(sizeof(refused) / sizeof(refused[0])); i++) {
+            char script[160];
+            int calls = choose_calls;
+            snprintf(script, sizeof(script), "ok, why = yfm.ui.choose_picture(%s)", refused[i]);
+            run(script);
+            assert(global_is_nil("ok") && !strcmp(global_text("why"), "there is no such card"));
+            assert(choose_calls == calls);
+        }
+        /* A number that is no whole one may be an error: either way no chooser is called. */
+        {
+            int calls = choose_calls;
+            run("local good, a = pcall(yfm.ui.choose_picture, 5.5); ok = good and a");
+            assert(!global_is_true("ok") && choose_calls == calls);
+        }
+    }
     /* drop_picture: no folder (the pointer is not called), no pointer, one saying 0, then 1. */
     reset_ui();
     ui.drop = test_drop;

@@ -44,11 +44,11 @@ void ModsWindow_SetClipboard(int (*read)(char *, size_t), int (*write)(const cha
 }
 int ModsWindow_Tick(void) { return 0; }
 /* The editor's picture chooser copies the chosen PNG through this. */
-int PictureImport_CopyFile(const char *mod_directory, int card, const char *from, char *relative,
+int PictureImport_CopyFile(const char *mod_directory, const char *stem, const char *from, char *relative,
                            size_t relative_size, char *why, size_t why_size)
 {
     (void)mod_directory;
-    (void)card;
+    (void)stem;
     (void)from;
     (void)relative;
     (void)relative_size;
