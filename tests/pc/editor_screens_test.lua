@@ -3871,7 +3871,7 @@ local function naming_tests()
         assert(own and own[723] == "mod:ding:1", "the own card named by Save's last argument")
     end)
 
-    check("54b. an own Equip stands after the disc's with its hint, and its entry's card is its id", function()
+    check("54b. an own Equip stands before the disc's with its hint, and its entry's card is its id", function()
         start({mods = {{name = "Old", folder = "old"}},
                manifests = {old = {id = "mod", name = "Old",
                                    cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 4, id = "wand", name = "Wand"}}}}})
@@ -3879,7 +3879,7 @@ local function naming_tests()
         press("Equips")
         local wand, disc = has("+  Wand"), has("004  Card 4")
         assert(wand, "the own equip is listed")
-        assert(disc and disc.middle < wand.middle, "after the disc's equips")
+        assert(disc and wand.middle < disc.middle, "before the disc's equips")
         press("004  Card 4")
         assert(not starts("It also fits what"), "no hint for a disc equip")
         press("+  Wand")
@@ -3891,6 +3891,186 @@ local function naming_tests()
         press("Save")
         local entries = saved[#saved].equips
         assert(entries and #entries == 1 and entries[1].card == 724, "the entry's card is its id")
+    end)
+
+    check("54g. on a phone's screen Equips and Duelists fit", function()
+        -- What `look` sees of the screen as it is drawn at a size; the pressing is done at the usual size.
+        local function sized(width, height, unit, touch, look)
+            local had_unit, had_touch = ui.unit, ui.touch
+            ui.unit, ui.touch = unit, touch
+            texts, fills = {}, {}
+            local ok, why = pcall(function() draw(width, height) look() end)
+            ui.unit, ui.touch = had_unit, had_touch
+            show()
+            if not ok then error(why, 0) end
+        end
+        local function phone(look) sized(1600, 720, 2, 90, look) end
+        -- A phone, a window and a small screen.
+        local SIZES = {{width = 1600, height = 720, unit = 2, touch = 90, name = "1600x720"},
+                       {width = 1280, height = 720, unit = 1, touch = 0, name = "1280x720"},
+                       {width = 640, height = 480, unit = 1, touch = 0, name = "640x480"}}
+        local function each_size(look)
+            for _, size in ipairs(SIZES) do
+                sized(size.width, size.height, size.unit, size.touch, function() look(size) end)
+            end
+        end
+        local function fits(where, width, height)
+            width, height = width or 1600, height or 720
+            -- The row of tabs is wider than a small window on purpose (it scrolls): left out.
+            local tabs = has("Cards")
+            tabs = tabs and tabs.middle
+            for _, t in ipairs(texts) do
+                if t.middle ~= tabs then
+                assert(t.x >= 0 and t.x < width and t.middle >= 0 and t.middle <= height,
+                       where .. ": a text past the screen: " .. t.text .. " at " .. t.x .. ", " .. t.middle)
+                end
+            end
+            for _, f in ipairs(fills) do
+                if not (tabs and f.y <= tabs and tabs < f.y + f.h) then
+                assert(f.x >= 0 and f.x + f.w <= width and f.y >= 0 and f.y + f.h <= height,
+                       where .. ": a box past the screen: " .. f.x .. ", " .. f.y .. ", " .. f.w .. ", " .. f.h)
+                end
+            end
+        end
+        -- The buttons and fields (not the lists): their boxes must not overlap each other.
+        local function apart(where)
+            local boxes = {}
+            for _, t in ipairs(texts) do
+                local found
+                for _, f in ipairs(fills) do
+                    if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then found = f end
+                end
+                -- The title bar is no button: it starts at the corner.
+                if found and found.h <= 90 and not (found.x == 0 and found.y == 0) then boxes[#boxes + 1] = {text = t.text, x = found.x, y = found.y,
+                                                                      w = found.w, h = found.h} end
+            end
+            for i = 1, #boxes do
+                for j = i + 1, #boxes do
+                    local a, b = boxes[i], boxes[j]
+                    local one = a.x == b.x and a.y == b.y and a.w == b.w and a.h == b.h -- a row and its count
+                    assert(one or a.x >= b.x + b.w or b.x >= a.x + a.w or a.y >= b.y + b.h or b.y >= a.y + a.h,
+                           where .. ": two over each other: " .. a.text .. ", " .. b.text)
+                end
+            end
+        end
+        -- A list's height: the panel filled under its first row, down to its last.
+        local function list_height(id_text, where, chosen)
+            local first = has(id_text)
+            assert(first, where .. ": no row " .. id_text)
+            local panel
+            for _, f in ipairs(fills) do
+                if f.y <= first.middle and first.middle < f.y + f.h and f.x <= first.x and first.x < f.x + f.w
+                   and f.w < 1600 and not (f.h == 90 and id_text == chosen) then
+                    panel = f
+                end
+            end
+            assert(panel, where .. ": no list under " .. id_text)
+            return panel.h
+        end
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 4, id = "wand", name = "Wand"}},
+                                   duelists = {{id = "a", copy = "Simon Muran"}}}}})
+        press("Old")
+        press("Equips")
+        press("+  Wand")
+        local row = 90
+        for _, each in ipairs({{"Equips, with a hint", "+  Wand", 2.3}, {"Equips", "004  Card 4", 2.8}}) do
+            press(each[2])
+            phone(function()
+                fits(each[1])
+                apart(each[1])
+                local high = list_height("001  Card 1", each[1])
+                assert(high >= each[3] * row, each[1] .. ": the monsters list is " .. high .. " high, under " .. each[3] .. " rows")
+            end)
+        end
+        -- A button or field text drawn twice in one draw: the ids are each one widget.
+        local ONCE = {"Add a duelist...", "Remove", "Add", "Cancel", "Add a monster", "Take it out", "As on the disc"}
+        local function once(where)
+            local seen = {}
+            for _, t in ipairs(texts) do seen[t.text] = (seen[t.text] or 0) + 1 end
+            for _, text in ipairs(ONCE) do
+                assert((seen[text] or 0) <= 1, where .. ": drawn " .. (seen[text] or 0) .. " times: " .. text)
+            end
+        end
+        -- Every text once, and all of it inside the screen.
+        local function whole(where, size)
+            fits(where, size.width, size.height)
+            once(where)
+        end
+        press("Duelists")
+        press("a  Simon Muran")
+        each_size(function(size)
+            whole("Duelists, chosen, " .. size.name, size)
+            apart("Duelists, chosen, " .. size.name)
+            local field = starts("Its name") or has("")
+            assert(field, "Duelists, " .. size.name .. ": no name field of the chosen entry")
+        end)
+        -- None chosen: the prompt, the buttons and the list.
+        press("a  Simon Muran") -- the name field: Enter finishes it, and the press on it selects nothing
+        each_size(function(size) whole("Duelists, none chosen, " .. size.name, size) end)
+        -- The Add panel: Id and Name side by side on a phone, and an empty id's reason on the screen.
+        press("Add a duelist...")
+        each_size(function(size)
+            whole("The Add panel, " .. size.name, size)
+        end)
+        press("Add")
+        each_size(function(size)
+            whole("The Add panel refused, " .. size.name, size)
+            local why = has("Give it an id")
+            assert(why, "The Add panel, " .. size.name .. ": no reason for an empty id")
+            assert(why.middle <= size.height, "The Add panel, " .. size.name .. ": the reason past the screen: " .. why.middle)
+        end)
+        press("Cancel")
+        -- A refused entry chosen: its reason is on the screen.
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {name = "Old", duelists = {{id = "a", copy = "Simon Muran"}, {id = "a", copy = "Teana"}}}}})
+        press("Old")
+        press("Duelists")
+        press("a  Teana")
+        phone(function()
+            local why = starts("duelists[1]: a is already taken")
+            assert(why, "the refused entry's reason is drawn")
+            assert(why.middle <= 720, "the refused entry's reason is on the screen: " .. why.middle)
+            assert(starts("Name: Teana") or starts("Name: "), "and its name under it")
+            fits("Duelists, refused")
+            apart("Duelists, refused")
+        end)
+    end)
+    check("54h. one search at a time", function()
+        -- The searches drawn now, by their "Search" label.
+        local function searches()
+            local count = 0
+            for _, t in ipairs(texts) do
+                if t.text == "Search" then count = count + 1 end
+            end
+            return count
+        end
+        -- Opens a picker, types in it, and cancels: the screen's search keeps what was typed before.
+        local function once(tab, search, opener, typed, cancel)
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {id = "mod", name = "Old", cards = {{copy = 4, id = "wand", name = "Wand"}}}}})
+            press("Old")
+            press(tab)
+            press(search)
+            type("card")
+            if tab == "Equips" then press("+  Wand") end
+            if tab == "Rituals" then press("024  Card 24") end
+            press(opener)
+            assert(searches() == 1, tab .. ": one search with the picker open, not " .. searches())
+            press("A name or number")
+            type(typed)
+            press(cancel)
+            -- The search drawn again: its text was "card", and the picker's typing did not go into it.
+            local field = has("card")
+            assert(field, tab .. ": the screen's search has its text after Cancel, not " ..
+                   tostring(searches() > 0 and after("Search") or "none"))
+            assert(searches() == 1, tab .. ": one search after Cancel, not " .. searches())
+        end
+        once("Equips", "Monster name or number", "Add a monster", "1", "Cancel")
+        once("Fusions", "Card name or number", "First card", "1", "Cancel")
+        once("Rituals", "Card name or number", "Card 2", "1", "Cancel")
+        show()
     end)
 
     check("54c. a file's equip with the own monster: a fit, taken out and saved, and the card free after", function()

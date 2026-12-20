@@ -50,8 +50,42 @@ return function(app)
         return app.project:ranked(app.project:stock_count(), function(id) return app.project:stock_name(id) end, add_search)
     end
 
-    local function draw_add(x, y, room, height, gap)
+    local function draw_add(x, y, room, height, gap, short)
         local u = ui.unit
+        -- Short: not tall enough for the list, the fields and the buttons under each other. The search
+        -- and the stock list stand left; the reason, Id and Name on one line, and the buttons right.
+        if short then
+            local left = room * 2 // 5
+            local tag = ui.text_width("Search") + 8 * u
+            w:label(x, y, tag, "Search", app.colors.muted)
+            w:field("add_search", x + tag, y, left - tag, add_search,
+                    {max = 30, keeps = true, placeholder = "A stock duelist's name"})
+            local ly = y + w.row + gap // 2
+            local found, at = found_stock(), nil
+            for i, id in ipairs(found) do if id == add_base then at = i end end
+            w:list("stock", x, ly, left, math.max(height - ly - gap, w.row), #found, function(i)
+                return string.format("%03d  %s", found[i], app.project:stock_name(found[i]))
+            end, at)
+            local rx = x + left + gap
+            local rroom = room - left - gap
+            local ry = y
+            if add_why then
+                w:label(rx, ry, rroom, add_why, app.colors.muted)
+                ry = ry + w.row + gap // 4
+            end
+            local half = (rroom - gap) // 2
+            local id_tag = ui.text_width("Id") + 8 * u
+            local name_tag = ui.text_width("Name") + 8 * u
+            w:label(rx, ry, id_tag, "Id", app.colors.muted)
+            w:field("add_id", rx + id_tag, ry, half - id_tag, add_id, {max = 63, placeholder = "An id"})
+            w:label(rx + half + gap, ry, name_tag, "Name", app.colors.muted)
+            w:field("add_name", rx + half + gap + name_tag, ry, half - name_tag, add_name,
+                    {max = app.project.DUELIST_NAME_MAX - 1, placeholder = "A name (none: its base's)"})
+            ry = ry + w.row + gap // 4
+            w:button("add_duelist", rx, ry, half, "Add")
+            w:button("cancel_add", rx + half + gap, ry, half, "Cancel")
+            return
+        end
         local tag = ui.text_width("Search") + 8 * u
         w:label(x, y, tag, "Search", app.colors.muted)
         w:field("add_search", x + tag, y, room - tag, add_search,
@@ -84,11 +118,18 @@ return function(app)
         local u, gap = ui.unit, 12 * ui.unit
         local x, room = gap, width - 2 * gap
         local y = top + gap // 2
-        w:label(x, y, room, "This mod's duelists, as the game reads them.", app.colors.muted)
-        y = y + w.row
-        w:label(x, y, room, "Slots depend on the other mods; duelists/<id>.json is not read here.", app.colors.muted)
-        y = y + w.row + gap // 2
-        if adding then return draw_add(x, y, room, height, gap) end
+        -- Short: less than 8 rows under the two headings (a phone: 8 * 90 and where they end, of 720), so the
+        -- list, drawn under them and the detail, would show one or two rows. The headings are then left out, the
+        -- list goes left over the whole height, and what matters beside it in a column of its own.
+        local body = y + 2 * w.row + gap // 2
+        local short = height < 8 * w.row + body
+        if not short then
+            w:label(x, y, room, "This mod's duelists, as the game reads them.", app.colors.muted)
+            w:label(x, y + w.row, room, "Slots depend on the other mods; duelists/<id>.json is not read here.",
+                    app.colors.muted)
+            y = body
+        end
+        if adding then return draw_add(x, y, room, height, gap, short) end
         local list = rows()
         local at = row_at(list, selected)
         if selected and not at then selected = nil end
@@ -98,6 +139,75 @@ return function(app)
         local locked_list = app.project.duelist_lock ~= nil
         local refused_remove = row ~= nil and not row.locked and renumbers(list, at)
         local can_remove = row ~= nil and not row.locked and not refused_remove and named_at(list, row.identity) == at
+
+        local function draw_short()
+            local left = width * 2 // 5
+            local right_x = x + left + gap
+            local right_room = width - right_x - gap
+            w:list("duelists", x, y, left - gap, math.max(height - y - gap, w.row), #list, function(i)
+                local each = list[i]
+                local right
+                if each.refused then right = "refused"
+                elseif each.locked then right = "locked"
+                else right = (each.kind == "replace" and "replaces " or "copies ") .. tostring(each.base or "-") end
+                return string.format("%s  %s", tostring(each.identity), tostring(each.name or "")), right
+            end, at)
+            local half = (right_room - gap) // 2
+            local ry = y
+            w:button("add", right_x, ry, half, "Add a duelist...", {disabled = locked_list})
+            w:button("remove", right_x + half + gap, ry, half, "Remove", {disabled = not can_remove})
+            ry = ry + w.row + gap // 2
+            -- The reason first, then what the entry is, then its name: these are never left out.
+            local reason = name_why or (row and (row.locked_why or row.refused)) or
+                           (refused_remove and "Removing it would renumber the entries after it" or nil)
+            if reason then
+                w:label(right_x, ry, right_room, reason, app.colors.muted)
+                ry = ry + w.row
+            end
+            if locked_list then
+                w:label(right_x, ry, right_room, app.project:duelists_note() or "", app.colors.muted)
+                ry = ry + w.row
+            elseif row then
+                local base = row.base and string.format("%d  %s", row.base, tostring(row.stock_name)) or "-"
+                w:label(right_x, ry, right_room, string.format("Identity: %s, %s %s", tostring(row.identity),
+                         row.kind == "replace" and "replaces" or "copies", base), app.colors.text)
+                ry = ry + w.row
+                -- Its name: edited only where the row is the one the game reads (not a refused duplicate).
+                if named_at(list, row.identity) == at and not row.locked then
+                    local own = row.own_name and row.name or ""
+                    w:field("duelist_name", right_x, ry, right_room, own,
+                            {max = app.project.DUELIST_NAME_MAX - 1, placeholder = "Its name (none: its base's)"})
+                else
+                    w:label(right_x, ry, right_room, "Name: " .. tostring(row.name or ""), app.colors.muted)
+                end
+                ry = ry + w.row
+                -- The deck line and the kept line: only while they fit.
+                local deck
+                if not row.refused then
+                    if row.positional then
+                        deck = "No id of its own: give it an id to name its deck and drops"
+                    elseif row.kind == "copy" and not app.project:added_row(app.project:mod_id() .. ":" .. row.identity) then
+                        deck = "The game has no place or name for a deck and drops of its own"
+                    elseif row.kind == "copy" then
+                        deck = "Its deck and drops start as its base's: they are in the Decks and Drops tabs"
+                    else
+                        deck = "Its deck and drops are its stock duelist's, in the Decks and Drops tabs"
+                    end
+                end
+                if deck and ry + w.row <= height then
+                    w:label(right_x, ry, right_room, deck, app.colors.muted)
+                    ry = ry + w.row
+                end
+                if #row.badges > 0 and ry + w.row <= height then
+                    w:label(right_x, ry, right_room, "Kept as they are: " .. table.concat(row.badges, ", "),
+                            app.colors.muted)
+                end
+            else
+                w:label(right_x, ry, right_room, "Pick an entry below", app.colors.muted)
+            end
+        end
+        if short then return draw_short() end
+
         w:button("add", x, y, button, "Add a duelist...", {disabled = locked_list})
         w:button("remove", x + button + gap, y, button, "Remove", {disabled = not can_remove})
         y = y + w.row + gap // 2

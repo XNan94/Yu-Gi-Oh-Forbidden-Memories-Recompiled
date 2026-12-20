@@ -149,11 +149,9 @@ return function(app)
             return fy + w.row + gap // 2
         end
 
-        -- The picker is drawn as it is, over the whole width.
-        if picking then
-            y = draw_search(x, y, room, true)
-            return draw_picker(x, y, room, height, gap)
-        end
+        -- The picker is drawn as it is, over the whole width, where the search was: it has its own
+        -- search, so the screen's is not drawn while it is open (its text stays).
+        if picking then return draw_picker(x, y, room, height, gap) end
         local list = rows()
         -- The chosen row may be gone since (a Take out hides a ritual the disc does not have).
         if selected and not row_of(list, selected) then selected = nil end

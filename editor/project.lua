@@ -2290,12 +2290,12 @@ end
 function Project:equip_cards()
     if self.equip_cards_cache then return self.equip_cards_cache end
     local out = {}
-    for id = 1, self.game.count do
-        if self:type_of(id) == self.names.equip_type then out[#out + 1] = id end
-    end
-    -- The mod's own cards that are Equips, after the disc's, in the added list's order.
+    -- The mod's own cards that are Equips, first, in the added list's order: the disc's stand before them by the dozen.
     for _, item in ipairs(self:added_cards()) do
         if item.id and self:type_of(item.id) == self.names.equip_type then out[#out + 1] = item.id end
+    end
+    for id = 1, self.game.count do
+        if self:type_of(id) == self.names.equip_type then out[#out + 1] = id end
     end
     self.equip_cards_cache = out
     return out
