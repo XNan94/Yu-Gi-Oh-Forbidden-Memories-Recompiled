@@ -752,6 +752,116 @@ check("8g14. a pair the file has twice is set once, and setting it again writes 
     assert(#saved == count or next(saved[#saved].fusions or {}) == nil, "a second Save writes no fusion")
 end)
 
+-- Draws and presses at a phone's size (1600x720, unit 2, touch 90), then puts it all back.
+local function phone(f)
+    local unit, touch = ui.unit, ui.touch
+    ui.unit, ui.touch = 2, 90
+    local function big()
+        texts, fills, pictures = {}, {}, {}
+        draw(1600, 720)
+    end
+    local function press_big(text)
+        local t = has(text)
+        assert(t, "no text to press: " .. tostring(text))
+        event({type = "down", x = t.x, y = t.middle, button = 1})
+        event({type = "up", x = t.x, y = t.middle, button = 1})
+        big()
+    end
+    big()
+    local ok, why = pcall(f, press_big)
+    ui.unit, ui.touch = unit, touch
+    show()
+    if not ok then error(why, 0) end
+end
+
+-- Every text on the screen at 1600 wide, and the buttons' texts not over each other.
+local function whole_at_phone()
+    for _, t in ipairs(texts) do
+        assert(t.x + ui.text_width(t.text) <= 1600, "past the right edge: " .. t.text)
+    end
+    local buttons = {}
+    for _, t in ipairs(texts) do
+        if button_of(t.text) then buttons[#buttons + 1] = t end
+    end
+    for i = 1, #buttons do
+        for j = i + 1, #buttons do
+            local one, other = buttons[i], buttons[j]
+            assert(one.middle ~= other.middle or one.x + ui.text_width(one.text) <= other.x or
+                   other.x + ui.text_width(other.text) <= one.x,
+                   "two buttons' texts over each other: " .. one.text .. ", " .. other.text)
+        end
+    end
+end
+
+check("8g20. the Fusions screen at a phone's size: its rows on the screen, and a row's rule taken out", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {1, 2}, result = 5}}}}})
+    phone(function(press)
+        press("Fusions")
+        whole_at_phone()
+        for _, prefix in ipairs({"001  Card 1 + Card 2", "001  Card 1 + Card 3", "002  Card 2 + Card 3"}) do
+            local t = starts(prefix)
+            assert(t and t.middle < 720, "the row is on the screen: " .. prefix)
+        end
+        press("001  Card 1 + Card 2")
+        press("Take out")
+        press("Save")
+        assert(#saved == 1, "saved once")
+        local rules = saved[1].fusions
+        assert(rules and #rules == 1, "one rule written")
+        assert(rules[1].with[1] == 1 and rules[1].with[2] == 2 and rules[1].result == nil, "the pair, no result")
+    end)
+end)
+
+check("8g21. the Rituals screen at a phone's size: its rows on the screen, and a recipe shown", function()
+    start()
+    create_mod("My Mod 2!")
+    phone(function(press)
+        press("Rituals")
+        whole_at_phone()
+        -- A row's left text is the ritual's: its result, at its right, has a number too.
+        local rows = {}
+        for _, t in ipairs(texts) do
+            if t.text:match("^%d%d%d  ") and t.middle < 720 and t.x < 400 then rows[#rows + 1] = t end
+        end
+        assert(#rows == #disc_rituals, "the rows are on the screen: " .. #rows)
+        press(rows[1].text)
+        -- The recipe takes the place of "Pick a ritual below": its line is the right column's.
+        local recipe
+        for _, t in ipairs(texts) do
+            if t.text:find(" = ", 1, true) and t.x > 700 and t.middle < 700 then recipe = t end
+        end
+        assert(recipe, "a row pressed shows its recipe: " .. (recipe and recipe.text or "no recipe"))
+        assert(not has("Pick a ritual below"), "and the prompt is gone")
+    end)
+end)
+
+check("8g22. at a wide size the list is under the search, and the three buttons on one line", function()
+    for _, size in ipairs({{1280, 720, 1, 0}, {960, 720, 1, 0}}) do
+        local unit, touch = ui.unit, ui.touch
+        ui.unit, ui.touch = size[3], size[4]
+        start()
+        create_mod("My Mod 2!")
+        texts, fills, pictures = {}, {}, {}
+        draw(size[1], 720)
+        local tab = has("Fusions")
+        assert(tab, size[1] .. ": the Fusions tab")
+        event({type = "down", x = tab.x, y = tab.middle, button = 1})
+        event({type = "up", x = tab.x, y = tab.middle, button = 1})
+        texts, fills, pictures = {}, {}, {}
+        draw(size[1], 720)
+        local search = has("Search") or has("Card name or number")
+        local row = starts("001  Card 1 + Card 2")
+        assert(search and row, size[1] .. ": the search and a row")
+        assert(row.middle > search.middle, size[1] .. ": the list is under the search")
+        local one, two, three = starts("First card"), starts("Second card"), starts("Result card")
+        assert(one and two and three and one.middle == two.middle and two.middle == three.middle,
+               size[1] .. ": the three buttons on one line")
+        ui.unit, ui.touch = unit, touch
+    end
+    show()
+end)
+
 check("8g8. both recipes of a result taken out are written as their pairs", function()
     start()
     create_mod("My Mod 2!")

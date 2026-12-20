@@ -87,99 +87,167 @@ return function(app)
         end, found[1])
     end
 
-    function screen.draw(top, width, height)
-        local u, gap = ui.unit, 12 * ui.unit
-        local x, room = gap, width - 2 * gap
-        local y = top + gap // 2
-        local tag = ui.text_width("Search") + 8 * u
-        w:label(x, y, tag, "Search", app.colors.muted)
-        w:field("search", x + tag, y, room - tag, search, {max = 30, keeps = true, placeholder = "Card name or number"})
-        y = y + w.row + gap // 2
-        if picking then return draw_picker(x, y, room, height, gap) end
-        local list = rows()
-        -- The chosen row may be gone since (a Take out hides a ritual the disc does not have).
-        if selected and not row_of(list, selected) then selected = nil end
-        local row = chosen()
-        -- A locked card: the tab cannot edit it safely (ritual_note says why), so its buttons are off.
-        local locked = row ~= nil and row.locked ~= nil
-        local button = (room - 2 * gap) // 3
-        local given = row and #(row.tributes or {}) or 0
-        for i = 1, 3 do
-            local tribute = row and row.tributes and row.tributes[i]
-            local text = tribute ~= nil and tribute_text(tribute) or "Tribute " .. i
-            -- A condition is edited in mod.json: its button is shown, read-only. A place past
-            -- the next free one is disabled (a ritual with one tribute: Tribute 2 works, 3 not).
-            w:button("pick_tribute" .. i, x + (i - 1) * (button + gap), y, button, text,
-                     {accent = tribute ~= nil,
-                      disabled = locked or row == nil or row.removed or type(tribute) == "table" or i > given + 1})
-        end
-        y = y + w.row + gap // 2
-        w:button("pick_result", x, y, button,
-                 row and (row.removed and "Taken away" or (row.result and name(row.result) or "Result")) or "Result",
-                 {accent = row ~= nil and not row.removed, disabled = locked or row == nil or row.removed})
-        -- A row only a gated entry gives has nothing to take out or put back: the entry is a
-        -- hand-written rule under a setting, and neither button would change the file.
-        local only_gated = row ~= nil and row.gated ~= nil and row.result == nil and not row.removed and
-                            not row.mod and app.project:disc_ritual(row.ritual) == nil
-        w:button("take_out", x + button + gap, y, button, "Take out", {disabled = locked or row == nil or only_gated})
-        w:button("reset", x + 2 * (button + gap), y, button, "As on the disc",
-                 {disabled = locked or only_gated or not (selected and app.project:ritual_changed(selected))})
-        y = y + w.row + gap // 2
+    local CAPTION = "The disc's rituals with this mod's rules; other mods' are not shown"
+
+    -- The lines under the buttons: the recipe, then what the file or the game says of it. The one
+    -- Save cannot write yet is marked, to be shown first where room is short.
+    local function text_lines(row)
+        local lines = {}
         if row then
             local tributes = {}
             for i, tribute in ipairs(row.tributes or {}) do tributes[i] = tribute_text(tribute) end
             local line = (row.removed and "Taken away" or (row.result and name(row.result) or "never"))
             if #tributes > 0 then line = table.concat(tributes, " + ") .. " = " .. line end
-            w:label(x, y, room, line, app.colors.muted)
+            lines[#lines + 1] = {text = line}
             -- What Save cannot write yet: a ritual entry needs tributes and a result.
             local screen_edit
             for _, each in ipairs(app.project.ritual_screen or {}) do
                 if each.card == row.ritual then screen_edit = each end
             end
             if screen_edit and screen_edit.incomplete then
-                y = y + w.row
                 local missing = {}
                 if #(row.tributes or {}) == 0 then missing[#missing + 1] = "a tribute" end
                 if row.result == nil then missing[#missing + 1] = "a result" end
-                w:label(x, y, room, "Not saved yet: it needs " .. table.concat(missing, " and "),
-                        app.colors.muted)
+                lines[#lines + 1] = {text = "Not saved yet: it needs " .. table.concat(missing, " and "), early = true}
             end
             if conditional(row) then
-                y = y + w.row
-                w:label(x, y, room, "This ritual's tributes have conditions: edit conditions in mod.json",
-                        app.colors.muted)
+                lines[#lines + 1] = {text = "This ritual's tributes have conditions: edit conditions in mod.json"}
             end
             if row.from and row.from ~= "field" then
-                y = y + w.row
-                w:label(x, y, room, "Tributes from the " .. row.from, app.colors.muted)
+                lines[#lines + 1] = {text = "Tributes from the " .. row.from}
             end
             -- A gated rule after the answer shown: the game applies it only while its setting is
             -- set (mods.c Mods_EntryUsed), which the editor cannot read.
             local note = app.project:ritual_note(row.ritual)
-            if note then
-                y = y + w.row
-                w:label(x, y, room, note, app.colors.muted)
-            end
+            if note then lines[#lines + 1] = {text = note} end
             -- The mod's entries the game leaves out: the disc's recipe shown above is what it
             -- uses, and these change nothing (kept as the file has them).
             for _, why in ipairs(app.project:ritual_notes(row.ritual)) do
-                y = y + w.row
-                w:label(x, y, room, "this rule is not used by the game: " .. why, app.colors.muted)
+                lines[#lines + 1] = {text = "this rule is not used by the game: " .. why}
             end
-            y = y + w.row + gap // 2
         else
-            w:label(x, y, room, "Pick a ritual below", app.colors.muted)
-            y = y + w.row + gap // 2
+            lines[#lines + 1] = {text = "Pick a ritual below"}
         end
-        -- The disc's rituals with this mod's rules over them: another installed mod's are not shown.
-        w:label(x, y, room, "The disc's rituals with this mod's rules; other mods' are not shown", app.colors.muted)
+        return lines
+    end
+
+    function screen.draw(top, width, height)
+        local u, gap = ui.unit, 12 * ui.unit
+        local x, room = gap, width - 2 * gap
+        local y = top + gap // 2
+        local tag = ui.text_width("Search") + 8 * u
+        -- short: the list, drawn where it is today under five lines, would show less than three rows.
+        local short = height - (top + gap // 2 + 5 * (w.row + gap // 2)) - gap < 3 * w.row
+
+        -- The search, with its label or alone across the column; the y under it.
+        local function draw_search(fx, fy, froom, labelled)
+            if labelled then
+                w:label(fx, fy, tag, "Search", app.colors.muted)
+                fx, froom = fx + tag, froom - tag
+            end
+            w:field("search", fx, fy, froom, search, {max = 30, keeps = true, placeholder = "Card name or number"})
+            return fy + w.row + gap // 2
+        end
+
+        -- The picker is drawn as it is, over the whole width.
+        if picking then
+            y = draw_search(x, y, room, true)
+            return draw_picker(x, y, room, height, gap)
+        end
+        local list = rows()
+        -- The chosen row may be gone since (a Take out hides a ritual the disc does not have).
+        if selected and not row_of(list, selected) then selected = nil end
+        local row = chosen()
+        -- A locked card: the tab cannot edit it safely (ritual_note says why), so its buttons are off.
+        local locked = row ~= nil and row.locked ~= nil
+        local given = row and #(row.tributes or {}) or 0
+        -- A row only a gated entry gives has nothing to take out or put back: the entry is a
+        -- hand-written rule under a setting, and neither button would change the file.
+        local only_gated = row ~= nil and row.gated ~= nil and row.result == nil and not row.removed and
+                            not row.mod and app.project:disc_ritual(row.ritual) == nil
+
+        local function tribute_button(i, bx, by, bwidth)
+            local tribute = row and row.tributes and row.tributes[i]
+            local text = tribute ~= nil and tribute_text(tribute) or "Tribute " .. i
+            -- A condition is edited in mod.json: its button is shown, read-only. A place past
+            -- the next free one is disabled (a ritual with one tribute: Tribute 2 works, 3 not).
+            w:button("pick_tribute" .. i, bx, by, bwidth, text,
+                     {accent = tribute ~= nil,
+                      disabled = locked or row == nil or row.removed or type(tribute) == "table" or i > given + 1})
+        end
+
+        local function result_button(bx, by, bwidth)
+            w:button("pick_result", bx, by, bwidth,
+                     row and (row.removed and "Taken away" or (row.result and name(row.result) or "Result")) or "Result",
+                     {accent = row ~= nil and not row.removed, disabled = locked or row == nil or row.removed})
+        end
+
+        local function take_out_button(bx, by, bwidth)
+            w:button("take_out", bx, by, bwidth, "Take out", {disabled = locked or row == nil or only_gated})
+        end
+
+        local function reset_button(bx, by, bwidth)
+            w:button("reset", bx, by, bwidth, "As on the disc",
+                     {disabled = locked or only_gated or not (selected and app.project:ritual_changed(selected))})
+        end
+
+        local function draw_list(lx, ly, lroom, lheight)
+            w:list("rituals", lx, ly, lroom, math.max(lheight - ly - gap, w.row), #list, function(i)
+                local each = list[i]
+                local result = each.removed and "taken away" or
+                               (each.result and string.format("%03d  %s", each.result, name(each.result)) or "never")
+                return string.format("%03d  %s", each.ritual, name(each.ritual)), (each.mod and "mod " or "") .. result
+            end, row_of(list, selected))
+        end
+
+        local lines = text_lines(row)
+
+        -- Short: two columns, as the Cards screen has them.
+        if short then
+            local left = room * 9 // 20
+            local right, right_room = x + left + gap, room - left - gap
+            local half = (right_room - gap) // 2
+            local ly = draw_search(x, y, left, false)
+            draw_list(x, ly, left, height)
+            tribute_button(1, right, y, half)
+            tribute_button(2, right + half + gap, y, half)
+            local ry = y + w.row + gap // 2
+            tribute_button(3, right, ry, half)
+            result_button(right + half + gap, ry, half)
+            ry = ry + w.row + gap // 2
+            take_out_button(right, ry, half)
+            reset_button(right + half + gap, ry, half)
+            ry = ry + w.row + gap // 2
+            -- The lines: "Not saved yet" first, then the others as today, as many as fit.
+            local ordered = {}
+            for _, line in ipairs(lines) do if line.early then ordered[#ordered + 1] = line end end
+            for _, line in ipairs(lines) do if not line.early then ordered[#ordered + 1] = line end end
+            ordered[#ordered + 1] = {text = CAPTION}
+            local step = 24 * u
+            for _, line in ipairs(ordered) do
+                if ry + w.row > height - gap then break end
+                w:label(right, ry, right_room, line.text, app.colors.muted)
+                ry = ry + step
+            end
+            return
+        end
+
+        y = draw_search(x, y, room, true)
+        local button = (room - 2 * gap) // 3
+        for i = 1, 3 do tribute_button(i, x + (i - 1) * (button + gap), y, button) end
         y = y + w.row + gap // 2
-        w:list("rituals", x, y, room, math.max(height - y - gap, w.row), #list, function(i)
-            local each = list[i]
-            local result = each.removed and "taken away" or
-                           (each.result and string.format("%03d  %s", each.result, name(each.result)) or "never")
-            return string.format("%03d  %s", each.ritual, name(each.ritual)), (each.mod and "mod " or "") .. result
-        end, row_of(list, selected))
+        result_button(x, y, button)
+        take_out_button(x + button + gap, y, button)
+        reset_button(x + 2 * (button + gap), y, button)
+        y = y + w.row + gap // 2
+        for _, line in ipairs(lines) do
+            w:label(x, y, room, line.text, app.colors.muted)
+            y = y + w.row
+        end
+        y = y + gap // 2
+        w:label(x, y, room, CAPTION, app.colors.muted)
+        y = y + w.row + gap // 2
+        draw_list(x, y, room, height)
     end
 
     -- A card picked in the picker: it becomes the tribute or the result. A row with no recipe yet

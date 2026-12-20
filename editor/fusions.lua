@@ -80,35 +80,88 @@ return function(app)
         local x, room = gap, width - 2 * gap
         local y = top + gap // 2
         local tag = ui.text_width("Search") + 8 * u
-        w:label(x, y, tag, "Search", app.colors.muted)
-        w:field("search", x + tag, y, room - tag, search, {max = 30, keeps = true, placeholder = "Card name or number"})
-        y = y + w.row + gap // 2
-        if picking then return draw_picker(x, y, room, height, gap) end
-        local button = (room - 2 * gap) // 3
-        for i, each in ipairs(TITLES) do
-            w:button("pick_" .. each.key, x + (i - 1) * (button + gap), y, button, each.title,
-                     {accent = chosen[each.key] ~= nil})
+        -- Five lines are drawn above the list: if three rows do not fit under them, the list
+        -- would be off the screen, so the rest goes beside it.
+        local short = height - (top + gap // 2 + 5 * (w.row + gap // 2)) - gap < 3 * w.row
+
+        -- Every field, button and label is written once here, and placed by either layout.
+        local function search_field(fx, fy, fw)
+            w:field("search", fx, fy, fw, search, {max = 30, keeps = true, placeholder = "Card name or number"})
         end
-        y = y + w.row + gap // 2
-        w:label(x, y, room, picked_line(), app.colors.muted)
-        y = y + w.row + gap // 2
-        w:button("add", x, y, button, "Add fusion",
-                 {disabled = not (chosen.first and chosen.second and chosen.result)})
-        w:button("take_out", x + button + gap, y, button, "Take out", {disabled = selected == nil})
-        w:button("reset", x + 2 * (button + gap), y, button, "As on the disc", {disabled = not changed(selected)})
-        y = y + w.row + gap // 2
-        local list = rows()
-        -- The list is the disc's fusions with this mod's rules over them: another installed mod's are not shown.
-        w:label(x, y, room, "The disc's fusions with this mod's rules; other mods' are not shown", app.colors.muted)
-        y = y + w.row + gap // 2
-        -- The chosen row may be gone since (a Take out hides a pair the disc does not
-        -- fuse): the buttons then act on nothing, not on a row no longer shown.
-        if selected and not row_of(list, selected) then selected = nil end
-        w:list("fusions", x, y, room, math.max(height - y - gap, w.row), #list, function(i)
-            local row = list[i]
-            local result = row.result and string.format("%03d  %s", row.result, name(row.result)) or "never"
-            return string.format("%03d  %s + %s", row.a, name(row.a), name(row.b)), (row.mod and "mod " or "") .. result
-        end, row_of(list, selected))
+        local function pick_button(each, bx, by, bw)
+            w:button("pick_" .. each.key, bx, by, bw, each.title, {accent = chosen[each.key] ~= nil})
+        end
+        local function add_button(bx, by, bw)
+            w:button("add", bx, by, bw, "Add fusion",
+                     {disabled = not (chosen.first and chosen.second and chosen.result)})
+        end
+        local function take_out_button(bx, by, bw)
+            w:button("take_out", bx, by, bw, "Take out", {disabled = selected == nil})
+        end
+        local function reset_button(bx, by, bw)
+            w:button("reset", bx, by, bw, "As on the disc", {disabled = not changed(selected)})
+        end
+        local function picked(lx, ly, lw)
+            w:label(lx, ly, lw, picked_line(), app.colors.muted)
+        end
+        local function caption(lx, ly, lw)
+            -- The list is the disc's fusions with this mod's rules over them: another installed mod's are not shown.
+            w:label(lx, ly, lw, "The disc's fusions with this mod's rules; other mods' are not shown", app.colors.muted)
+        end
+        local function fusion_list(lx, ly, lw, lh)
+            local list = rows()
+            -- The chosen row may be gone since (a Take out hides a pair the disc does not
+            -- fuse): the buttons then act on nothing, not on a row no longer shown.
+            if selected and not row_of(list, selected) then selected = nil end
+            w:list("fusions", lx, ly, lw, lh, #list, function(i)
+                local row = list[i]
+                local result = row.result and string.format("%03d  %s", row.result, name(row.result)) or "never"
+                return string.format("%03d  %s + %s", row.a, name(row.a), name(row.b)), (row.mod and "mod " or "") .. result
+            end, row_of(list, selected))
+        end
+
+        if short and not picking then
+            -- Two columns, as the Cards screen: the search and the list left, the buttons and
+            -- the picked cards right.
+            local left = width * 9 // 20
+            local right_x = x + left + gap
+            local right = width - right_x - gap
+            local half = (right - gap) // 2
+            search_field(x, y, left)
+            local list_y = y + w.row + gap // 2
+            fusion_list(x, list_y, left, height - list_y - gap)
+            local ry = y
+            pick_button(TITLES[1], right_x, ry, half)
+            pick_button(TITLES[2], right_x + half + gap, ry, half)
+            ry = ry + w.row + gap // 2
+            pick_button(TITLES[3], right_x, ry, half)
+            add_button(right_x + half + gap, ry, half)
+            ry = ry + w.row + gap // 2
+            take_out_button(right_x, ry, half)
+            reset_button(right_x + half + gap, ry, half)
+            ry = ry + w.row + gap // 2
+            picked(right_x, ry, right)
+            caption(right_x, ry + 24 * u, right)
+        else
+            w:label(x, y, tag, "Search", app.colors.muted)
+            search_field(x + tag, y, room - tag)
+            y = y + w.row + gap // 2
+            if picking then return draw_picker(x, y, room, height, gap) end
+            local button = (room - 2 * gap) // 3
+            for i, each in ipairs(TITLES) do
+                pick_button(each, x + (i - 1) * (button + gap), y, button)
+            end
+            y = y + w.row + gap // 2
+            picked(x, y, room)
+            y = y + w.row + gap // 2
+            add_button(x, y, button)
+            take_out_button(x + button + gap, y, button)
+            reset_button(x + 2 * (button + gap), y, button)
+            y = y + w.row + gap // 2
+            caption(x, y, room)
+            y = y + w.row + gap // 2
+            fusion_list(x, y, room, math.max(height - y - gap, w.row))
+        end
     end
 
     function screen.act(action)
