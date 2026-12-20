@@ -326,6 +326,67 @@ int main(void)
         assert(relative[0] == '\0' && !strcmp(why, "the picture could not be copied"));
     }
 
+    /* A picture copied is taken back by Drop, once: the file goes, and a second drop gives 0. */
+    fresh(WORK "/drop");
+    write_png(WORK "/drop/source.png", 20, 20);
+    assert(PictureImport_CopyFile(WORK "/drop/mod", 21, WORK "/drop/source.png", relative, sizeof(relative), why,
+                                  sizeof(why)));
+    assert(!strcmp(relative, "images/card-021-1.png") && file_exists(WORK "/drop/mod/images/card-021-1.png"));
+    assert(PictureImport_Drop(WORK "/drop/mod", relative));
+    assert(!file_exists(WORK "/drop/mod/images/card-021-1.png"));
+    assert(!PictureImport_Drop(WORK "/drop/mod", relative));
+
+    /* A file put there by another hand, under the next free name, is no copy of this run: it stays. */
+    assert(PictureImport_CopyFile(WORK "/drop/mod", 21, WORK "/drop/source.png", relative, sizeof(relative), why,
+                                  sizeof(why)));
+    assert(!strcmp(relative, "images/card-021-1.png"));
+    write_bytes(WORK "/drop/mod/images/card-021-2.png", "not mine", 8);
+    assert(!PictureImport_Drop(WORK "/drop/mod", "images/card-021-2.png"));
+    assert(file_exists(WORK "/drop/mod/images/card-021-2.png"));
+    /* The right name with another mod's directory: refused too. */
+    assert(!PictureImport_Drop(WORK "/drop/other", relative));
+    assert(file_exists(WORK "/drop/mod/images/card-021-1.png"));
+    /* A path of its own is no listed name, even one that leads to the file. */
+    assert(!PictureImport_Drop(WORK "/drop/mod", "../x"));
+    assert(!PictureImport_Drop(WORK "/drop/mod", "images/../x"));
+    assert(!PictureImport_Drop(WORK "/drop/mod", "images/../images/card-021-1.png"));
+    assert(PictureImport_Drop(WORK "/drop/mod", relative));
+
+    /* A new mod's folders go with its only picture, and stay while another is in them. */
+    fresh(WORK "/made");
+    write_png(WORK "/made/source.png", 20, 20);
+    assert(PictureImport_CopyFile(WORK "/made/mod", 22, WORK "/made/source.png", relative, sizeof(relative), why,
+                                  sizeof(why)));
+    assert(PictureImport_Drop(WORK "/made/mod", relative));
+    assert(!folder_exists(WORK "/made/mod/images") && !folder_exists(WORK "/made/mod"));
+    assert(PictureImport_CopyFile(WORK "/made/mod", 22, WORK "/made/source.png", relative, sizeof(relative), why,
+                                  sizeof(why)));
+    assert(PictureImport_CopyFile(WORK "/made/mod", 22, WORK "/made/source.png", relative, sizeof(relative), why,
+                                  sizeof(why)));
+    assert(!strcmp(relative, "images/card-022-2.png"));
+    assert(PictureImport_Drop(WORK "/made/mod", "images/card-022-1.png"));
+    assert(folder_exists(WORK "/made/mod/images") && file_exists(WORK "/made/mod/images/card-022-2.png"));
+    assert(PictureImport_Drop(WORK "/made/mod", relative));
+    assert(!folder_exists(WORK "/made/mod/images") && !folder_exists(WORK "/made/mod"));
+
+    /* The images folder of a mod that had one already is left by the last drop. */
+    fresh(WORK "/had");
+    assert(Paths_MakeDirs(WORK "/had/mod/images") == 0);
+    assert(PictureImport_CopyFile(WORK "/had/mod", 23, WORK "/made/source.png", relative, sizeof(relative), why,
+                                  sizeof(why)));
+    assert(PictureImport_Drop(WORK "/had/mod", relative));
+    assert(folder_exists(WORK "/had/mod/images") && !file_exists(WORK "/had/mod/images/card-023-1.png"));
+
+    /* A name dropped is off the list: what another hand puts there later is not this run's to remove. */
+    fresh(WORK "/again");
+    write_png(WORK "/again/source.png", 20, 20);
+    assert(PictureImport_CopyFile(WORK "/again", 22, WORK "/again/source.png", relative, sizeof(relative), why,
+                                  sizeof(why)));
+    assert(PictureImport_Drop(WORK "/again", relative) == 1);
+    assert(Paths_MakeDirs(WORK "/again/images") == 0);
+    write_bytes(WORK "/again/images/card-022-1.png", "another hand's\n", 15);
+    assert(!PictureImport_Drop(WORK "/again", relative) && file_exists(WORK "/again/images/card-022-1.png"));
+
     remove_tree(WORK);
     puts("picture import: passed");
     return 0;

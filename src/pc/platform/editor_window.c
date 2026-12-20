@@ -31,6 +31,7 @@ static struct {
     int (*picked)(char *path, size_t size, char *why, size_t why_size);
     int (*fetch)(const char *mod_directory, int card, const char *path, char *relative,
                  size_t relative_size, char *why, size_t why_size);
+    int (*drop)(const char *mod_directory, const char *relative);
 } picture;
 static struct {
     int open, card, opening;
@@ -83,6 +84,12 @@ static int choose(void *context, int card, char *why, size_t why_size)
     return 0;
 }
 
+/* yfm.ui.drop_picture (editor_ui.c): a picture this run copied is taken back. */
+static int picture_drop(const char *mod_directory, const char *relative)
+{
+    return picture.drop ? picture.drop(mod_directory, relative) : 0;
+}
+
 void EditorWindow_Close(void)
 {
     MemoriesLua_Free(lua);
@@ -100,6 +107,7 @@ void EditorWindow_Init(void)
     Paths_Program(directory, sizeof(directory), "editor");
     ui.directory = directory;
     ui.choose = choose;
+    ui.drop = picture_drop;
     host.mod_directory = directory;
     host.log = log_line;
     host.log_enabled = log_enabled;
@@ -297,11 +305,13 @@ int EditorWindow_Redraws(void) { return redraw; }
 void EditorWindow_SetPicturePicker(int (*pick)(char *why, size_t why_size),
                                    int (*picked)(char *path, size_t size, char *why, size_t why_size),
                                    int (*fetch)(const char *mod_directory, int card, const char *path, char *relative,
-                                                size_t relative_size, char *why, size_t why_size))
+                                                size_t relative_size, char *why, size_t why_size),
+                                   int (*drop)(const char *mod_directory, const char *relative))
 {
     picture.pick = pick;
     picture.picked = picked;
     picture.fetch = fetch;
+    picture.drop = drop;
 }
 
 /* The choice's answer as the scripts read an event (editor/widgets.lua). */

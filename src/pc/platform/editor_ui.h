@@ -16,6 +16,8 @@
  *                                           (1 to 722) in that mod; true when it opened, or nil and why. The
  *                                           answer arrives later as an event {type = "picture", card =,
  *                                           path =} or {type = "picture", card =, why =}
+ *   yfm.ui.drop_picture(path)              takes back a picture this run copied into the mod ("images/..."):
+ *                                           true when it was removed, else false (a file it did not make stays)
  *   yfm.ui.clip(x, y, w, h), yfm.ui.clip()  drawing kept inside, and no more
  *   yfm.ui.unit                             the menu's scale (1 at 480 lines)
  *   yfm.ui.touch                            a finger's smallest target in pixels, 0 with a mouse
@@ -47,6 +49,8 @@ typedef struct EditorUi {
     int closing;              /* yfm.ui.close() was called */
     /* yfm.ui.choose_picture (EditorWindow_SetPicturePicker's pick, 1 opened, 0 with why). */
     int (*choose)(void *context, int card, char *why, size_t why_size);
+    /* yfm.ui.drop_picture (its drop: 1 removed, 0 not). */
+    int (*drop)(const char *mod_directory, const char *relative);
     const char *directory;    /* the editor's scripts */
     char mod[64];             /* yfm.ui.folder's: the open mod's folder in mods/, "" for none */
     char folder[1024];        /* where that is */

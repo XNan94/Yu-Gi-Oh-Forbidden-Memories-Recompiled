@@ -209,6 +209,19 @@ static int ui_folder(lua_State *L)
     return 0;
 }
 
+/* yfm.ui.drop_picture(path): a picture this run copied into the mod open is
+ * taken back, so a choice changed or thrown away leaves nothing. true when
+ * it was removed; false with no folder, no chooser, or a file it did not make. */
+static int ui_drop_picture(lua_State *L)
+{
+    EditorUi *ui = ui_of(L);
+    const char *relative = luaL_checkstring(L, 1);
+    int dropped = 0;
+    if (ui->folder[0] && ui->drop) dropped = ui->drop(ui->folder, relative);
+    lua_pushboolean(L, dropped);
+    return 1;
+}
+
 static int ui_clip(lua_State *L)
 {
     EditorUi *ui = ui_of(L);
@@ -276,7 +289,8 @@ int EditorUi_Measure(lua_State *L)
 int EditorUi_Install(lua_State *L)
 {
     static const luaL_Reg functions[] = {
-        {"clip", ui_clip}, {"close", ui_close}, {"choose_picture", ui_choose_picture}, {"fill", ui_fill},
+        {"clip", ui_clip}, {"close", ui_close}, {"choose_picture", ui_choose_picture}, {"drop_picture", ui_drop_picture},
+        {"fill", ui_fill},
         {"folder", ui_folder},
         {"include", ui_include}, {"picture", ui_picture}, {"text", ui_text}, {"text_width", ui_text_width},
         {NULL, NULL}

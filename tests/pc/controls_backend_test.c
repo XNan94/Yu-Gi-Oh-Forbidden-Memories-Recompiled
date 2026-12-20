@@ -55,6 +55,12 @@ int PictureImport_CopyFile(const char *mod_directory, int card, const char *from
     snprintf(why, why_size, "no picture import here");
     return 0;
 }
+int PictureImport_Drop(const char *mod_directory, const char *relative)
+{
+    (void)mod_directory;
+    (void)relative;
+    return 0;
+}
 void ModsWindow_Size(int *w, int *h)
 {
     *w = 780;

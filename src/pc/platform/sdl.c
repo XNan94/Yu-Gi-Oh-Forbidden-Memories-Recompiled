@@ -543,6 +543,13 @@ static int fetch_picture(const char *mod_directory, int card, const char *path, 
     return PictureImport_CopyFile(mod_directory, card, path, relative, relative_size, why, why_size);
 }
 #endif
+/* A picture this run copied, taken back when the choice changes or the edit is thrown
+ * away: the same on a desktop and on a phone (PictureImport_Drop, picture_import.h). */
+static int drop_picture(const char *mod_directory, const char *relative)
+{
+    return PictureImport_Drop(mod_directory, relative);
+}
+
 #ifndef SDL_PLATFORM_ANDROID
 /* File > Play replay... (menu.c): the system's file dialog, from the
  * user folder's replays/, answered on its own thread as the zip one is. */
@@ -863,9 +870,9 @@ static void open_panel(int kind)
 #ifdef SDL_PLATFORM_ANDROID
     /* The editor's picture chooser: any picture of the phone, made a PNG. */
     if (kind == PANEL_EDITOR)
-        EditorWindow_SetPicturePicker(Platform_PickPicture, Platform_PickedPicture, Platform_FetchPicture);
+        EditorWindow_SetPicturePicker(Platform_PickPicture, Platform_PickedPicture, Platform_FetchPicture, drop_picture);
 #else
-    if (kind == PANEL_EDITOR) EditorWindow_SetPicturePicker(pick_picture, picked_picture, fetch_picture);
+    if (kind == PANEL_EDITOR) EditorWindow_SetPicturePicker(pick_picture, picked_picture, fetch_picture, drop_picture);
 #endif
 #ifdef SDL_PLATFORM_ANDROID
     /* An app has no mods folder the player can open: Import mod... takes a

@@ -158,6 +158,17 @@ static int test_choose(void *context, int card, char *why, size_t why_size)
     return 0;
 }
 
+/* The editor's drop (EditorWindow_SetPicturePicker's, yfm.ui.drop_picture). */
+static int drop_calls, drop_answer;
+static char drop_folder[1024], drop_relative[1024];
+static int test_drop(const char *mod_directory, const char *relative)
+{
+    drop_calls++;
+    snprintf(drop_folder, sizeof(drop_folder), "%s", mod_directory);
+    snprintf(drop_relative, sizeof(drop_relative), "%s", relative);
+    return drop_answer;
+}
+
 static void reset_ui(void)
 {
     for (int i = 0; i < CANVAS_HEIGHT * CANVAS_STRIDE; i++) canvas_pixels[i] = CANVAS_FILL;
@@ -168,6 +179,9 @@ static void reset_ui(void)
     ui.mod[0] = ui.folder[0] = '\0';
     ui.choose = NULL;
     choose_calls = choose_card = choose_refuses = 0;
+    ui.drop = NULL;
+    drop_calls = drop_answer = 0;
+    drop_folder[0] = drop_relative[0] = '\0';
     memset(ui.pictures, 0, sizeof(ui.pictures));
     ui.picture_count = ui.picture_next = 0;
     disc_calls = art_calls = art_see_calls = 0;
@@ -432,6 +446,22 @@ static void case_choose_picture(void)
     choose_refuses = 0;
     run("ok, why = yfm.ui.choose_picture(58)");
     assert(global_is_true("ok") && choose_card == 58);
+    /* drop_picture: no folder (the pointer is not called), no pointer, one saying 0, then 1. */
+    reset_ui();
+    ui.drop = test_drop;
+    run("ok = yfm.ui.drop_picture('images/card-058-1.png')");
+    assert(!global_is_true("ok") && drop_calls == 0);
+    run("yfm.ui.folder('x')");
+    ui.drop = NULL;
+    run("ok = yfm.ui.drop_picture('images/card-058-1.png')");
+    assert(!global_is_true("ok"));
+    ui.drop = test_drop;
+    run("ok = yfm.ui.drop_picture('images/card-058-1.png')");
+    assert(!global_is_true("ok") && drop_calls == 1);
+    drop_answer = 1;
+    run("ok = yfm.ui.drop_picture('images/card-058-1.png')");
+    assert(global_is_true("ok") && drop_calls == 2);
+    assert(ends_with(drop_folder, "/mods/x") && !strcmp(drop_relative, "images/card-058-1.png"));
 }
 
 /* 9. see_through calls the other reader, and is kept apart from the plain one of the same path. */

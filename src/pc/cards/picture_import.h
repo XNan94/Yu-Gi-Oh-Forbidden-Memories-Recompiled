@@ -21,4 +21,9 @@ int PictureImport_Copy(const char *mod_directory, int card, PictureImportRead re
 int PictureImport_CopyFile(const char *mod_directory, int card, const char *from, char *relative, size_t relative_size,
                            char *why, size_t why_size);
 
+/* Takes back a picture this run copied into `mod_directory`, named by `relative` as the copy gave it: 1 when it
+ * was made here and is now removed, else 0, nothing touched (never a file this run did not make). The images
+ * folder, then the mod's, go too when this run made them and nothing is left in them. */
+int PictureImport_Drop(const char *mod_directory, const char *relative);
+
 #endif

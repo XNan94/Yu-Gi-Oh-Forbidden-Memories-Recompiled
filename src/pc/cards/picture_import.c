@@ -13,6 +13,50 @@
 #define PATH_SIZE 1200
 #define NAMES_TO_TRY 10000
 #define PNG_HEAD 24
+#define MADE_MAX 512
+
+/* The pictures copied in this run, so that one can be taken back (PictureImport_Drop):
+ * the mod's directory and the relative name, and the folders that were made for it. */
+static struct {
+    char mod[PATH_SIZE], relative[64];
+    int made_mod, made_folder;
+} made[MADE_MAX];
+static int made_count;
+
+static void remember(const char *mod_directory, const char *relative, int made_mod, int made_folder)
+{
+    if (made_count >= MADE_MAX) return; /* not listed: it stays, as one this run did not make */
+    snprintf(made[made_count].mod, sizeof(made[made_count].mod), "%s", mod_directory);
+    snprintf(made[made_count].relative, sizeof(made[made_count].relative), "%s", relative);
+    made[made_count].made_mod = made_mod;
+    made[made_count].made_folder = made_folder;
+    made_count++;
+}
+
+int PictureImport_Drop(const char *mod_directory, const char *relative)
+{
+    char path[PATH_SIZE + 80], folder[PATH_SIZE + 80]; /* a listed directory and its name always fit */
+    int found = -1;
+    if (!mod_directory || !relative) return 0;
+    for (int i = 0; i < made_count; i++)
+        if (!strcmp(made[i].mod, mod_directory) && !strcmp(made[i].relative, relative)) {
+            found = i;
+            break;
+        }
+    if (found < 0) return 0; /* never a file this run did not make */
+    snprintf(path, sizeof(path), "%s/%s", made[found].mod, made[found].relative);
+    if (remove(path)) return 0; /* still there: still listed */
+    snprintf(folder, sizeof(folder), "%s/" IMPORT_FOLDER, made[found].mod);
+    /* Each fails on one that is not empty: then it is for the copies that are still in it to take away. */
+    if (made[found].made_folder && rmdir(folder))
+        for (int i = 0; i < made_count; i++)
+            if (!strcmp(made[i].mod, made[found].mod)) made[i].made_folder = 1;
+    if (made[found].made_mod && rmdir(made[found].mod))
+        for (int i = 0; i < made_count; i++)
+            if (!strcmp(made[i].mod, made[found].mod)) made[i].made_mod = 1;
+    made[found] = made[--made_count];
+    return 1;
+}
 
 static void say(char *why, size_t why_size, const char *text)
 {
@@ -129,6 +173,7 @@ int PictureImport_Copy(const char *mod_directory, int card, PictureImportRead re
                 say(why, why_size, "the picture could not be copied");
                 break;
             }
+            remember(mod_directory, relative, made_mod, made_folder);
             return 1;
         }
         if (number == NAMES_TO_TRY) say(why, why_size, "too many pictures for this card");
