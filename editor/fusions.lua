@@ -110,14 +110,18 @@ return function(app)
         end
         local function fusion_list(lx, ly, lw, lh)
             local list = rows()
-            -- The chosen row may be gone since (a Take out hides a pair the disc does not
-            -- fuse): the buttons then act on nothing, not on a row no longer shown.
-            if selected and not row_of(list, selected) then selected = nil end
             w:list("fusions", lx, ly, lw, lh, #list, function(i)
                 local row = list[i]
                 local result = row.result and string.format("%03d  %s", row.result, name(row.result)) or "never"
                 return string.format("%03d  %s + %s", row.a, name(row.a), name(row.b)), (row.mod and "mod " or "") .. result
             end, row_of(list, selected))
+        end
+
+        -- The chosen row may be gone since (a Take out hides a pair the disc does not
+        -- fuse): the buttons then act on nothing, not on a row no longer shown.
+        if not picking then
+            local list = rows()
+            if selected and not row_of(list, selected) then selected = nil end
         end
 
         if short and not picking then
@@ -129,7 +133,7 @@ return function(app)
             local half = (right - gap) // 2
             search_field(x, y, left)
             local list_y = y + w.row + gap // 2
-            fusion_list(x, list_y, left, height - list_y - gap)
+            fusion_list(x, list_y, left, math.max(height - list_y - gap, w.row))
             local ry = y
             pick_button(TITLES[1], right_x, ry, half)
             pick_button(TITLES[2], right_x + half + gap, ry, half)

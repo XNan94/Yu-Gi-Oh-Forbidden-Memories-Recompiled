@@ -225,8 +225,11 @@ return function(app)
             ordered[#ordered + 1] = {text = CAPTION}
             local step = 24 * u
             for _, line in ipairs(ordered) do
-                if ry + w.row > height - gap then break end
-                w:label(right, ry, right_room, line.text, app.colors.muted)
+                -- w:label centres the text in w.row: it is placed to stand in its own 24 * ui.unit,
+                -- and the lines stop only when that one would pass height - gap.
+                local line_y = ry + (step - w.row) // 2
+                if ry + step > height - gap then break end
+                w:label(right, line_y, right_room, line.text, app.colors.muted)
                 ry = ry + step
             end
             return
