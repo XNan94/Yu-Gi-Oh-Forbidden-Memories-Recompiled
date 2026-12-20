@@ -429,7 +429,8 @@ file and line, and a Close button; the game goes on.
 
 `yfm.ui`, `yfm.cards` and `yfm.project` are given to these scripts only (`MemoriesLua_Extend`): a mod's script cannot
 read or write another mod. They themselves can write one file, `mods/<folder>/mod.json` in the player's folder, through
-`ModProject_Merge`, which takes only the card fields it knows.
+`ModProject_Merge`, which takes only the card fields it knows, and copy the pictures chosen into
+`mods/<folder>/images/` (`picture_import.c`), which are the only files they can remove.
 
 ## Checked
 
