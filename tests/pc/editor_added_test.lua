@@ -131,6 +131,12 @@ do
     ok(named_card.drops == false, "card: drops as given")
     local empty = Added.read(list({object({copy = 1, name = ""})}))[1]
     ok(Added.card(empty).name == "Blue-eyes White Dragon", "card: an empty name is the base's")
+    -- A copy of no disc card, with no name: the key names it, and it is locked.
+    for _, copy in ipairs({9999, "othermod:x"}) do
+        local lost = Added.read(list({object({copy = copy})}))[1]
+        ok(lost.locked ~= nil, "card: " .. tostring(copy) .. " is locked")
+        ok(Added.card(lost).name == "entry-0", "card: " .. tostring(copy) .. " is named by its key, not nil")
+    end
 end
 
 -- --- set --------------------------------------------------------------------

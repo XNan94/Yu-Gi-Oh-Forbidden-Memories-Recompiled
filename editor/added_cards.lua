@@ -106,7 +106,8 @@ return function(helpers)
         local out, base = {}, item.base and base_of(item.base) or {}
         for key, value in pairs(base) do out[key] = value end
         for key, value in pairs(item.given) do out[key] = value end
-        if out.name == nil or out.name == "" then out.name = base.name end
+        -- A copy of no disc card has no base name: its key names it, never nil (the list writes it).
+        if out.name == nil or out.name == "" then out.name = base.name or item.key end
         if out.drops == nil then out.drops = true end
         if out.opponents == nil then out.opponents = false end
         return out

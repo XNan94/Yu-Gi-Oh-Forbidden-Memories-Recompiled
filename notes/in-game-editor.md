@@ -43,6 +43,14 @@ each opens what the other saved.
   out, and **See-through** is `"art_transparent"`. Save writes them with the card; a copy that the mod does not name after
   it, or that was chosen and not saved, is removed when the mod is saved or left. Only copies of this run are: one left by
   an app that was ended in between stays in `images/`.
+- **The cards a mod adds**, beside the disc's on a card's page: **New card from it**, on the second page of a disc
+  card, makes a copy of it (`"copy"` in mod.json), shown first in the list with a +. Its name, ATK, DEF, level,
+  attribute, stars, type, frame, tags, text, notes and picture can be changed; what is not changed is its base's, as
+  the mod has that. **Can be won** (`"drops"`) gives it in its base's place in a duel's rewards, **Opponents** deals
+  it in theirs. **As its base** takes every change out but the name; **Take it out** removes it. Its key (the entry's
+  `"id"`) is made from the name once and never changes: a player's save knows the card by it. An entry with `"count"`,
+  `"count_setting"` or `"variant_permille"`, or whose copy is no disc card, is shown and kept, not edited. Left for
+  later: naming it in fusions, drops, decks and packs, and its effects and password.
 - **Effects**, in that pane: what the monster does on the field, up to eight, in the order they resolve. **Add** makes one and
   opens it; a row pressed twice, or **Change**, opens the one it says; **Up**, **Down** and **Remove** act on the row lit. An
   effect is a list of lines (when, what it does, to whom, how much, for each of which monsters), each opened by a press; only
@@ -131,6 +139,8 @@ each opens what the other saved.
 
 Saving changes only what this editor knows of a mod: those fields of its `"replace"` entries, the pools the Drops
 screen changed, the fusion rules the Fusions screen changed, and the ritual rules the Rituals screen changed.
+A change to a disc's card goes before its copies in `"cards"`, as the game makes a copy from its base as the entries
+before it left it; one in an older file that stands after its copy is left there.
 Every other key, entry and file of the mod stays as it was. Comments in a `mod.json` written by hand are lost, as with the FM Editor.
 
 ## The Fusions tab
@@ -375,7 +385,8 @@ Each step ends with the FM Editor still working and able to open what this one s
    `kind = "decks"` (the deck is one pool, weighted or fixed, shown and saved as the drops are), and a duelist the mod
    adds has its deck and drops there too. Of a duelist, its name is what the tab edits: its other keys (a portrait, an
    unlock, its AI) are kept as the file has them.
-5. **New cards and pictures**. A card's pictures are shown and chosen (Cards, **Picture**). New cards are next.
+5. **New cards and pictures**. A card's pictures are shown and chosen (Cards, **Picture**). New cards are made;
+   naming them elsewhere is next.
 6. **The map**, edited on the map.
 7. **The desktop editor goes** once every screen of it has its place here. Its checks and its importer of modded discs
    stay as command line tools, and as the tests' second opinion on what this editor writes.
@@ -405,6 +416,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | `editor/main.lua` | the functions the game calls, the bar at the top, the questions |
 | `editor/mods.lua`, `editor/cards.lua`, `editor/drops.lua`, `editor/fusions.lua`, `editor/equips.lua`, `editor/rituals.lua`, `editor/duelists.lua` | the screens (Decks is `drops.lua` with `kind = "decks"`) |
 | `editor/project.lua` | one mod being edited: the disc's cards with its changes over them |
+| `editor/added_cards.lua` | the cards a mod adds: a copy of a disc card, the fields kept, and what is locked |
 | `editor/effects.lua`, `editor/monster_effects.lua` | a monster's effects: the panes, and the rules they follow |
 | `editor/starter.lua`, `editor/starters.lua` | the starter decks and pools: the screen, and their rules |
 | `editor/packs.lua`, `editor/pack_rules.lua` | the card packs: the screen, and their rules |
@@ -442,6 +454,8 @@ read or write another mod. They themselves can write one file, `mods/<folder>/mo
   written over, left behind or removed that was not its own. `MEMORIES_PICK_PICTURE=<file>` answers the file chooser.
 - `pc_editor_save` is Save end to end: the real `editor/project.lua` reads a mod.json, a pool is changed, and the
   save goes through the real C writer (`yfm.project.save`, `src/pc/platform/editor_data.c`) and `ModProject_Merge`.
+- `pc_editor_added` tests `editor/added_cards.lua`'s rules on their own (`tests/pc/editor_added_test.lua`), with 300
+  random rounds; the end to end case of a mod's own cards is in `pc_editor_save` (copied, changed, kept, removed).
 - `pc_editor_pools_save` is the same for random files of drops and decks: 150 mods, each edited and saved three
   times. The test has its own reading of the file and of the game's rules, and the screen, the saved file opened
   again and that reading must agree on every pool. To run others:

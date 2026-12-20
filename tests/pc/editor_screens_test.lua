@@ -2528,6 +2528,12 @@ local function added_tests()
         assert(has("Take it out"), "only Take it out")
         press("Save")
         assert(#saved == 0, "nothing changes")
+        -- A copy of no disc card, with no name: its key names it, and it opens without an error.
+        open_own({copy = 9999})
+        assert(has("+  entry-0"), "the row is named by the key")
+        press("+  entry-0")
+        assert(has("Its copy is no card of the disc"), "the reason is said")
+        assert(has("Take it out"), "and Take it out")
     end)
 
     check("51g. the search finds an added card by name and key, the disc's as before", function()
