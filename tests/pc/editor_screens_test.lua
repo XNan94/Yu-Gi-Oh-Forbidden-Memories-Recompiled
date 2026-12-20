@@ -2793,6 +2793,34 @@ local function added_tests()
         assert(pictures[1] and pictures[1].source == "a.png",
                "the base's picture as the mod has it: " .. tostring(pictures[1] and pictures[1].source))
     end)
+
+    check("51o. an added card's values are its base as the mod has it, not the disc's", function()
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", cards = {
+            {replace = 7, attack = 999, frame = "Magic", tags = list({"god"})},
+            {copy = 7, id = "ding", name = "Ding"}}}}})
+        press("Old")
+        press("+  Ding")
+        assert(after("ATK") == "999", "the ATK is the mod's base's: " .. tostring(after("ATK")))
+        press("Frame, text, drops")
+        assert(after("Frame") == "Green (magic)", "the frame is the mod's base's: " .. tostring(after("Frame")))
+        assert(after("Tags") == "god", "and its tags: " .. tostring(after("Tags")))
+        press("Done")
+        press(after("DEF"))
+        clear()
+        type("800")
+        press("Save")
+        local f = saved_added().fields
+        assert(f.defense == 800, "the DEF saved: " .. tostring(f.defense))
+        assert(f.attack == nil, "and no ATK: " .. tostring(f.attack))
+        assert(f.frame == nil, "nor a frame: " .. tostring(f.frame))
+        assert(f.tags == nil, "nor tags: " .. tostring(f.tags))
+        press("007  Kuriboh")
+        press(after("ATK"))
+        clear()
+        type("1240")
+        press("+  Ding")
+        assert(after("ATK") == "1240", "the ATK follows the mod's card 7: " .. tostring(after("ATK")))
+    end)
 end
 
 picture_tests()
