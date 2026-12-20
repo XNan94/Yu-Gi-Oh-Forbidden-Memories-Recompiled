@@ -715,6 +715,43 @@ check("8g12. a file rule that says what the disc says is no mod, until the scree
     assert(rules[1].with[1] == 1 and rules[1].with[2] == 2 and rules[1].result == 5, "the pair and its result")
 end)
 
+check("8g13. a rule the disc already makes is no fusion to write", function()
+    start()
+    create_mod("My Mod 2!")
+    press("Fusions")
+    pick("First card", 1)
+    pick("Second card", 2)
+    pick("Result card", 3)
+    press("Add fusion")
+    press("Save")
+    local s = saved[#saved]
+    assert(s == nil or s.fusions == nil or next(s.fusions) == nil, "no fusion written: " .. tostring(s and s.fusions))
+end)
+
+check("8g14. a pair the file has twice is set once, and setting it again writes nothing", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {4, 5}, result = 9},
+                                                        {with = {4, 5}, result = "other:card:1"}}}}})
+    press("Fusions")
+    press("004  Card 4 + Card 5")
+    pick("First card", 4)
+    pick("Second card", 5)
+    pick("Result card", 8)
+    press("Add fusion")
+    press("Save")
+    local rules = saved[#saved] and saved[#saved].fusions
+    assert(rules and #rules == 1 and rules[1].with[1] == 4 and rules[1].with[2] == 5 and rules[1].result == 8,
+           "one rule, 8: " .. tostring(rules and rules[1]))
+    press("004  Card 4 + Card 5")
+    pick("First card", 4)
+    pick("Second card", 5)
+    pick("Result card", 8)
+    press("Add fusion")
+    local count = #saved
+    press("Save")
+    assert(#saved == count or next(saved[#saved].fusions or {}) == nil, "a second Save writes no fusion")
+end)
+
 check("8g8. both recipes of a result taken out are written as their pairs", function()
     start()
     create_mod("My Mod 2!")
