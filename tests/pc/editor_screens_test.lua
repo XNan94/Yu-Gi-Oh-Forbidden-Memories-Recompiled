@@ -46,6 +46,11 @@ function ui.choose_picture(card)
     if choose_why then return nil, choose_why end
     return true
 end
+local dropped = {}      -- every ui.drop_picture call: {folder = the folder said last, path = }
+function ui.drop_picture(path)
+    dropped[#dropped + 1] = {folder = folders[#folders], path = path}
+    return true
+end
 function ui.close() closed = true end
 function ui.include(name) return dofile(folder .. name) end
 
@@ -110,6 +115,7 @@ function project.read(name)
     return nil, "cannot read " .. name
 end
 function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info, passwords, members)
+    if save_fails == "raises" then error("the writer broke") end
     if save_fails then return nil, "disk full" end
     -- The pool edits are a list (project.lua pool_edits); the checks here ask for one by its opponent and pool.
     local by_opponent = {}
@@ -134,6 +140,7 @@ local function start(options)
     pictures, folders, order = {}, {}, {}
     picture_fails = options and options.picture_fails or {}
     chosen, choose_why = {}, options and options.choose_fails or nil
+    dropped = {}
     mods, manifests = {}, {}
     cards.on_screen = options and options.on_screen or nil
     if options then
@@ -2181,6 +2188,177 @@ local function picture_tests()
         event({type = "picture", card = 1})
         show()
         assert(not has("images/card-001-1.png"), "neither a path nor a why: nothing")
+    end)
+
+    -- The pictures chosen into the mod's folder and not kept: what was dropped, and where it was.
+    local function dropped_paths() local out = {} for i, d in ipairs(dropped) do out[i] = d.path end return out end
+    local function open_tab(name) while not has(name) do press("More") end press(name) end
+
+    check("40q. chosen twice then Save: the first is dropped, with the mod's folder", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/two.png"})
+        show()
+        press("Save")
+        assert(#dropped == 1 and dropped[1].path == "images/one.png", "only the first: " .. table.concat(dropped_paths(), ", "))
+        assert(dropped[1].folder == "pics", "with the mod's folder: " .. tostring(dropped[1].folder))
+        assert(saved[1].cards[1].art == "images/two.png", "the second is the art saved")
+    end)
+
+    check("40r. chosen, another tab, chosen again, Save: the first is dropped", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        press("Done")
+        open_tab("Drops")
+        open_tab("Cards")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/two.png"})
+        show()
+        press("Save")
+        assert(#dropped == 1 and dropped[1].path == "images/one.png", "only the first: " .. table.concat(dropped_paths(), ", "))
+        assert(saved[1].cards[1].art == "images/two.png", "the second kept")
+    end)
+
+    check("40s. chosen, saved, chosen again, then Back and Discard: only the second", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        press("Save")
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/two.png"})
+        show()
+        press("Back")
+        press("Discard")
+        assert(#dropped == 1 and dropped[1].path == "images/two.png", "only the second: " .. table.concat(dropped_paths(), ", "))
+    end)
+
+    check("40t. chosen then Back and Discard: it is dropped", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        press("Back")
+        press("Discard")
+        assert(#dropped == 1 and dropped[1].path == "images/one.png", "dropped: " .. table.concat(dropped_paths(), ", "))
+        assert(dropped[1].folder == "pics", "with the mod's folder")
+    end)
+
+    check("40u. a Save that fails drops nothing", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        for _, how in ipairs({true, "raises"}) do -- refused, or an error on the way
+            save_fails = how
+            press("Save")
+            assert(#saved == 0 and #dropped == 0, tostring(how) .. ": nothing dropped: " .. table.concat(dropped_paths(), ", "))
+        end
+        save_fails = false
+        press("Save")
+        assert(#saved == 1 and #dropped == 0, "and the picture is there for the save that works")
+    end)
+
+    check("40u2. a thumbnail chosen and saved stays, beside the art", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        press_choose(true)
+        event({type = "picture", card = 1, path = "images/small.png"})
+        show()
+        press("Save")
+        assert(saved[1].cards[1].art == "images/one.png" and saved[1].cards[1].thumbnail == "images/small.png", "both saved")
+        assert(#dropped == 0, "and neither dropped: " .. table.concat(dropped_paths(), ", "))
+    end)
+
+    check("40v. chosen, saved, Back: nothing dropped", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        press("Save")
+        press("Back")
+        assert(#dropped == 0, "nothing dropped: " .. table.concat(dropped_paths(), ", "))
+    end)
+
+    check("40w. chosen, saved, The disc's again, Save: that one is dropped", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        press("Save")
+        press("The disc's again")
+        press("Save")
+        assert(#dropped == 1 and dropped[1].path == "images/one.png", "dropped: " .. table.concat(dropped_paths(), ", "))
+    end)
+
+    check("40x. after Discard, another mod starts with an empty list", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        press("Back")
+        press("Discard")
+        dropped = {}
+        press("A new mod's name")
+        type("Other")
+        press("Create")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/two.png"})
+        show()
+        press("Save")
+        assert(#dropped == 0, "nothing of the first mod: " .. table.concat(dropped_paths(), ", "))
+    end)
+
+    check("40y. chosen, then the editor closed by request_close and Discard: it is dropped", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        assert(request_close() == false, "it asks first")
+        show()
+        press("Discard")
+        assert(#dropped == 1 and dropped[1].path == "images/one.png", "dropped: " .. table.concat(dropped_paths(), ", "))
     end)
 end
 picture_tests()

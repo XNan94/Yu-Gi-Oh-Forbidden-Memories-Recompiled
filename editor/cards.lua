@@ -60,6 +60,7 @@ return function(app)
         local part = asked.part
         asked = {}
         if e.path then
+            app.copies[#app.copies + 1] = {path = e.path} -- in the mod's folder already: main.lua settle_copies
             if part then app.project:set_art(e.card, part, e.path) end
             app.message = ""
         elseif e.why then app.message = e.why end
