@@ -10,6 +10,27 @@ return function(app)
     local typed = {}      -- a field as it is being typed, which may not be a value yet (an empty name)
     local screen = {}
 
+    -- A row of the list is a disc card's number, or an item of app.project:added_cards() (a table): the two are told
+    -- apart here, so that the rest of the file reads as it did.
+    local DUPLICATE = "Another entry has its key" -- the reason a locked entry gives when its key is another's too
+    local function is_added(row) return type(row) == "table" end
+    local function card_of(row) return is_added(row) and app.project:added_card(row) or app.project:card(row) end
+    local function name_of(row) return card_of(row).name end
+    local function changed_of(row) return is_added(row) and row.touched or app.project:is_changed(row) end
+    -- A field set, of the added card's own or of the disc card's entry: tags as a text, made a list first.
+    local function set_of(row, key, value)
+        if not is_added(row) then return app.project:set(row, key, value) end
+        if key == "tags" and type(value) == "string" then value = app.project.read_tags(value) end
+        return app.project:set_added(row, key, value)
+    end
+    -- The modder's notes: the disc card's, or the added one's entry's when it gave none.
+    local function notes_of(row)
+        if not is_added(row) then return app.project:notes(row) end
+        if row.given.notes ~= nil then return row.given.notes end
+        local notes = type(row.entry) == "table" and row.entry.notes or nil
+        return type(notes) == "string" and notes or ""
+    end
+
     local CHOICES = {
         type = {title = "Type", names = names.types},
         attribute = {title = "Attribute", names = names.attributes},
@@ -20,10 +41,32 @@ return function(app)
     CHOICES.effect = {title = "Plays as", list = function(id) return app.project:effects_for(id) end}
     local LIMITS = {attack = 5110, defense = 5110, level = 12, price = 999999}
 
+    -- Whether a text, a name or a key, holds what is searched: all of them when nothing is.
+    local function holds(text, wanted)
+        return wanted == "" or tostring(text or ""):lower():find(wanted:lower(), 1, true) ~= nil
+    end
+
+    -- The added cards the search holds, in the mod's order, first; then the disc's, ranked. The row shown stays shown;
+    -- with nothing shown yet the disc's first card is, an added one being no card of the disc.
     local function filter()
         local chosen = rows[row]
-        rows, row = app.project:ranked(yfm.cards.count, function(id) return app.project:card(id).name end, search), 1
+        rows, row = {}, 1
+        for _, item in ipairs(app.project:added_cards()) do
+            if holds(item.key, search) or holds(app.project:added_card(item).name, search) then rows[#rows + 1] = item end
+        end
+        for _, id in ipairs(app.project:ranked(yfm.cards.count, function(id) return app.project:card(id).name end,
+                                             search)) do
+            rows[#rows + 1] = id
+        end
         for i, id in ipairs(rows) do if id == chosen then row = i end end
+        if not chosen and search == "" then
+            for i, id in ipairs(rows) do
+                if not is_added(id) then
+                    row = i
+                    break
+                end
+            end
+        end
         w:scroll_to("cards", row)
     end
 
@@ -106,6 +149,7 @@ return function(app)
 
     local function draw_choices(x, y, width, height, id, card)
         local choice = CHOICES[choosing]
+        if is_added(id) and choice.list then return end -- "Plays as" is the disc card's: an added one has none
         local button = ui.text_width("Cancel") + 24 * ui.unit
         w:label(x, y, width - button, choice.title, app.colors.text)
         w:button("cancel", x + width - button, y, button, "Cancel")
@@ -133,18 +177,18 @@ return function(app)
 
     -- The card's text, in the lines the game breaks it in.
     local function draw_text(x, y, width, height, window, card)
-        local lines = #Text.lines(card.description)
+        local lines = #Text.lines(card.description or "")
         local said = string.format("Text: %d of %d lines", lines, Text.LINES)
         if lines > Text.LINES then said = said .. ", the card shows " .. Text.LINES end
-        draw_writing(x, y, width, height, window, "description", card.description, function(text) return Text.lines(text) end, said,
+        draw_writing(x, y, width, height, window, "description", card.description or "", function(text) return Text.lines(text) end, said,
                      lines .. " of " .. Text.LINES, lines > Text.LINES and app.colors.text or app.colors.muted)
     end
 
     -- The modder's notes on it, broken by the field's width: while writing, the button stands beside it.
-    local function draw_notes(x, y, width, height, window, id)
+    local function draw_notes(x, y, width, height, window, row)
         local room = width - (app.writing and ui.text_width("Done") + 32 * ui.unit or 0) - 16 * ui.unit
         local space = ui.text_width("a a") - ui.text_width("aa")
-        draw_writing(x, y, width, height, window, "notes", app.project:notes(id),
+        draw_writing(x, y, width, height, window, "notes", notes_of(row),
                      function(text) return Text.lines(text, room, ui.text_width, space) end,
                      "Notes: yours, the game does not show them", "Notes", app.colors.muted)
     end
@@ -163,7 +207,7 @@ return function(app)
         local function field(y, column, key, title, options, value)
             local at = x + column * (half + 2 * gap)
             w:label(at, y, tag, title, app.colors.muted)
-            w:field(key, at + tag, y, half - tag, typed[key] or value or tostring(card[key]), options)
+            w:field(key, at + tag, y, half - tag, typed[key] or value or tostring(card[key] or ""), options)
         end
         local function choice(y, column, key, title)
             local at = x + column * (half + 2 * gap)
@@ -178,17 +222,49 @@ return function(app)
     end
 
     -- What a card has beside its first page: what the Password screen asks for it and what it costs there, its frame, its
-    -- tags and its text.
-    local function draw_more(x, y, width, id, card)
-        local project = app.project
+    -- tags and its text; for an added card, its frame, tags, text and what it may be won from.
+    local function draw_more(x, y, width, row, card)
+        local project, added = app.project, is_added(row)
         draw_lines(x, y, width, card, function(line, field, choice, g)
             line({}, function(y)
-                local button, twin = ui.text_width("Done") + g.pad, project:password_twin(id)
+                local done = ui.text_width("Done") + g.pad
+                local twin = not added and project:password_twin(row)
                 local said = twin and project:card(twin).name .. " has this password too: the game gives " ..
-                    (twin < id and "that card" or "this one")
-                w:label(x, y, width - button - g.gap, said or card.name)
-                w:button("more_done", x + width - button, y, button, "Done")
+                    (twin < row and "that card" or "this one")
+                if twin then -- the sentence has the room the button would take
+                    w:label(x, y, width - done - g.gap, said)
+                else
+                    local beside = added and "Take it out" or "New card from it"
+                    local button = ui.text_width(beside) + g.pad
+                    w:label(x, y, width - done - button - 2 * g.gap, card.name)
+                    if not (added and row.locked == DUPLICATE) then
+                        w:button(added and "remove_added" or "new_card", x + width - done - g.gap - button, y, button, beside)
+                    end
+                end
+                w:button("more_done", x + width - done, y, done, "Done")
             end)
+            -- A locked entry changes nothing: only its page, and Take it out there.
+            if added and row.locked then return end
+            if added then
+                line({tags = true}, function(y)
+                    choice(y, 0, "frame", "Frame")
+                    field(y, 1, "tags", "Tags", {max = 200, placeholder = "god, hero"}, project.tags_text(card.tags))
+                end)
+                line({}, function(y)
+                    local at, notes = x + g.half + 2 * g.gap, notes_of(row):gsub("%s+", " ")
+                    w:label(x, y, g.tag, "Text", app.colors.muted)
+                    w:button("text", x + g.tag, y, g.half - g.tag, ((card.description or ""):gsub("%s+", " ")))
+                    w:label(at, y, g.tag, "Notes", app.colors.muted)
+                    w:button("write_notes", at + g.tag, y, g.half - g.tag, notes ~= "" and notes or "None")
+                end)
+                line({}, function(y)
+                    local half = (width - g.gap) // 2
+                    w:button("drops", x, y, half, "Can be won: " .. (card.drops and "yes" or "no"))
+                    w:button("opponents", x + half + g.gap, y, half, "Opponents: " .. (card.opponents and "yes" or "no"))
+                end)
+                return
+            end
+            local id = row
             local art = project:art(id)
             local art_said = (art.big or art.small) and "The mod's" or "The disc's"
             local function picture(y, at, room, g)
@@ -349,6 +425,66 @@ return function(app)
         end)
     end
 
+    -- An added card's first page: the fields its entry may give, each through set_added; "" is its base's again.
+    local function draw_added_card(x, y, width, item, card)
+        draw_lines(x, y, width, card, function(line, field, choice, g)
+            line({card_name = true}, function(y)
+                local reset = ui.text_width("As its base") + g.pad
+                w:label(x, y, g.tag, "Name", app.colors.muted)
+                w:field("card_name", x + g.tag, y, width - g.tag - reset - g.gap, typed.card_name or card.name, {max = 40})
+                w:button("reset", x + width - reset, y, reset, "As its base")
+            end)
+            if app.project:is_monster(card) then
+                line({attack = true, defense = true}, function(y)
+                    field(y, 0, "attack", "ATK", {digits = true, max = 4})
+                    field(y, 1, "defense", "DEF", {digits = true, max = 4})
+                end)
+                line({level = true}, function(y)
+                    field(y, 0, "level", "Level", {digits = true, max = 2})
+                    choice(y, 1, "attribute", "Attribute")
+                end)
+                line({}, function(y)
+                    choice(y, 0, "star1", "Star 1")
+                    choice(y, 1, "star2", "Star 2")
+                end)
+            end
+            line({}, function(y) -- one line: a phone has no room under it
+                choice(y, 0, "type", "Type")
+                w:button("more", x + g.half + 2 * g.gap, y, g.half, "Frame, text, drops")
+            end)
+        end)
+    end
+
+    -- A locked added card: its values, why it is locked under its name, and only Take it out (not for a key another
+    -- entry has).
+    local function draw_locked(x, y, width, item, card)
+        local u = ui.unit
+        w:label(x, y, width, card.name)
+        y = y + w.row
+        w:label(x, y, width, item.locked, app.colors.muted)
+        y = y + w.row + 8 * u
+        local function say(text)
+            w:label(x, y, width, text, app.colors.muted)
+            y = y + w.row
+        end
+        -- A value that is not known (no base, none given) is left out.
+        local function part(title, value)
+            return math.type(value) == "integer" and title .. " " .. value or nil
+        end
+        local function say_parts(...)
+            local parts = {}
+            for _, text in ipairs({...}) do if text then parts[#parts + 1] = text end end
+            if #parts > 0 then say(table.concat(parts, "   ")) end
+        end
+        say_parts(part("ATK", card.attack), part("DEF", card.defense), part("Level", card.level))
+        say_parts(part("Attribute", card.attribute), part("Star 1", card.star1), part("Star 2", card.star2))
+        say_parts(part("Type", card.type), part("Frame", card.frame))
+        if item.locked ~= DUPLICATE then
+            local button = ui.text_width("Take it out") + 24 * u
+            w:button("remove_added", x, y + 8 * u, button, "Take it out")
+        end
+    end
+
     function screen.draw(top, width, height)
         local gap = 12 * ui.unit
         local left = width * 2 // 5
@@ -356,26 +492,33 @@ return function(app)
         w:field("search", gap, top, left - gap, search, {max = 30, placeholder = "Search a name or number", keeps = true})
         local y = top + w.row + gap // 2
         w:list("cards", gap, y, left - gap, height - y - gap, #rows, function(i)
-            local id = rows[i]
-            return string.format("%03d  %s", id, app.project:card(id).name), app.project:is_changed(id) and "changed" or nil
+            local row_id = rows[i]
+            if is_added(row_id) then
+                local tag = row_id.touched and (row_id.new and "new" or "changed") or "added"
+                return "+  " .. name_of(row_id), tag
+            end
+            return string.format("%03d  %s", row_id, name_of(row_id)), changed_of(row_id) and "changed" or nil
         end, #rows > 0 and row or nil)
-        local id = rows[row]
-        if not id then return end
-        local card, x = app.project:card(id), left + 2 * gap
+        local row_id = rows[row]
+        if not row_id then return end
+        local card, x = card_of(row_id), left + 2 * gap
         if effects.is_open() then
             effects.draw(x, top, width - x - gap, height - top - gap)
         elseif choosing == "description" then
             draw_text(x, top, width - x - gap, height - top - gap, height, card)
         elseif choosing == "notes" then
-            draw_notes(x, top, width - x - gap, height - top - gap, height, id)
-        elseif choosing == "picture" then
-            draw_art(x, top, width - x - gap, height - top - gap, id, card)
+            draw_notes(x, top, width - x - gap, height - top - gap, height, row_id)
+        elseif choosing == "picture" and not is_added(row_id) then
+            draw_art(x, top, width - x - gap, height - top - gap, row_id, card)
         elseif choosing == "more" then
-            draw_more(x, top, width - x - gap, id, card)
+            draw_more(x, top, width - x - gap, row_id, card)
         elseif choosing then
-            draw_choices(x, top, width - x - gap, height - top - gap, id, card)
+            draw_choices(x, top, width - x - gap, height - top - gap, row_id, card)
+        elseif is_added(row_id) then
+            if row_id.locked then draw_locked(x, top, width - x - gap, row_id, card)
+            else draw_added_card(x, top, width - x - gap, row_id, card) end
         else
-            draw_card(x, top, width - x - gap, id, card)
+            draw_card(x, top, width - x - gap, row_id, card)
         end
     end
 
@@ -387,7 +530,9 @@ return function(app)
     end
 
     function screen.act(action)
-        local id = rows[row]
+        local row_id = rows[row]
+        local added = is_added(row_id)
+        local id = not added and row_id or nil -- never an item: what acts on a disc card's number
         local key = action.id
         if key == "search" then
             if action.kind == "change" then
@@ -398,7 +543,8 @@ return function(app)
             row, choosing, typed = action.row, nil, {}
             effects.shut()
         elseif effects.act(action) then return
-        elseif key == "effects" then effects.open(id)
+        elseif key == "effects" then
+            if id then effects.open(id) end
         elseif key == "text" then
             choosing = "description"
             w:focus("description")
@@ -406,41 +552,55 @@ return function(app)
             choosing = "notes"
             w:focus("notes")
         elseif key == "picture" then
-            choosing = "picture"
-            ui.folder() -- the PNGs are read again: one may have been painted over since
+            if id then
+                choosing = "picture"
+                ui.folder() -- the PNGs are read again: one may have been painted over since
+            end
         elseif key == "picture_done" then
             choosing, typed = "more", {}
         elseif key == "art_choose" or key == "thumbnail_choose" then
             -- The chooser's answer comes later, as an event: the card and the part are kept until then.
             -- A second press while one is open is refused, and the first is still awaited.
-            local ok, why = ui.choose_picture(id)
-            if ok then asked = {project = app.project, part = key == "art_choose" and "art" or "thumbnail"}
-            else app.message = why end
+            if id then
+                local ok, why = ui.choose_picture(id)
+                if ok then asked = {project = app.project, part = key == "art_choose" and "art" or "thumbnail"}
+                else app.message = why end
+            end
         elseif key == "art_none" then
-            app.project:set_art(id, "art", nil)
-            app.project:set_art(id, "thumbnail", nil)
+            if id then
+                app.project:set_art(id, "art", nil)
+                app.project:set_art(id, "thumbnail", nil)
+            end
         elseif key == "thumbnail_none" then
-            app.project:set_art(id, "thumbnail", nil)
+            if id then app.project:set_art(id, "thumbnail", nil) end
         elseif key == "art_clear" then
-            local art = app.project:art(id)
-            app.project:set_art_transparent(id, not (art.big_see_through or art.small_see_through))
+            if id then
+                local art = app.project:art(id)
+                app.project:set_art_transparent(id, not (art.big_see_through or art.small_see_through))
+            end
         elseif key == "notes" then
-            app.project:set(id, key, action.text)
+            set_of(row_id, key, action.text)
         elseif key == "equip_attack" or key == "equip_defense" then
-            local attack, defense = app.project:equip_bonus(id)
-            local points = math.tointeger(tonumber(action.text))
-            if points or action.text == "" then
-                if key == "equip_attack" then attack = points else defense = points end
-                app.project:set_equip_bonus(id, attack, defense)
+            if id then
+                local attack, defense = app.project:equip_bonus(id)
+                local points = math.tointeger(tonumber(action.text))
+                if points or action.text == "" then
+                    if key == "equip_attack" then attack = points else defense = points end
+                    app.project:set_equip_bonus(id, attack, defense)
+                end
             end
             typed[key] = action.kind == "change" and action.text or nil
         elseif key == "trap_threshold" then
-            app.project:set(id, key, math.tointeger(tonumber(action.text)))
+            if id then app.project:set(id, key, math.tointeger(tonumber(action.text))) end
             typed[key] = action.kind == "change" and action.text or nil
         elseif key == "description" then
-            -- An emptied text is the disc's: the game shows that for a card with none.
-            local text = action.kind == "done" and action.text == "" and app.project:disc(id).description or action.text
-            app.project:set(id, "description", text)
+            if added then
+                set_of(row_id, key, action.text)
+            else
+                -- An emptied text is the disc's: the game shows that for a card with none.
+                local text = action.kind == "done" and action.text == "" and app.project:disc(id).description or action.text
+                app.project:set(id, "description", text)
+            end
         elseif key == "more" or key == "text_done" then
             choosing, typed = "more", {}
         elseif key == "cancel" then
@@ -448,29 +608,68 @@ return function(app)
         elseif key == "more_done" then
             choosing, typed = nil, {}
         elseif key == "password" or key == "tags" then
-            app.project:set(id, key, action.text)
+            set_of(row_id, key, action.text)
             typed[key] = action.kind == "change" and action.text or nil -- put in order when it is done: a password's zeros
         elseif key == "choices" then
             local list = CHOICES[choosing].list
-            app.project:set(id, choosing, list and list(id)[action.row] or action.row - 1)
+            if added then set_of(row_id, choosing, action.row - 1)
+            else app.project:set(id, choosing, list and list(id)[action.row] or action.row - 1) end
             -- A row chosen with the keys moves the light; a press is the choice made.
             if not action.keys then choosing = CHOICES[choosing].pane end
         elseif key == "reset" then
-            app.project:reset(id)
+            if added then
+                -- Every given field but the name: the base's again.
+                local rules = app.project.added_rules
+                if rules then
+                    for _, name in ipairs(rules.FIELDS) do
+                        if name ~= "name" then app.project:set_added(row_id, name, nil) end
+                    end
+                end
+            else
+                app.project:reset(id)
+            end
             typed = {}
         elseif key == "card_name" then
             -- An emptied name is the one it had before the typing.
-            typed.old_name = typed.old_name or app.project:card(id).name
-            app.project:set(id, "name", action.text ~= "" and action.text or typed.old_name)
+            typed.old_name = typed.old_name or card_of(row_id).name
+            set_of(row_id, "name", action.text ~= "" and action.text or typed.old_name)
             typed.card_name = action.kind == "change" and action.text or nil
             if action.kind == "done" then typed.old_name = nil end
+        elseif key == "new_card" then
+            if not added then
+                local item = app.project:new_card(id, card_of(row_id).name .. " II")
+                if item then
+                    search = "" -- it is shown, whatever was searched
+                    filter()
+                    for i, each in ipairs(rows) do if each == item then row = i end end
+                    w:scroll_to("cards", row)
+                    choosing, typed = nil, {}
+                    w:focus("card_name")
+                end
+            end
+        elseif key == "remove_added" then
+            if added then
+                local base = row_id.base
+                app.project:remove_added(row_id)
+                filter()
+                for i, each in ipairs(rows) do if each == base then row = i end end
+                w:scroll_to("cards", row)
+                choosing, typed = nil, {}
+            end
+        elseif key == "drops" or key == "opponents" then
+            if added then set_of(row_id, key, not card_of(row_id)[key]) end
         elseif LIMITS[key] then
-            app.project:set(id, key, number(key, action.text))
+            -- An emptied number of an added card is its base's again.
+            -- An emptied number of an added card is its base's again: nil, not 0.
+            local value
+            if added and action.text == "" then value = nil else value = number(key, action.text) end
+            set_of(row_id, key, value)
             typed[key] = action.kind == "change" and action.text or nil
         elseif CHOICES[key] then
+            if added and CHOICES[key].list then return end -- "Plays as" does not open for an added card
             choosing = key
             w:keys_to("choices")
-            local _, _, at = choice_rows(id, app.project:card(id))
+            local _, _, at = choice_rows(id, card_of(row_id))
             w:scroll_to("choices", at or 1)
         end
     end
