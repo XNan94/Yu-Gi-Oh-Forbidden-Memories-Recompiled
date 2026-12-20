@@ -4412,6 +4412,228 @@ local function naming_tests()
         assert(own.result == 724, "with the own monster picked as its result: " .. tostring(own.result))
     end)
 
+    check("56a. Packs: an own card by its name in the picker, first and as \"+  Name\", put in a rarity: saved by its text, its weight changed and 0", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}}}}})
+        press("Old")
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        tab("Packs")
+        press("New")
+        press("Its cards")
+        press("Add a card")
+        type("Ding")
+        local first
+        for _, t in ipairs(texts) do
+            if t.text:find("^%d%d%d  ") or t.text:find("^%+  ") then
+                if not first or t.middle < first.middle then first = t end
+            end
+        end
+        assert(has("+  Ding"), "the own card is in the picker: " .. tostring(first and first.text))
+        assert(first and first.text == "+  Ding", "and first: " .. tostring(first and first.text))
+        press("+  Ding")
+        type("5")
+        key("enter")
+        press("Done")
+        press("Its cards")
+        assert(has("+  Ding"), "the rarity's list shows it: " .. tostring(has("+  Ding") and has("+  Ding").text))
+        press("Save")
+        local pack = saved[1].members.packs[1]
+        local own = "mod:ding:1"
+        assert(pack.cards[own] == 5, "its weight: " .. tostring(pack.cards[own]))
+        for k in pairs(pack.cards) do
+            assert(math.type(k) ~= "number" or k <= 722, "no number above 722: " .. tostring(k))
+        end
+        press("+  Ding")
+        press("5")
+        type("7")
+        key("enter")
+        press("+  Ding")
+        press("7")
+        type("0")
+        key("enter")
+        press("Save")
+        local again = saved[2].members.packs[1]
+        assert(again.cards[own] == nil, "0 takes it out of the same key: " .. tostring(again.cards[own]))
+    end)
+
+    check("56b. Starter: an own card in a deck of 40 and in a pool, saved by its text", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}}}}})
+        press("Old")
+        press("Starter")
+        press("New deck")
+        press("Add a card")
+        type("Kuriboh")
+        key("enter")
+        type("37")
+        key("enter")
+        press("Add a card")
+        type("Card 2")
+        press("002  Card 2")
+        type("3")
+        key("enter")
+        assert(not has_part("of 40 cards"), "forty at first: " .. tostring(has_part("of 40 cards") and has_part("of 40 cards").text))
+        press("002  Card 2")
+        press("Take out")
+        press("Add a card")
+        type("Ding")
+        press("+  Ding")
+        type("3")
+        key("enter")
+        assert(not has_part("leaves it out"),
+               "forty with the own card, no problem: " .. tostring(has_part("leaves it out") and has_part("leaves it out").text))
+        press("New pool")
+        press_beside("Draws")
+        type("12")
+        key("enter")
+        press("Add a card")
+        type("Ding")
+        press("+  Ding")
+        type("5")
+        key("enter")
+        press("Save")
+        local deck = saved[1].members.starter[1]
+        assert(deck["mod:ding:1"] == 3, "the deck's own card: " .. tostring(deck["mod:ding:1"]))
+        local pool = saved[1].members.starter_pools[1]
+        assert(pool.cards["mod:ding:1"] == 5, "the pool's own card: " .. tostring(pool.cards["mod:ding:1"]))
+    end)
+
+    check("56c. Tower: an own card in a floor's deck and in its reward, saved by its text", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}}}}})
+        press("Old")
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        local function reach(name)
+            for _ = 1, 20 do
+                if has(name) then return press(name) end
+                event({type = "wheel", x = 700, y = 500, wheel = -1})
+                show()
+            end
+            error("not to be reached: " .. name)
+        end
+        tab("Tower")
+        press("New")
+        press("001  Simon Muran")
+        reach("Its deck")
+        press("Add a card")
+        type("Ding")
+        press("+  Ding")
+        type("3")
+        key("enter")
+        press("Done")
+        reach("Cards, first win")
+        press("Add a card")
+        type("Ding")
+        press("+  Ding")
+        press("Done")
+        press("Save")
+        local floor = saved[1].members.tower.floors[1]
+        assert(floor.deck["mod:ding:1"] == 3, "the floor's deck: " .. tostring(floor.deck["mod:ding:1"]))
+        assert(floor.reward.cards[1] == "mod:ding:1", "its reward: " .. tostring(floor.reward.cards[1]))
+    end)
+
+    check("56d. the three members by text are shown by name and are not unsaved; a bare 723 is no own card", function()
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        local function reach(name)
+            for _ = 1, 20 do
+                if has(name) then return press(name) end
+                event({type = "wheel", x = 700, y = 500, wheel = -1})
+                show()
+            end
+            error("not to be reached: " .. name)
+        end
+        local function open(manifest)
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {id = "mod", name = "Old",
+                                       cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                       packs = setmetatable({{name = "P", cards = manifest.pack}}, {__list = true}),
+                                       starter = manifest.deck,
+                                       tower = {floors = setmetatable({{duelist = "1", deck = manifest.tower_deck}}, {__list = true})}}}})
+            press("Old")
+        end
+        open({pack = {["mod:ding:1"] = 5}, deck = {["mod:ding:1"] = 1}, tower_deck = {["mod:ding:1"] = 1}})
+        tab("Packs")
+        press("P")
+        press("Its cards")
+        assert(has("+  Ding"), "the pack's own card by its name: " .. tostring(has("+  Ding") and has("+  Ding").text))
+        tab("Starter")
+        press("Deck 1")
+        assert(has("+  Ding"), "the starter deck's: " .. tostring(has("+  Ding") and has("+  Ding").text))
+        tab("Tower")
+        press("1  Simon Muran")
+        reach("Its deck")
+        assert(has("+  Ding"), "the floor's deck: " .. tostring(has("+  Ding") and has("+  Ding").text))
+        assert(not project_unsaved(), "nothing is unsaved: " .. #saved)
+        press("Save")
+        assert(#saved == 0, "a second Save writes nothing: " .. #saved)
+        open({pack = {["723"] = 5}, deck = {["723"] = 1}, tower_deck = {["723"] = 1}})
+        tab("Packs")
+        press("P")
+        press("Its cards")
+        assert(not has("+  Ding"), "a bare 723 is no own card in a pack: " ..
+               tostring(has("+  Ding") and has("+  Ding").text))
+        tab("Starter")
+        press("Deck 1")
+        assert(not has("+  Ding"), "nor in a starter deck: " .. tostring(has("+  Ding") and has("+  Ding").text))
+        tab("Tower")
+        press("1  Simon Muran")
+        reach("Its deck")
+        assert(not has("+  Ding"), "nor in a floor's deck: " .. tostring(has("+  Ding") and has("+  Ding").text))
+    end)
+
+    check("56e. Take it out is refused while a pack, a starter or the tower names the card, and goes after", function()
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        local function reach(name)
+            for _ = 1, 20 do
+                if has(name) then return press(name) end
+                event({type = "wheel", x = 700, y = 500, wheel = -1})
+                show()
+            end
+            error("not to be reached: " .. name)
+        end
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   packs = setmetatable({{name = "P", cards = {["mod:ding:1"] = 5}}}, {__list = true}),
+                                   starter = {["mod:ding:1"] = 1},
+                                   tower = {floors = setmetatable({{duelist = "1", deck = {["mod:ding:1"] = 1}}}, {__list = true})}}}})
+        press("Old")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(starts("Still in"), "refused: " .. tostring(texts[#texts] and texts[#texts].text))
+        tab("Packs")
+        press("P")
+        press("Its cards")
+        press("+  Ding")
+        press("Take out")
+        tab("Starter")
+        press("Deck 1")
+        press("+  Ding")
+        press("Take out")
+        tab("Tower")
+        press("1  Simon Muran")
+        reach("Its deck")
+        press("+  Ding")
+        press("Take out")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Ding"), "nothing names it any more: it goes")
+    end)
+
+    check("56f. Starter: the warning of too many copies names an own card", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   starter = {["mod:ding:1"] = 40}}}})
+        press("Old")
+        press("Starter")
+        local said = has_part("Build Deck takes no more than 3 back")
+        assert(said and said.text:sub(1, 6) == "Ding: ", "the warning: " .. tostring(said and said.text))
+    end)
+
     check("53e. the Fusions picker's row of the longest own name fits at 640x480 and 1600x720 with touch 90", function()
         -- The longest name a card can have (the name field's 40), in the picker's row and in a table row with it.
         local long = string.rep("W", 40)

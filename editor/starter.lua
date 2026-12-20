@@ -12,6 +12,12 @@ return function(app)
         for _, card in ipairs((cards())) do if card.id == id then return card.count end end
         return 0
     end
+    -- A card's row: its disc number, or a plus for one of the mod's own, then its name.
+    local function card_row(id)
+        local name = app.project:card_name(id)
+        if id > app.project.game.count then return "+  " .. name end
+        return string.format("%03d  %s", id, name)
+    end
 
     function screen.shown() kind, at, chosen, adding, search, found, typed = "deck", 1, nil, false, "", {}, {} end
     function screen.back()
@@ -83,14 +89,14 @@ return function(app)
         local tall = math.max(height - y - gap, w.row)
         if adding then
             w:list("starter_found", x, y, room, tall, #found, function(i)
-                return string.format("%03d  %s", found[i], app.project:disc(found[i]).name)
+                return card_row(found[i])
             end, #found > 0 and 1 or nil)
             return
         end
         local list, lit = cards(), nil
         for i, card in ipairs(list) do if chosen and card.id == chosen then lit = i end end
         w:list("starter_cards", x, y, room, tall, #list, function(i)
-            return (list[i].id and string.format("%03d  ", list[i].id) or "") .. list[i].name, tostring(list[i].count)
+            return (list[i].id and card_row(list[i].id) or list[i].name), tostring(list[i].count)
         end, lit)
     end
 
@@ -116,7 +122,7 @@ return function(app)
     end
 
     local function filter()
-        found = app.project:search(search)
+        found = app.project:pool_search(search)
         w:scroll_to("starter_found", 1)
     end
     local function focus(id, select)

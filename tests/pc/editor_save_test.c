@@ -2382,6 +2382,118 @@ int main(int argc, char **argv)
     if (luaL_dostring(L, script) != LUA_OK) fail("rituals with the mod's own cards, saves in one session", lua_tostring(L, -1));
     lua_close(L);
 
+    /* --- packs, starter and tower with the mod's own cards, saves in one session --- */
+    /* A pack, a starter pool and a tower floor name the mod's own cards: the rules files write them by
+     * their identity ("test-mod:pa:1"), never as a number above the disc's count. A card the pack and
+     * the floor name cannot be removed; taken out of both (a weight and copies of 0) it can, and the
+     * saved file has then none of it. */
+    write_file(path, "{\n"
+                     "    \"id\": \"test-mod\",\n"
+                     "    \"name\": \"Test\"\n"
+                     "}\n");
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Packs = dofile(folder .. 'pack_rules.lua')" "\n"
+             "local Starters = dofile(folder .. 'starters.lua')" "\n"
+             "local Tower = dofile(folder .. 'tower_rules.lua')" "\n"
+             "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "local pools = {count = 2, names = {'S', 'T'}, apply = Pools.apply, edit_for = Pools.edit_for,\n"
+             "    same = Pools.same, scaled = Pools.scaled, disc = yfm.pools.disc}\n"
+             "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+             "(assert(yfm.project.read('test-mod'))), pools) end\n"
+             "-- Every string and number a member of the file has, however deep.\n"
+             "local function walk(v, s, n)\n"
+             "    if type(v) == 'table' then\n"
+             "        for k, e in pairs(v) do walk(k, s, n); walk(e, s, n) end\n"
+             "    elseif type(v) == 'string' then s[#s + 1] = v\n"
+             "    elseif type(v) == 'number' then n[#n + 1] = v end\n"
+             "end\n"
+             "local function member(name)\n"
+             "    local m = assert(yfm.project.read('test-mod'))\n"
+             "    local s, n = {}, {}\n"
+             "    walk(m[name], s, n)\n"
+             "    return table.concat(s, ' '), n\n"
+             "end\n"
+             "local function has(t, w) return t:find(w, 1, true) ~= nil end\n"
+             "local function ids(rows)\n"
+             "    local out = {}\n"
+             "    for _, r in ipairs(rows) do out[#out + 1] = tostring(r.id) end\n"
+             "    return table.concat(out, ',')\n"
+             "end\n"
+             "local p = open()\n"
+             "local a = p:new_card(4, 'Pa')\n"
+             "local b = p:new_card(2, 'Pb')\n"
+             "assert(a and b, 'the own cards are made')\n"
+             "local pat = Packs.add(p)\n"
+             "Packs.set_card(p, pat, Packs.tiers(p, Packs.list(p)[pat])[1], a.id, 2)\n"
+             "Packs.set_card(p, pat, Packs.tiers(p, Packs.list(p)[pat])[1], 1, 1)\n"
+             "local sat = Starters.add(p, 'pool')\n"
+             "Starters.set_card(p, 'pool', sat, b.id, 3)\n"
+             "local fat = Tower.add(p)\n"
+             "Tower.set_copies(p, fat, a.id, 2)\n"
+             "Tower.set_reward_card(p, fat, b.id, true)\n"
+             "assert(p:save(yfm.project.save), 'save 1 writes')\n"
+             "assert(not p:unsaved(), 'save 1: unsaved')\n"
+             "for _, name in ipairs({'packs', 'starter_pools', 'tower'}) do\n"
+             "    local _, n = member(name)\n"
+             "    for _, v in ipairs(n) do assert(v <= yfm.cards.count, 'save 1: ' .. name .. ' has ' .. v .. ', above ' .. yfm.cards.count) end\n"
+             "end\n"
+             "local t = member('packs')\n"
+             "assert(has(t, 'test-mod:pa:1'), 'save 1: packs ' .. t .. ' lacks test-mod:pa:1')\n"
+             "t = member('starter_pools')\n"
+             "assert(has(t, 'test-mod:pb:1'), 'save 1: starter_pools ' .. t .. ' lacks test-mod:pb:1')\n"
+             "t = member('tower')\n"
+             "assert(has(t, 'test-mod:pa:1') and has(t, 'test-mod:pb:1'), 'save 1: tower ' .. t .. ' lacks one')\n"
+             "local q = open()\n"
+             "assert(not q:unsaved(), 'opened: unsaved')\n"
+             "local c = ids(Packs.cards(q, Packs.tiers(q, Packs.list(q)[pat])[1].cards))\n"
+             "assert(has(c, tostring(a.id)), 'opened: pack has ' .. c .. ', not ' .. a.id)\n"
+             "c = ids(Starters.cards(q, 'pool', Starters.list(q, 'pool')[sat]))\n"
+             "assert(has(c, tostring(b.id)), 'opened: starter has ' .. c .. ', not ' .. b.id)\n"
+             "c = ids(Tower.deck(q, Tower.floors(q)[fat]))\n"
+             "assert(has(c, tostring(a.id)), 'opened: floor has ' .. c .. ', not ' .. a.id)\n"
+             "local _, r = Tower.reward(q, Tower.floors(q)[fat])\n"
+             "c = ids(r)\n"
+             "assert(has(c, tostring(b.id)), 'opened: reward has ' .. c .. ', not ' .. b.id)\n"
+             "local done = p:remove_added(a)\n"
+             "assert(not done, 'still named: remove_added gave ' .. tostring(done))\n"
+             "Packs.set_card(p, pat, Packs.tiers(p, Packs.list(p)[pat])[1], a.id, 0)\n"
+             "Tower.set_copies(p, fat, a.id, 0)\n"
+             "done = p:remove_added(a)\n"
+             "assert(done, 'taken out: remove_added gave ' .. tostring(done))\n"
+             "assert(p:save(yfm.project.save), 'save 2 writes')\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK)
+        fail("packs, starter and tower with the mod's own cards, saves in one session", lua_tostring(L, -1));
+    lua_close(L);
+    {
+        char *mine_file = whole(path);
+        if (!mine_file) fail("the file after the second Save", "it is gone");
+        else {
+            if (strstr(mine_file, "test-mod:pa:1")) fail("the second Save", "the removed card's text is still in the file");
+            if (!strstr(mine_file, "test-mod:pb:1")) fail("the second Save", "the other card's text is gone");
+        }
+        free(mine_file);
+    }
+
     /* A ritual's card that is no card: add_ritual_value writes a card's place as a text of the mod's own
      * cards, and with none an id above the disc's is refused -- as a plain tribute, a condition's
      * "card" and the result. A condition's other values are not cards: they go as they are. */

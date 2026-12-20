@@ -134,14 +134,14 @@ function Tower.deck(project, floor)
     local out, at, total, broken = {}, {}, 0, nil
     for _, member in ipairs(project:members_in_order(deck)) do
         local name, copies = list and member[2] or member[1], list and 1 or member[2]
-        local id = project:number_of(name)
+        local id = project:member_card(name)
         local card = id or type(name) == "string" and name:find(":", 1, true)
         if not card or not whole(copies, 0, Tower.DECK) then broken = broken or tostring(name) end
         copies = whole(copies, 0, Tower.DECK) or 0
         if copies > 0 and card then
             if id and at[id] then at[id].copies = at[id].copies + copies
             else
-                local row = {id = id, name = id and project:disc(id).name or name, copies = copies}
+                local row = {id = id, name = id and project:card_name(id) or name, copies = copies}
                 out[#out + 1] = row
                 if id then at[id] = row end
             end
@@ -153,15 +153,15 @@ end
 -- A card's copies in a floor's deck, 0 or nil to take it out. A deck written as a list of forty is left.
 function Tower.set_copies(project, at, id, copies)
     local entry = Tower.floors(project)[at]
-    local disc = is_object(entry) and math.type(id) == "integer" and project:disc(id) or nil
+    local disc = is_object(entry) and math.type(id) == "integer" and project:pool_has(id) and project:card_name(id) or nil
     if not disc or entry.deck ~= nil and not is_object(entry.deck) then return end
     local deck, keep = entry.deck or setmetatable({}, {__order = {}}), nil
     for _, member in ipairs(project:members_in_order(deck)) do
-        if project:number_of(member[1]) == id then
+        if project:member_card(member[1]) == id then
             if keep then deck = with(deck, member[1], nil) else keep = member[1] end
         end
     end
-    keep = keep or (project:number_of(disc.name) == id and disc.name or tostring(id))
+    keep = keep or project:own_text(id) or (project:number_of(disc) == id and disc) or tostring(id)
     deck = with(deck, keep, whole(copies, 1, Tower.DECK))
     put_floor(project, at, with(entry, "deck", next(deck) and deck or nil))
 end
@@ -170,7 +170,10 @@ function Tower.reward(project, floor)
     local reward = is_object(floor) and is_object(floor.reward) and floor.reward or {}
     local cards = {}
     for _, key in ipairs({"card", "cards"}) do
-        for _, name in ipairs(as_list(reward[key])) do cards[#cards + 1] = {id = project:number_of(name), name = name} end
+        for _, name in ipairs(as_list(reward[key])) do
+            local id = project:member_card(name)
+            cards[#cards + 1] = {id = id, name = id and project:card_name(id) or name}
+        end
     end
     return math.type(reward.starchips) == "integer" and reward.starchips or nil, cards
 end
@@ -188,12 +191,12 @@ end
 -- A card given or not, whichever of "card" and "cards" has it: once given it stays where it is, its first copy alone.
 function Tower.set_reward_card(project, at, id, on)
     local entry = Tower.floors(project)[at]
-    if not is_object(entry) or math.type(id) ~= "integer" or not project:disc(id) then return end
+    if not is_object(entry) or math.type(id) ~= "integer" or not project:pool_has(id) then return end
     local reward, had = reward_of(entry), false
     for _, key in ipairs({"card", "cards"}) do -- in the game's order (read_reward)
         local out, all = {}, as_list(reward[key])
         for _, name in ipairs(all) do
-            local this = project:number_of(name) == id
+            local this = project:member_card(name) == id
             if not this or on and not had then out[#out + 1] = name end
             had = had or this
         end
@@ -203,9 +206,9 @@ function Tower.set_reward_card(project, at, id, on)
         end
     end
     if on and not had then
-        local disc, key = project:disc(id), reward.cards == nil and reward.card ~= nil and "card" or "cards"
+        local name, key = project:card_name(id), reward.cards == nil and reward.card ~= nil and "card" or "cards"
         local out = {table.unpack(as_list(reward[key]))}
-        out[#out + 1] = project:number_of(disc.name) == id and disc.name or tostring(id)
+        out[#out + 1] = project:own_text(id) or (project:number_of(name) == id and name) or tostring(id)
         reward = with(reward, key, listed(out))
     end
     put_reward(project, at, entry, reward)
@@ -283,8 +286,7 @@ local function unlock_warning(project, unlock)
     if beat ~= nil and beat ~= "" and not project:opponent_of(beat) and not elsewhere(project, beat) then
         return "Its unlock's duelist " .. tostring(beat) .. " is nobody: the tower stays locked"
     end
-    local theirs = type(card) == "string" and card:find(":", 1, true)
-    if card ~= nil and card ~= "" and not project:number_of(card) and not theirs then
+    if card ~= nil and card ~= "" and not project:member_card(card) then
         return "Its unlock's card " .. tostring(card) .. " is none: the tower stays locked"
     end
 end

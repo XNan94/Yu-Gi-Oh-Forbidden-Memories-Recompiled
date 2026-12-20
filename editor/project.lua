@@ -504,6 +504,21 @@ function Project:set_member(name, value)
     self:read_members()
 end
 
+-- What a member names one of the mod's own cards by: its text, "mod-id:key:1". nil for a disc card, which the member's
+-- rules write as they always did (its name where the game finds it by that, else its number).
+function Project:own_text(id)
+    if math.type(id) ~= "integer" or id <= self.game.count or not self.added_rules then return nil end
+    local item = self.added_rules.by_id(self.added, id)
+    return item and self.added_rules.text(item, self:mod_id()) or nil
+end
+
+-- The card a member's value names: one of the mod's own by its text, else the disc's (number_of). A bare number past the
+-- disc's cards is none: the ids the editor gives the own cards are its own.
+function Project:member_card(value)
+    local item = type(value) == "string" and self.added_rules and self.added_rules.by_text(self.added, value, self:mod_id())
+    return item and item.id or self:number_of(value)
+end
+
 -- What else of the editor goes by them: what an equip adds with no entry, and the ATK a trap stops.
 function Project:read_members()
     self.bonus_default = self:bonus_points(self:member("equip_bonus_default"))
