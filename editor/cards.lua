@@ -6,7 +6,7 @@ return function(app)
     local effects = ui.include("effects.lua")(app) -- what a monster does on the field: panes of its own over the card's
     local search, rows, row = "", {}, 1
     local choosing = nil  -- the field whose value is being picked from a list, or the pane open: "more", "description", "notes"
-    local asked = {}      -- the picture Choose was pressed for: asked.card and asked.part ("art" or "thumbnail")
+    local asked = {}      -- what Choose was pressed for: asked.project and asked.part ("art" or "thumbnail")
     local typed = {}      -- a field as it is being typed, which may not be a value yet (an empty name)
     local screen = {}
 
@@ -57,8 +57,16 @@ return function(app)
     -- The chooser's answer, for the picture asked for: it may be of another card than the one shown by now.
     function screen.picture(e)
         if not app.project then return end
-        local part = asked.part
+        local part, project = asked.part, asked.project
         asked = {}
+        if project and project ~= app.project then -- of a mod that was left: not this one's, and not to stay there
+            if e.path then
+                ui.folder(project.folder)
+                ui.drop_picture(e.path)
+                ui.folder(app.project.folder)
+            end
+            return
+        end
         if e.path then
             app.copies[#app.copies + 1] = {path = e.path} -- in the mod's folder already: main.lua settle_copies
             -- The name may be one a dropped picture had: what was kept of it to draw is let go.
@@ -404,12 +412,10 @@ return function(app)
             choosing, typed = "more", {}
         elseif key == "art_choose" or key == "thumbnail_choose" then
             -- The chooser's answer comes later, as an event: the card and the part are kept until then.
-            asked.card, asked.part = id, key == "art_choose" and "art" or "thumbnail"
+            -- A second press while one is open is refused, and the first is still awaited.
             local ok, why = ui.choose_picture(id)
-            if not ok then
-                app.message = why
-                asked = {}
-            end
+            if ok then asked = {project = app.project, part = key == "art_choose" and "art" or "thumbnail"}
+            else app.message = why end
         elseif key == "art_none" then
             app.project:set_art(id, "art", nil)
             app.project:set_art(id, "thumbnail", nil)

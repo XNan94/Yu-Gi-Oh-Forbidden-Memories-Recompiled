@@ -118,6 +118,7 @@ local function leave(discard)
     app.asking, app.message = nil, ""
     if app.project then
         settle_copies()
+        ui.folder() -- a file chooser still open has no mod to put its picture in (editor_window.c)
         app.project = nil
         app.show("mods")
     else
