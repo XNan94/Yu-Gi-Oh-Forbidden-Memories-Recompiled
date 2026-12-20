@@ -480,13 +480,13 @@ int main(void)
     static const ModProjectCard bad_id[] = { { 723, "{}" } };
 
     check("untouched", "{\"id\": \"m\", \"extra\": {\"a\": 1}, \"cards\": [{\"copy\": 2, \"finish\": \"n\"}, "
-          "{\"replace\": 4, \"art\": \"x\"}], \"name\": \"M\"}", none, 0, NULL,
+          "{\"replace\": 4, \"title\": \"x\"}], \"name\": \"M\"}", none, 0, NULL,
           "{\n"
           "    \"id\": \"m\",\n"
           "    \"extra\": {\n"
           "        \"a\": 1\n"
           "    },\n"
-          "    \"cards\": [{\"copy\": 2, \"finish\": \"n\"}, {\"replace\": 4, \"art\": \"x\"}],\n"
+          "    \"cards\": [{\"copy\": 2, \"finish\": \"n\"}, {\"replace\": 4, \"title\": \"x\"}],\n"
           "    \"name\": \"M\"\n"
           "}\n");
     check("new mod", NULL, none, 0, "N",
@@ -589,25 +589,31 @@ int main(void)
           "    \"id\": \"m\"\n"
           "}\n");
     check("two entries", "{\"cards\": [{\"replace\": 1, \"name\": \"a\", \"finish\": \"n1\"}, "
-          "{\"replace\": 1, \"description\": \"d\", \"art\": \"z\"}]}", one, 1, NULL,
+          "{\"replace\": 1, \"description\": \"d\", \"title\": \"z\"}]}", one, 1, NULL,
           "{\n"
-          "    \"cards\": [{\"replace\": 1, \"finish\": \"n1\"}, {\"replace\": 1, \"name\": \"new\", \"art\": \"z\"}]\n"
+          "    \"cards\": [{\"replace\": 1, \"finish\": \"n1\"}, {\"replace\": 1, \"name\": \"new\", \"title\": \"z\"}]\n"
           "}\n");
     /* The game takes a card's picture from its last entry that is more than notes (cards.c): the fields go there. */
-    check("an entry of notes after the card's", "{\"cards\": [{\"replace\": 1, \"art\": \"z\"}, "
+    check("an entry of notes after the card's", "{\"cards\": [{\"replace\": 1, \"title\": \"z\"}, "
           "{\"replace\": 1, \"notes\": \"n\"}]}", one, 1, NULL,
           "{\n"
-          "    \"cards\": [{\"replace\": 1, \"name\": \"new\", \"art\": \"z\"}]\n"
+          "    \"cards\": [{\"replace\": 1, \"name\": \"new\", \"title\": \"z\"}]\n"
           "}\n");
-    check("one of notes with an id", "{\"cards\": [{\"replace\": 1, \"art\": \"z\"}, "
+    check("one of notes with an id", "{\"cards\": [{\"replace\": 1, \"title\": \"z\"}, "
           "{\"replace\": 1, \"id\": \"k\", \"notes\": \"n\"}]}", one, 1, NULL,
           "{\n"
-          "    \"cards\": [{\"replace\": 1, \"name\": \"new\", \"art\": \"z\"}]\n"
+          "    \"cards\": [{\"replace\": 1, \"name\": \"new\", \"title\": \"z\"}]\n"
           "}\n");
     check("entries of notes alone", "{\"cards\": [{\"replace\": 1, \"notes\": \"m\"}, "
           "{\"replace\": 1, \"notes\": \"n\"}]}", one, 1, NULL,
           "{\n"
           "    \"cards\": [{\"replace\": 1, \"name\": \"new\"}]\n"
+          "}\n");
+    /* An entry the screen does not see is not its to change: the picture it names stays. */
+    check("a card's number in no digits", "{\"cards\": [{\"replace\": \"0x1\", \"art\": \"z\"}, "
+          "{\"replace\": \"1\", \"name\": \"a\"}]}", one, 1, NULL,
+          "{\n"
+          "    \"cards\": [{\"replace\": \"0x1\", \"art\": \"z\"}, {\"replace\": \"1\", \"name\": \"new\"}]\n"
           "}\n");
     check("replace by name", "{\"cards\": [{\"replace\": \"Blue-Eyes\", \"name\": \"x\"}]}", three, 1, NULL,
           "{\n"
@@ -632,11 +638,20 @@ int main(void)
               "}\n");
     }
     check("a frame, tags and an effect taken away go from every entry of the card",
-          "{\"cards\": [{\"replace\": 1, \"frame\": \"Gold\", \"tags\": [\"god\"], \"effect\": 4, \"art\": \"x\"}, "
+          "{\"cards\": [{\"replace\": 1, \"frame\": \"Gold\", \"tags\": [\"god\"], \"effect\": 4, \"title\": \"x\"}, "
           "{\"replace\": 1, \"attack\": 500}]}", one, 1, NULL,
           "{\n"
-          "    \"cards\": [{\"replace\": 1, \"art\": \"x\"}, {\"replace\": 1, \"name\": \"new\"}]\n"
+          "    \"cards\": [{\"replace\": 1, \"title\": \"x\"}, {\"replace\": 1, \"name\": \"new\"}]\n"
           "}\n");
+    {
+        /* A picture is the card's fields now: written once, and a title (no field) stays. */
+        static const ModProjectCard pictured[] = { { 1, "{\"name\": \"new\", \"art\": \"a.png\", \"thumbnail\": \"t.png\"}" } };
+        check("art and thumbnail are fields, and a title stays",
+              "{\"cards\": [{\"replace\": 1, \"art\": \"old.png\", \"thumbnail\": \"old.png\", \"title\": \"x\"}]}", pictured, 1, NULL,
+              "{\n"
+              "    \"cards\": [{\"replace\": 1, \"name\": \"new\", \"art\": \"a.png\", \"thumbnail\": \"t.png\", \"title\": \"x\"}]\n"
+              "}\n");
+    }
     {
         /* A bonus changed in its place, one taken out, an entry left out, one new before the rest, and an own entry of the
          * pairs (the fourth) that another edit leaves out. */

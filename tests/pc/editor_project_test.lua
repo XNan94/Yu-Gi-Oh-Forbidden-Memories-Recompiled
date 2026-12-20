@@ -209,12 +209,86 @@ local function art_tests()
     local odd = art_of({{replace = 1, art = "./art/../a b.png"}})
     assert(odd.big == "./art/../a b.png", "a path is kept as written")
 
-    local p = project({cards = {{replace = 1, art = "a.png"}}})
-    assert(not p:is_changed(1) and not p:unsaved(), "a picture does not mark the card as changed")
-    assert(size(p:fields(1)) == 0, "nor is it a field")
+    local p = project({cards = {{replace = 1, art = "a.png", thumbnail = "t.png", art_transparent = true}}})
+    assert(p:is_changed(1), "a picture is a change of the card")
+    assert(same(p:fields(1), {art = "a.png", thumbnail = "t.png", art_transparent = true}),
+           "and a field: Save writes art, thumbnail and art_transparent")
     local written = "none"
     p:save(function(_, _, cards) written = cards return true end)
-    assert(type(written) == "table" and size(written) == 0, "nor does Save write anything for it")
+    assert(type(written) == "table" and size(written) == 0, "a mod opened and not touched saves no card")
+
+    p = project()
+    p:set_art(1, "art", "a.png")
+    assert(p:art(1).big == "a.png" and p:art(1).small == "a.png", "set_art: art is the big picture and the small")
+    assert(p:unsaved(), "set_art marks the card for Save")
+    p:set_art(1, "thumbnail", "t.png")
+    assert(p:art(1).big == "a.png" and p:art(1).small == "t.png", "set_art: a thumbnail is the small one")
+    p:set_art(1, "art", nil)
+    assert(p:art(1).big == nil and p:art(1).small == "t.png", "set_art: nil takes a part out")
+    p:set_art(1, "art", "b.png")
+    assert(p:art(1).big == "b.png" and p:art(1).small == "t.png", "set_art: setting art keeps a thumbnail")
+    p:set_art(1, "thumbnail", "")
+    assert(p:art(1).small == "b.png", "set_art: an empty text is none, and art is the small one again")
+    p:set_art(1, "frame", "c.png")
+    assert(p:art(1).big == "b.png", "set_art knows art and thumbnail only")
+    p:set_art(1, "art", 5)
+    assert(next(p:art(1)) == nil, "set_art: a number is no path, and with neither left there is no picture")
+
+    p = project()
+    p:set_art_transparent(1, true)
+    assert(next(p:art(1)) == nil and not p:unsaved(), "set_art_transparent does nothing without a picture")
+    p:set_art(1, "art", "a.png")
+    p:set_art_transparent(1, true)
+    assert(p:art(1).big_see_through == true and p:fields(1).art_transparent == true, "set_art_transparent: true")
+    p:set_art_transparent(1, false)
+    assert(p:art(1).big_see_through == false and p:fields(1).art_transparent == nil,
+           "set_art_transparent: false is no field (the C writer writes false as null)")
+    p:set_art_transparent(1, true)
+    p:set_art(1, "art", nil)
+    assert(next(p:art(1)) == nil, "with neither picture left there is no picture")
+    assert(p:fields(1).art_transparent == nil, "and the see-through flag goes too")
+
+    p = project({cards = {{replace = 1, art = "a.png"}}})
+    p:set(1, "attack", 10)
+    local out = p:fields(1)
+    assert(out.art == "a.png" and out.attack == 10,
+           "a card whose ATK alone is changed keeps its picture in what Save writes")
+
+    p = project({cards = {{replace = 1, art = "a.png", art_transparent = true}}})
+    assert(p:is_changed(1), "a card with a picture of its own is changed")
+    p:reset(1)
+    assert(next(p:art(1)) == nil and not p:is_changed(1), "reset takes the pictures out too")
+    assert(p:unsaved(), "and that is unsaved")
+
+    -- A random round trip: the pictures read, an ATK set, Save's fields read again, the pictures the same.
+    math.randomseed(20240601)
+    local function pick(list) return list[math.random(#list)] end
+    local function maybe(entry, key, values)
+        if math.random(#values + 1) > 1 then entry[key] = pick(values) end
+    end
+    for n = 1, 400 do
+        local entries = {}
+        for i = 1, math.random(1, 3) do
+            local entry = {replace = 1}
+            maybe(entry, "art", {"a.png", "", 5})
+            maybe(entry, "thumbnail", {"t.png", "", 7})
+            maybe(entry, "art_transparent", {true, false, 0, 1, 0.5, "yes"})
+            if math.random(2) == 1 then entry.attack = math.random(0, 5000) end
+            if math.random(2) == 1 then entry.notes = "n" .. i end
+            entries[#entries + 1] = entry
+        end
+        local q = project({cards = entries})
+        local seen = q:art(1)
+        q:set(1, "attack", q:card(1).attack + 1)
+        local saved
+        q:save(function(_, _, cards) saved = cards return true end)
+        local again_entry = saved[1]
+        again_entry.replace = 1
+        local again = project({cards = {again_entry}}):art(1)
+        assert(seen.big == again.big and seen.small == again.small and
+               seen.big_see_through == again.big_see_through and seen.small_see_through == again.small_see_through,
+               "the pictures come back the same: case " .. n)
+    end
 end
 
 -- A card's frame and tags, as cards.c reads them, and what a Save keeps of them when another field is changed.

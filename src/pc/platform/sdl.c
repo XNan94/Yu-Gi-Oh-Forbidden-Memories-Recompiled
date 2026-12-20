@@ -21,6 +21,7 @@
 #include "controls_window.h"
 #include "controls_linux.h"
 #include "panel.h"
+#include "editor_window.h"
 #include "quit_prompt.h"
 #include "host_actions.h"
 #include "loading.h"
@@ -29,6 +30,7 @@
 #include "pc/audio/late_callback.h"
 #include "pc/debug/cheats.h"
 #include "pc/cards/cards.h"
+#include "pc/cards/picture_import.h"
 #include "pc/tower/tower.h"
 #include "pc/free_duel/duelists.h"
 #include "pc/cards/fusion_helper.h"
@@ -479,7 +481,75 @@ static int picked_zip(char *path, size_t size, char *why, size_t why_size)
     snprintf(path, size, "%s", zip_pick.path);
     return 1;
 }
+/* The editor's yfm.ui.choose_picture (editor_window.c, EditorWindow_SetPicturePicker):
+ * the system's file dialog for a PNG, answered on its own thread as the zip one
+ * is. MEMORIES_PICK_PICTURE=<path> takes that file instead of opening the dialog. */
+static struct {
+    SDL_AtomicInt done;
+    int result;
+    char path[1024], error[256];
+} picture_pick;
+static int picture_picking;
+static void SDLCALL picture_selected(void *userdata, const char *const *list, int filter)
+{
+    (void)userdata;
+    (void)filter;
+    if (!list) {
+        snprintf(picture_pick.error, sizeof(picture_pick.error), "%s", SDL_GetError());
+        picture_pick.result = -1;
+    } else if (list[0] && strlen(list[0]) < sizeof(picture_pick.path)) {
+        snprintf(picture_pick.path, sizeof(picture_pick.path), "%s", list[0]);
+        picture_pick.result = 1;
+    } else if (list[0]) {
+        snprintf(picture_pick.error, sizeof(picture_pick.error), "That file's name is too long.");
+        picture_pick.result = -1;
+    }
+    SDL_SetAtomicInt(&picture_pick.done, 1); /* last: the thread that asks reads the rest after it */
+}
+static int pick_picture(char *why, size_t why_size)
+{
+    static const SDL_DialogFileFilter pngs[] = {{"Picture (.png)", "png"}};
+    const char *test = getenv("MEMORIES_PICK_PICTURE");
+    (void)why;
+    (void)why_size;
+    if (picture_picking) return 0;
+    memset(&picture_pick, 0, sizeof(picture_pick));
+    picture_picking = 1;
+    if (test && *test) {
+        snprintf(picture_pick.path, sizeof(picture_pick.path), "%s", test);
+        picture_pick.result = 1;
+        SDL_SetAtomicInt(&picture_pick.done, 1);
+        return 0;
+    }
+    SDL_ShowOpenFileDialog(picture_selected, NULL, window, pngs, 1, NULL, false);
+    return 0;
+}
+static int picked_picture(char *path, size_t size, char *why, size_t why_size)
+{
+    if (!picture_picking || !SDL_GetAtomicInt(&picture_pick.done)) return 0;
+    picture_picking = 0;
+    if (picture_pick.result < 0) {
+        snprintf(why, why_size, "Could not open the picture picker: %s", picture_pick.error);
+        return -2;
+    }
+    if (!picture_pick.result) return -1;
+    snprintf(path, size, "%s", picture_pick.path);
+    return 1;
+}
+/* The chosen PNG becomes the card's picture in the mod: its name inside it is given back. */
+static int fetch_picture(const char *mod_directory, int card, const char *path, char *relative,
+                         size_t relative_size, char *why, size_t why_size)
+{
+    return PictureImport_CopyFile(mod_directory, card, path, relative, relative_size, why, why_size);
+}
 #endif
+/* A picture this run copied, taken back when the choice changes or the edit is thrown
+ * away: the same on a desktop and on a phone (PictureImport_Drop, picture_import.h). */
+static int drop_picture(const char *mod_directory, const char *relative)
+{
+    return PictureImport_Drop(mod_directory, relative);
+}
+
 #ifndef SDL_PLATFORM_ANDROID
 /* File > Play replay... (menu.c): the system's file dialog, from the
  * user folder's replays/, answered on its own thread as the zip one is. */
@@ -797,6 +867,13 @@ static void layout_panel(void)
 static void open_panel(int kind)
 {
     if (kind == PANEL_CONTROLS) controls_key_labels();
+#ifdef SDL_PLATFORM_ANDROID
+    /* The editor's picture chooser: any picture of the phone, made a PNG. */
+    if (kind == PANEL_EDITOR)
+        EditorWindow_SetPicturePicker(Platform_PickPicture, Platform_PickedPicture, Platform_FetchPicture, drop_picture);
+#else
+    if (kind == PANEL_EDITOR) EditorWindow_SetPicturePicker(pick_picture, picked_picture, fetch_picture, drop_picture);
+#endif
 #ifdef SDL_PLATFORM_ANDROID
     /* An app has no mods folder the player can open: Import mod... takes a
      * mod's .zip through the system's file picker instead. */

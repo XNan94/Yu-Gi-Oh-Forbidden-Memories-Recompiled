@@ -15,6 +15,7 @@ local app = {
     -- The card the game shows behind the editor, read once as it opens (cards_on_screen.h): the first
     -- mod opened starts on it, and is the last to.
     on_screen = yfm.cards.on_screen,
+    copies = {},     -- the pictures chosen into this mod's folder: {path = , saved = bool}
 }
 local drops = ui.include("drops.lua")
 local screens = {
@@ -62,6 +63,23 @@ function app.show(name)
     if screens[name].shown then screens[name].shown() end
 end
 
+-- The pictures chosen are copied into the mod as they are chosen (app.copies, {path =, saved =}): one that is not kept
+-- goes again. After a save, `named` has the files the mod names: any other copy goes. Without it the mod is being left,
+-- and what was saved stays, as the file on the disk names it still.
+local function settle_copies(named)
+    local kept = {}
+    for _, copy in ipairs(app.copies) do
+        if named and named[copy.path] then
+            copy.saved = true
+            kept[#kept + 1] = copy
+        elseif named or not copy.saved then
+            ui.folder(app.project.folder)
+            ui.drop_picture(copy.path)
+        end
+    end
+    app.copies = kept
+end
+
 -- Save writes through the game, which can refuse or fail: either way the bar says what happened,
 -- and the editor goes on with the mod as it was, never crashing. A ritual change that is not
 -- complete is not written: the complete ones are, and the bar names the ritual and what it needs,
@@ -73,6 +91,14 @@ function app.save()
         return nil
     end
     local incomplete = app.project:ritual_incomplete_text()
+    if saved then
+        local named = {} -- the files the mod's cards name now, as the one written does
+        for _, pictures in pairs(app.project.card_pictures) do
+            if pictures.art then named[pictures.art] = true end
+            if pictures.thumbnail then named[pictures.thumbnail] = true end
+        end
+        settle_copies(named)
+    end
     if saved and incomplete then
         app.message = "Saved, but " .. incomplete .. " before it can be saved."
         return false
@@ -91,6 +117,8 @@ local function leave(discard)
     end
     app.asking, app.message = nil, ""
     if app.project then
+        settle_copies()
+        ui.folder() -- a file chooser still open has no mod to put its picture in (editor_window.c)
         app.project = nil
         app.show("mods")
     else
@@ -238,6 +266,11 @@ local function act(action)
 end
 
 function event(e)
+    -- The picture chooser's answer, whatever screen is shown: it is about a card the Cards screen asked for.
+    if e.type == "picture" then
+        if app.project then screens.cards.picture(e) end
+        return true
+    end
     if #app.w.waiting > 0 then -- behind what waits for the next draw
         app.w.waiting[#app.w.waiting + 1] = e
         return true
@@ -263,5 +296,6 @@ function request_close()
         app.asking = "leave"
         return false
     end
+    if app.project then settle_copies() end
     return true
 end

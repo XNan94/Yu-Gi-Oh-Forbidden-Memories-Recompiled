@@ -81,6 +81,7 @@
 #include "pc/mods/hd_pack.h"
 #include "pc/mods/import.h"
 #include "pc/mods/mods.h"
+#include "pc/cards/picture_import.h"
 #include "update.h"
 #include "jni_guard.h" /* last: after SDL's own headers */
 
@@ -849,6 +850,147 @@ int Platform_PickedModZip(char *why, size_t why_size)
     if (!mod_pick.result) return -1;
     fprintf(stderr, "memories-pc: mod chosen: a URI of %u characters\n", (unsigned)strlen(mod_pick.uri));
     return 1;
+}
+
+/* --- a picture for a card's art, through the same picker ------------ */
+
+/* The modder picks a picture from the gallery or the files: it is made a PNG
+ * (PictureFile.java) in the app's own cache folder and imported into the mod
+ * (picture_import.h). The document is copied before the import, as a mod's
+ * .zip is: a cloud drive may hand over a stream that cannot seek, and the
+ * right to read it does not outlast the app. */
+static Picked picture_pick;
+static int picture_picking;
+
+int Platform_PickPicture(char *why, size_t why_size)
+{
+    /* Any picture, as for the disc: what the document holds is checked by
+     * PictureFile, not by the provider's type. */
+    static const SDL_DialogFileFilter filters[] = {{"Picture", "*"}};
+    const char *test = getenv("MEMORIES_PICK_PICTURE");
+    (void)why;
+    (void)why_size;
+    if (picture_picking) return 0;
+    memset(&picture_pick, 0, sizeof(picture_pick));
+    picture_picking = 1;
+    if (test && *test) {
+        snprintf(picture_pick.uri, sizeof(picture_pick.uri), "%s", test);
+        picture_pick.result = 1;
+        SDL_SetAtomicInt(&picture_pick.done, 1);
+        return 0;
+    }
+    SDL_ShowOpenFileDialog(picked, &picture_pick, NULL, filters, 1, NULL, false);
+    return 0;
+}
+
+int Platform_PickedPicture(char *path, size_t size, char *why, size_t why_size)
+{
+    if (!picture_picking || !SDL_GetAtomicInt(&picture_pick.done)) return 0;
+    picture_picking = 0;
+    if (picture_pick.result < 0) {
+        snprintf(why, why_size, "Could not open the file picker: %s", SDL_GetError());
+        return -2;
+    }
+    if (!picture_pick.result) return -1;
+    if (strlen(picture_pick.uri) >= size) {
+        snprintf(why, why_size, "The address of that picture is too long to open.");
+        return -2;
+    }
+    snprintf(path, size, "%s", picture_pick.uri);
+    fprintf(stderr, "memories-pc: picture chosen: a URI of %u characters\n", (unsigned)strlen(picture_pick.uri));
+    return 1;
+}
+
+/* PictureFile.toPng, on the host stack: the URI into `file` as a PNG, `why`
+ * empty when it was written, else its few plain words. */
+typedef struct {
+    const char *uri;
+    const char *file;
+    char why[400];
+} PictureCall;
+
+static void picture_java(void *argument)
+{
+    PictureCall *call = argument;
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    jclass activity_class = NULL, loader_class = NULL, found = NULL;
+    jmethodID get_loader = NULL, load = NULL, method = NULL;
+    jobject loader = NULL;
+    jstring name = NULL, uri = NULL, file = NULL, answer = NULL;
+    call->why[0] = '\0';
+    if (!activity) {
+        snprintf(call->why, sizeof(call->why), "the picture could not be read");
+        return;
+    }
+    if ((*env)->PushLocalFrame(env, 16) < 0) {
+        java_failed(env);
+        (*env)->DeleteLocalRef(env, activity);
+        snprintf(call->why, sizeof(call->why), "the picture could not be read");
+        return;
+    }
+    /* PictureFile is the app's: through the activity's class loader, as
+     * SystemBars and DiscPicker are. */
+#define CHECKED(value) java_ok(env, (const void *)(value))
+    if (CHECKED(activity_class = (*env)->GetObjectClass(env, activity)) &&
+        CHECKED(get_loader = (*env)->GetMethodID(env, activity_class, "getClassLoader",
+                                                 "()Ljava/lang/ClassLoader;")) &&
+        CHECKED(loader = (*env)->CallObjectMethod(env, activity, get_loader)) &&
+        CHECKED(loader_class = (*env)->GetObjectClass(env, loader)) &&
+        CHECKED(load = (*env)->GetMethodID(env, loader_class, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;")) &&
+        CHECKED(name = (*env)->NewStringUTF(env, "org.yfmredecomp.game.PictureFile")) &&
+        CHECKED(found = (jclass)(*env)->CallObjectMethod(env, loader, load, name)) &&
+        CHECKED(method = (*env)->GetStaticMethodID(env, found, "toPng",
+                                                  "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)"
+                                                  "Ljava/lang/String;")) &&
+        CHECKED(uri = (*env)->NewStringUTF(env, call->uri)) &&
+        CHECKED(file = (*env)->NewStringUTF(env, call->file))) {
+        answer = (jstring)(*env)->CallStaticObjectMethod(env, found, method, activity, uri, file);
+        if (!java_failed(env) && answer) {
+            const char *chars = (*env)->GetStringUTFChars(env, answer, NULL);
+            if (chars) {
+                snprintf(call->why, sizeof(call->why), "%s", chars);
+                (*env)->ReleaseStringUTFChars(env, answer, chars);
+            } else {
+                java_failed(env);
+                snprintf(call->why, sizeof(call->why), "the picture could not be read");
+            }
+        } else if (!call->why[0]) {
+            /* the method gave nothing, or threw: the exception is cleared */
+            snprintf(call->why, sizeof(call->why), "the picture could not be read");
+        }
+    } else {
+        snprintf(call->why, sizeof(call->why), "the picture could not be read");
+    }
+#undef CHECKED
+    (*env)->PopLocalFrame(env, NULL);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+int Platform_FetchPicture(const char *mod_directory, int card, const char *path, char *relative, size_t relative_size,
+                          char *why, size_t why_size)
+{
+    const char *cache = SDL_GetAndroidCachePath();
+    char file[1100];
+    PictureCall call;
+    int ok;
+    if (!cache || !*cache || snprintf(file, sizeof(file), "%s/.picked-picture.png", cache) >= (int)sizeof(file)) {
+        snprintf(why, why_size, "Could not make the app's cache folder.");
+        return 0;
+    }
+    remove(file); /* one an import cut short left */
+    call.uri = path;
+    call.file = file;
+    call.why[0] = '\0';
+    Memories_OnHostStack(picture_java, &call); /* JNI: never from the game stack */
+    if (call.why[0]) {
+        snprintf(why, why_size, "That picture could not be taken in: %s.", call.why);
+        remove(file);
+        return 0;
+    }
+    ok = PictureImport_CopyFile(mod_directory, card, file, relative, relative_size, why, why_size);
+    remove(file); /* in every case: the mod has its own copy */
+    return ok;
 }
 
 /* A document copied, as Import mod... and a replay taken in do it: `uri` (a

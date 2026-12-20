@@ -2,6 +2,7 @@
  * Lua error, shown on the panel. */
 #include "editor_ui.h"
 #include "paths.h"
+#include "game/card_constants.h"
 #include "pc/cards/card_picture.h"
 #include "pc/cards/disc_card.h"
 #include "pc/compat/fs.h"
@@ -208,6 +209,19 @@ static int ui_folder(lua_State *L)
     return 0;
 }
 
+/* yfm.ui.drop_picture(path): a picture this run copied into the mod open is
+ * taken back, so a choice changed or thrown away leaves nothing. true when
+ * it was removed; false with no folder, no chooser, or a file it did not make. */
+static int ui_drop_picture(lua_State *L)
+{
+    EditorUi *ui = ui_of(L);
+    const char *relative = luaL_checkstring(L, 1);
+    int dropped = 0;
+    if (ui->folder[0] && ui->drop) dropped = ui->drop(ui->folder, relative);
+    lua_pushboolean(L, dropped);
+    return 1;
+}
+
 static int ui_clip(lua_State *L)
 {
     EditorUi *ui = ui_of(L);
@@ -243,6 +257,24 @@ static int ui_include(lua_State *L)
     return 1;
 }
 
+/* Opens the system's file chooser: its answer comes later, as an event (EditorWindow_Tick). */
+static int ui_choose_picture(lua_State *L)
+{
+    EditorUi *ui = ui_of(L);
+    lua_Integer card = luaL_checkinteger(L, 1);
+    char why[256] = "";
+    if (card < 1 || card > CARD_COUNT) snprintf(why, sizeof(why), "there is no such card");
+    else if (!ui->folder[0]) snprintf(why, sizeof(why), "no mod's folder to put it in");
+    else if (!ui->choose) snprintf(why, sizeof(why), "no file chooser here");
+    else if (ui->choose(ui, (int)card, why, sizeof(why))) {
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, why[0] ? why : "the file chooser did not open");
+    return 2;
+}
+
 int EditorUi_Measure(lua_State *L)
 {
     lua_getglobal(L, "yfm");
@@ -257,7 +289,9 @@ int EditorUi_Measure(lua_State *L)
 int EditorUi_Install(lua_State *L)
 {
     static const luaL_Reg functions[] = {
-        {"clip", ui_clip}, {"close", ui_close}, {"fill", ui_fill}, {"folder", ui_folder},
+        {"clip", ui_clip}, {"close", ui_close}, {"choose_picture", ui_choose_picture}, {"drop_picture", ui_drop_picture},
+        {"fill", ui_fill},
+        {"folder", ui_folder},
         {"include", ui_include}, {"picture", ui_picture}, {"text", ui_text}, {"text_width", ui_text_width},
         {NULL, NULL}
     };
