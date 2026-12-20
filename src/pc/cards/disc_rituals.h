@@ -9,8 +9,8 @@
 #include "tables.h"
 
 #define DISC_RITUAL_WA_PATH "\\DATA\\WA_MRG.MRG;1"
-/* (0xB63000 + 0x34800) / 2048 = 5935: the sector the game reads the table from. */
-#define DISC_RITUAL_SECTOR 5935
+/* 5935: the ritual table's place in terrain 0's duel package of WA_MRG.MRG. */
+#define DISC_RITUAL_SECTOR ((0xB63000 + 0x34800) / 2048)
 #define DISC_RITUAL_SECTORS 1 /* 0x800 bytes */
 /* A record is five halfwords: the ritual, three tributes and the result. */
 #define DISC_RITUAL_WORDS 5
