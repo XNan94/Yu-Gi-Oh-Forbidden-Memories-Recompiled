@@ -2036,6 +2036,272 @@ int main(int argc, char **argv)
     if (luaL_dostring(L, script) != LUA_OK) fail("the editor's Save of a fusion, opened again", lua_tostring(L, -1));
     lua_close(L);
 
+    /* --- equips with the mod's own cards --------------------------------------- */
+    /* An own card is a "cards" entry with an "id": the editor numbers it from the disc's count up
+     * (723 here), and mod.json writes it as "test-mod:<key>:1". An equip paired with an own monster
+     * goes through the Lua project, the C writer and the file: both are texts there. */
+    write_file(path, "{\n"
+                     "    \"id\": \"test-mod\",\n"
+                     "    \"name\": \"Test\"\n"
+                     "}\n");
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+             "(assert(yfm.project.read('test-mod'))), pools) end\n"
+             "local function disc_cards(p)\n"
+             "    local equip\n"
+             "    for card = 1, yfm.cards.count do if p:type_of(card) == p.names.equip_type then equip = equip or card end end\n"
+             "    local monster\n"
+             "    for card = 1, yfm.cards.count do\n"
+             "        if p:type_of(card) ~= p.names.equip_type and p:disc_equips(equip, card) ~= true then monster = monster or card end\n"
+             "    end\n"
+             "    assert(equip and monster, 'the disc has an Equip and a monster it does not fit')\n"
+             "    return equip, monster\n"
+             "end\n"
+             "local p = open()\n"
+             "local equip, monster = disc_cards(p)\n"
+             "local own_equip = p:new_card(equip, 'Ding').id\n"
+             "local own_monster = p:new_card(monster, 'Dong').id\n"
+             "assert(own_equip and own_monster, 'the own cards are made')\n"
+             "p:set_equip(own_equip, 3, true)\n"
+             "p:set_equip(equip, own_monster, true)\n"
+             "assert(p:save(yfm.project.save), 'the save writes')\n"
+             "local manifest = yfm.project.read('test-mod')\n"
+             "assert(manifest and manifest.equips, 'the file has equips')\n"
+             "local saved = manifest.equips\n"
+             "assert(#saved == 2, 'two entries: ' .. #saved)\n"
+             "local own_card, own_add = 0, 0\n"
+             "for _, entry in ipairs(saved) do\n"
+             "    if entry.card == 'test-mod:ding:1' then own_card = own_card + 1 end\n"
+             "    for _, value in ipairs(entry.add or {}) do if value == 'test-mod:dong:1' then own_add = own_add + 1 end end\n"
+             "end\n"
+             "assert(own_card == 1, 'the own equip as a card: ' .. own_card)\n"
+             "assert(own_add == 1, 'the own monster in one add: ' .. own_add)\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK) fail("equips with the mod's own cards", lua_tostring(L, -1));
+    lua_close(L);
+
+    /* Opened again, the entries are the file's, and a Save with nothing changed leaves the file as it was. */
+    {
+        char *mine_was = whole(path), *mine_now;
+        snprintf(script, sizeof script,
+                 "local folder = '%s'" "\n"
+                 "local Project = dofile(folder .. 'project.lua')" "\n"
+                 "local Names = dofile(folder .. 'names.lua')" "\n"
+                 "local Pools = dofile(folder .. 'pools.lua')" "\n"
+                 "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+                 "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+                 "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+                 "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+                 "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+                 "(assert(yfm.project.read('test-mod'))), pools) end\n"
+                 "local q = open()\n"
+                 "local edits = q:equip_edits()\n"
+                 "assert(edits and #edits == 0, 'the saved equips are the file\\'s: ' .. tostring(edits and #edits))\n"
+                 "assert(q:save(yfm.project.save), 'a save with nothing changed writes')\n",
+                 argv[1]);
+        L = luaL_newstate();
+        {
+            static const luaL_Reg libraries[] = {
+                {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+                {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+            };
+            for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+                luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+                lua_pop(L, 1);
+            }
+        }
+        lua_getglobal(L, "yfm");
+        if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+        lua_pop(L, 1);
+        EditorData_Install(L);
+        if (luaL_dostring(L, script) != LUA_OK) fail("equips with the mod's own cards, opened again", lua_tostring(L, -1));
+        lua_close(L);
+        mine_now = whole(path);
+        if (!mine_was || !mine_now || strcmp(mine_was, mine_now) != 0)
+            fail("equips with the mod's own cards", "the file changed with nothing changed");
+        free(mine_was);
+        free(mine_now);
+    }
+
+    /* One more pair of the own equip: the file's own entry is changed, not added beside (one entry of the card). */
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+             "(assert(yfm.project.read('test-mod'))), pools) end\n"
+             "local own = yfm.cards.count + 1 -- the own equip, the first own card\n"
+             "local q = open()\n"
+             "q:set_equip(own, 2, false) -- a monster equip 4 does not fit\n"
+             "assert(q:save(yfm.project.save), 'the save writes')\n"
+             "local saved = assert(yfm.project.read('test-mod')).equips\n"
+             "assert(saved and #saved == 2, 'the entry is changed, not added: ' .. tostring(saved and #saved))\n"
+             "local named = 0\n"
+             "for _, entry in ipairs(saved) do if entry.card == 'test-mod:ding:1' then named = named + 1 end end\n"
+             "assert(named == 1, 'the own equip has one entry: ' .. named)\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK) fail("equips with the mod's own cards, one pair more", lua_tostring(L, -1));
+    lua_close(L);
+
+    /* The own equip's pairs taken out and the card removed before one Save: its key is nowhere in the file. */
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+             "(assert(yfm.project.read('test-mod'))), pools) end\n"
+             "local own = yfm.cards.count + 1\n"
+             "local q = open()\n"
+             "local item\n"
+             "for _, each in ipairs(q:added_cards()) do if each.id == own then item = each end end\n"
+             "assert(item, 'the own equip is an added card')\n"
+             /* A rule naming a card keeps it from being removed: the own equip's pairs are put back first. */
+             "q:set_equip(own, 3, nil)\n"
+             "q:set_equip(own, 2, nil)\n"
+             "assert(q:remove_added(item), 'the own card is removed')\n"
+             "assert(q:save(yfm.project.save), 'the save writes')\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK) fail("equips with the mod's own cards, the card removed", lua_tostring(L, -1));
+    lua_close(L);
+    {
+        char *mine_file = whole(path);
+        if (!mine_file || strstr(mine_file, "test-mod:ding:1"))
+            fail("equips with the mod's own cards", "the removed card's key is still in the file");
+        free(mine_file);
+    }
+
+    /* The same session, two Saves: a Save that removed an own equip leaves the project's list as the file's,
+     * so the next Save leaves out the right entry (not the one after it). */
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+             "(assert(yfm.project.read('test-mod'))), pools) end\n"
+             "local function entries(...)\n"
+             "    local out = {}\n"
+             "    for _, entry in ipairs(assert(yfm.project.read('test-mod')).equips or {}) do out[#out + 1] = entry.card end\n"
+             "    return out\n"
+             "end\n"
+             "local function is(want, which)\n"
+             "    local got = entries()\n"
+             "    assert(#got == #want, which .. ': ' .. #got .. ' entries, not ' .. #want)\n"
+             "    for i = 1, #want do assert(got[i] == want[i], which .. ': entry ' .. i .. ' is ' .. tostring(got[i]) .. ', not ' .. tostring(want[i])) end\n"
+             "end\n"
+             "local p = open()\n"
+             "local function settled(which, count)\n"
+             "    assert(not p:unsaved(), which .. ': the project has nothing unsaved')\n"
+             "    assert(#p:equip_edits() == 0, which .. ': no equip edit left: ' .. #p:equip_edits())\n"
+             "    assert(#p.equip_items == count, which .. ': the project has ' .. #p.equip_items .. ' entries, not ' .. count)\n"
+             "end\n"
+             "local a = p:new_card(4, 'Aa')\n"
+             "local b = p:new_card(4, 'Bb')\n"
+             "assert(a and b, 'the own cards are made')\n"
+             "p:set_equip(a.id, 3, true)\n"
+             "p:set_equip(b.id, 2, true)\n"
+             "assert(p:save(yfm.project.save), 'the first save writes')\n"
+             "is({4, 'test-mod:aa:1', 'test-mod:bb:1'}, 'the first save')\n"
+             "settled('the first save', 3)\n"
+             "p:set_equip(a.id, 3, nil)\n"
+             "assert(p:remove_added(a), 'Aa is removed')\n"
+             "assert(p:save(yfm.project.save), 'the second save writes')\n"
+             "is({4, 'test-mod:bb:1'}, 'the second save')\n"
+             "settled('the second save', 2)\n"
+             "p:set_equip(b.id, 2, nil)\n"
+             "assert(p:remove_added(b), 'Bb is removed')\n"
+             "local c = p:new_card(4, 'Cc')\n"
+             "assert(c, 'the third own card is made')\n"
+             "p:set_equip(c.id, 5, true)\n"
+             "assert(p:save(yfm.project.save), 'the third save writes')\n"
+             "is({4, 'test-mod:cc:1'}, 'the third save')\n"
+             "settled('the third save', 2)\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK) fail("equips with the mod's own cards, two saves in one session", lua_tostring(L, -1));
+    lua_close(L);
+
     /* --- fusions with the mod's own card --------------------------------------- */
     /* A mod's own card is a "cards" entry with an "id": the editor numbers it from the disc's count up
      * (723 here), and mod.json writes it as "test-mod:ding:1". A fusion of it goes through the Lua

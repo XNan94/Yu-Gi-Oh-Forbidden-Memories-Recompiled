@@ -18,7 +18,23 @@ return function(app)
         return true
     end
 
-    local function name(id) return id and app.project:disc(id).name or "" end
+    -- A card's row in a list: its disc number (three digits) and its name, or "+  name" for a card the mod adds
+    -- (past the disc's count). The name is equip_name's, which knows the mod's own cards too.
+    local function card_row(id)
+        local number = math.type(id) == "integer" and id >= 1 and id <= app.project.game.count and string.format("%03d", id) or "+"
+        return number .. "  " .. app.project:equip_name(id)
+    end
+
+    -- The cards the picker finds: what the mod's pools and the disc know (pool_search), only the monsters -- by
+    -- type_of, so that the mod's own cards pass too. A number typed finds only the disc's (pool_search).
+    local function pick_found()
+        local out, names = {}, app.project.names
+        for _, id in ipairs(app.project:pool_search(pick_search)) do
+            local type_ = app.project:type_of(id)
+            if type_ >= 1 and (type_ < names.first_magic or type_ > 23) then out[#out + 1] = id end
+        end
+        return out
+    end
 
     -- The rows of the right side: every monster the equip fits now, the disc's pairs and the mod's, with
     -- those the mod changed marked. Kept until the table changes (the project caches it).
@@ -29,7 +45,7 @@ return function(app)
         local out, wanted = {}, search:lower()
         if equip then
             for _, monster in ipairs(app.project:equip_monsters(equip)) do
-                local text = name(monster)
+                local text = app.project:equip_name(monster)
                 if wanted == "" or text:lower():find(wanted, 1, true) or tostring(monster) == wanted then
                     out[#out + 1] = {equip = equip, monster = monster, changed = app.project:equip_changed(equip, monster)}
                 end
@@ -56,14 +72,14 @@ return function(app)
         local u = ui.unit
         local tag = ui.text_width("Search") + 8 * u
         local cancel = ui.text_width("Cancel") + 24 * u
-        local found = app.project:search(pick_search)
+        local found = pick_found()
         w:label(x, y, tag, "Search", app.colors.muted)
         w:field("pick_search", x + tag, y, room - tag - cancel - gap, pick_search,
                 {max = 30, keeps = true, placeholder = "A name or number"})
         w:button("cancel_pick", x + room - cancel, y, cancel, "Cancel")
         y = y + w.row + gap // 2
         w:list("pick_found", x, y, room, math.max(height - y - gap, w.row), #found, function(i)
-            return string.format("%03d  %s", found[i], app.project:disc(found[i]).name)
+            return card_row(found[i])
         end, #found > 0 and 1 or nil)
     end
 
@@ -82,7 +98,7 @@ return function(app)
                function(i)
                    local card = app.project:equip_cards()[i]
                    local fits = #app.project:equip_monsters(card)
-                   return string.format("%03d  %s", card, name(card)), fits > 0 and tostring(fits) or nil
+                   return card_row(card), fits > 0 and tostring(fits) or nil
                end, equip_at(equip))
         local right = left + 2 * gap
         local right_room = width - left - 3 * gap
@@ -92,12 +108,21 @@ return function(app)
         local at = row_of(list, selected)
         w:list("monsters", right, y, right_room, math.max(height - y - 3 * (w.row + gap), w.row), #list, function(i)
             local row = list[i]
-            return string.format("%03d  %s", row.monster, name(row.monster)), row.changed and "mod" or nil
+            return card_row(row.monster), row.changed and "mod" or nil
         end, at)
         -- A gated rule of the mod after the answer shown: the game applies it only while its setting is
         -- set (mods.c entry_used), which the editor cannot read.
+        -- The hints on one line (no list is pushed down): the gate's note, and what an own equip's copy is.
+        local hints = {}
         local note = equip and app.project:equip_note(equip)
-        if note then w:label(right, height - 3 * (w.row + gap), right_room, note, app.colors.muted) end
+        if note then hints[#hints + 1] = note end
+        if equip and equip > app.project.game.count then
+            local base = app.project:equip_base(equip)
+            if base then hints[#hints + 1] = "It also fits what " .. base .. " fits, as its copy" end
+        end
+        if #hints > 0 then
+            w:label(right, height - 3 * (w.row + gap), right_room, table.concat(hints, "  "), app.colors.muted)
+        end
         y = height - 2 * (w.row + gap)
         local button = (right_room - gap) // 2
         w:button("add_monster", right, y, button, "Add a monster", {disabled = equip == nil})
@@ -124,7 +149,7 @@ return function(app)
         elseif key == "cancel_pick" then
             picking = false
         elseif key == "pick_found" and action.row then
-            local found = app.project:search(pick_search)
+            local found = pick_found()
             if equip and found[action.row] then
                 app.project:set_equip(equip, found[action.row], true)
                 selected = {equip = equip, monster = found[action.row]}

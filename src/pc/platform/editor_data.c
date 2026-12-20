@@ -675,6 +675,8 @@ typedef struct SaveEquips {
     int count, room;
     ModProjectEquipStep *steps; /* freed by the Save */
     int step_count;
+    const ModProjectOwn *own; /* the mod's own cards, which an entry or its lists may name (collected before it) */
+    int own_count;
 } SaveEquips;
 
 /* The list as a change of a bonus leaves it (editor/project.lua bonus_steps): {{at =, card =, points = {ATK, DEF}, false for
@@ -829,13 +831,13 @@ static int collect_duelists(lua_State *L)
     return 0;
 }
 
-static int fusion_card(lua_State *L, int index, const char *what, const SaveFusions *fusions)
+static int fusion_card(lua_State *L, int index, const char *what, const ModProjectOwn *own_cards, int own_count)
 {
     lua_Integer id = lua_isinteger(L, index) ? lua_tointeger(L, index) : 0;
     int own = 0;
     /* Above the disc's cards only one of the mod's own: the editor numbers them from CARD_COUNT + 1. */
-    for (int i = 0; fusions && id > CARD_COUNT && i < fusions->own_count; i++) {
-        if (fusions->own[i].id == id) own = 1;
+    for (int i = 0; id > CARD_COUNT && i < own_count; i++) {
+        if (own_cards[i].id == id) own = 1;
     }
     if (id < 1 || (id > CARD_COUNT && !own))
         return luaL_error(L, "%s is not a card: %s", what, luaL_tolstring(L, index, NULL));
@@ -853,7 +855,7 @@ static int collect_fusions(lua_State *L)
         if (!lua_isnil(L, -1)) {
             /* Several removes: one per result the table no longer makes (project.lua). */
             if (fusions->removed_count == fusions->removed_room) return luaL_error(L, "too many fusion removes");
-            fusions->removed[fusions->removed_count++] = fusion_card(L, -1, "a fusion's remove", fusions);
+            fusions->removed[fusions->removed_count++] = fusion_card(L, -1, "a fusion's remove", fusions->own, fusions->own_count);
             lua_pop(L, 2);
             continue;
         }
@@ -864,11 +866,11 @@ static int collect_fusions(lua_State *L)
         lua_rawgeti(L, -2, 2);
         if (fusions->count == fusions->room) return luaL_error(L, "too many fusions");
         fusions->edits[fusions->count] = (ModProjectFusion){0};
-        fusions->edits[fusions->count].a = fusion_card(L, -2, "a fusion's first card", fusions);
-        fusions->edits[fusions->count].b = fusion_card(L, -1, "a fusion's second card", fusions);
+        fusions->edits[fusions->count].a = fusion_card(L, -2, "a fusion's first card", fusions->own, fusions->own_count);
+        fusions->edits[fusions->count].b = fusion_card(L, -1, "a fusion's second card", fusions->own, fusions->own_count);
         lua_pop(L, 3); /* the two cards and "with": the rule is what is left */
         lua_getfield(L, -1, "result");
-        fusions->edits[fusions->count].result = lua_isnil(L, -1) ? 0 : fusion_card(L, -1, "a fusion's result", fusions);
+        fusions->edits[fusions->count].result = lua_isnil(L, -1) ? 0 : fusion_card(L, -1, "a fusion's result", fusions->own, fusions->own_count);
         lua_getfield(L, -2, "drop");
         if (lua_toboolean(L, -1)) {
             if (fusions->edits[fusions->count].result)
@@ -883,18 +885,28 @@ static int collect_fusions(lua_State *L)
     return 0;
 }
 
-/* The cards of a JSON-ish Lua list, one number each, into `text`: "[a, b]". 0 when it is not a list. */
-static int add_card_list(lua_State *L, int index, JsonText *text)
+/* The cards of a JSON-ish Lua list, one each, into `text`: "[a, b]". A card above the disc's is one of the
+ * mod's own, written as its text (mod.json's "<mod id>:<key>:1"); one the own list has not is an error.
+ * 0 when it is not a list. */
+static int add_card_list(lua_State *L, int index, JsonText *text, const ModProjectOwn *own, int own_count)
 {
     int first = 1;
     if (!lua_istable(L, index)) return 0;
     JsonText_Add(text, "[");
     for (lua_Integer i = 1; i <= (lua_Integer)lua_rawlen(L, index); i++) {
+        const char *name = NULL;
+        lua_Integer card;
         lua_rawgeti(L, index, i);
         if (!lua_isinteger(L, -1)) { lua_pop(L, 1); return 0; }
+        card = lua_tointeger(L, -1);
+        for (int k = 0; card > CARD_COUNT && k < own_count; k++) {
+            if (own[k].id == card) name = own[k].text;
+        }
+        if (card > CARD_COUNT && !name) return luaL_error(L, "an equip's card is not a card: %d", (int)card);
         if (!first) JsonText_Add(text, ", ");
         first = 0;
-        JsonText_Number(text, (long)lua_tointeger(L, -1));
+        if (name) JsonText_String(text, name);
+        else JsonText_Number(text, (long)card);
         lua_pop(L, 1);
     }
     JsonText_Add(text, "]");
@@ -917,7 +929,7 @@ static int collect_equips(lua_State *L)
         lua_rawgeti(L, 2, i);
         if (!lua_istable(L, -1)) return luaL_error(L, "an equip entry is a table");
         lua_getfield(L, -1, "card");
-        entry->edit.card = fusion_card(L, -1, "an equip's card", NULL);
+        entry->edit.card = fusion_card(L, -1, "an equip's card", equips->own, equips->own_count);
         lua_pop(L, 1);
         /* The place of the editor's own entry in the file's list (the script's own: it alone
          * decides which entry is its own), 0 for none. */
@@ -930,7 +942,8 @@ static int collect_equips(lua_State *L)
         int wrote = 0;
         if (!lua_isnil(L, -1)) {
             JsonText_Add(&entry->body, "\"add\": ");
-            if (!add_card_list(L, -1, &entry->body)) return luaL_error(L, "an equip's add is a list of cards");
+            if (!add_card_list(L, -1, &entry->body, equips->own, equips->own_count))
+                return luaL_error(L, "an equip's add is a list of cards");
             wrote = 1;
             present = present || lua_rawlen(L, -1) > 0;
         }
@@ -939,7 +952,8 @@ static int collect_equips(lua_State *L)
         if (!lua_isnil(L, -1)) {
             if (wrote) JsonText_Add(&entry->body, ", ");
             JsonText_Add(&entry->body, "\"remove\": ");
-            if (!add_card_list(L, -1, &entry->body)) return luaL_error(L, "an equip's remove is a list of cards");
+            if (!add_card_list(L, -1, &entry->body, equips->own, equips->own_count))
+                return luaL_error(L, "an equip's remove is a list of cards");
             present = present || lua_rawlen(L, -1) > 0;
         }
         lua_pop(L, 1);
@@ -1017,7 +1031,7 @@ static int collect_rituals(lua_State *L)
         if (!lua_istable(L, -1)) return luaL_error(L, "a ritual rule is a table");
         if (rituals->count == rituals->room) return luaL_error(L, "too many rituals");
         lua_getfield(L, -1, "card");
-        rituals->edits[rituals->count].card = fusion_card(L, -1, "a ritual's card", NULL);
+        rituals->edits[rituals->count].card = fusion_card(L, -1, "a ritual's card", NULL, 0);
         lua_pop(L, 1);
         /* Where the editor's own entry of the card was in the file, so it is not written again. */
         lua_getfield(L, -1, "own_at");
@@ -1370,7 +1384,7 @@ static int project_save(lua_State *L)
     SavePools drops = {edits, bodies, pool_keys, 0, POOL_EDITS_MAX};
     SaveFusions fusions = {fusion_edits, 0, FUSION_EDITS_MAX, fusion_removed, 0, FUSION_EDITS_MAX, NULL, 0};
     SaveOwn own = {NULL, 0, OWN_EDITS_MAX};
-    SaveEquips equips = {equip_entries, 0, EQUIP_EDITS_MAX, NULL, 0};
+    SaveEquips equips = {equip_entries, 0, EQUIP_EDITS_MAX, NULL, 0, NULL, 0};
     SaveRituals rituals = {ritual_edits, ritual_bodies, 0, RITUAL_EDITS_MAX};
     SaveDuelists duelists_written = {duelist_edits, duelist_texts, 0, DUELIST_EDITS_MAX};
     ModProject project = {.id = folder, .name = name, .cards = cards, .card_named = card_named,
@@ -1411,6 +1425,8 @@ static int project_save(lua_State *L)
         status = lua_pcall(L, 2, 0, 0);
         fusions.own = own.cards;
         fusions.own_count = own.count;
+        equips.own = own.cards;
+        equips.own_count = own.count;
     }
     if (status == LUA_OK && !lua_isnil(L, 5)) {
         lua_pushcfunction(L, collect_fusions);

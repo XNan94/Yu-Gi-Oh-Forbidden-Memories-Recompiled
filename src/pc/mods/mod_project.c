@@ -900,13 +900,14 @@ static int equips_edited(const ModProject *project)
 }
 
 /* One entry the editor set, as the game reads it: its card first, then its members. */
-static void add_equip_entry(JsonText *out, int *first, const ModProjectEquip *edit, const JsonValue *body)
+static void add_equip_entry(JsonText *out, int *first, const ModProjectEquip *edit, const JsonValue *body,
+                            const ModProject *project)
 {
     const JsonValue *member;
     int inner = 1;
     add_comma(out, first);
     JsonText_Add(out, "{\"card\": ");
-    JsonText_Number(out, edit->card);
+    add_card_name(out, edit->card, project);
     if (body && Json_Count(body) > 0) {
         JsonText_Add(out, ", ");
         /* The members of the parsed body, not its text: what it is, not how the script wrote it. */
@@ -984,7 +985,7 @@ static int add_equips(JsonText *out, int *first, const JsonValue *value, const M
         const ModProjectEquip *edit = &project->equips[i];
         /* Nothing left of the rule: its own entry is gone, and no entry takes its place. */
         if (!edit->present) continue;
-        add_equip_entry(&text, &inner, edit, equip_docs[i] ? Json_Root(equip_docs[i]) : NULL);
+        add_equip_entry(&text, &inner, edit, equip_docs[i] ? Json_Root(equip_docs[i]) : NULL, project);
         any = 1;
     }
     JsonText_Add(&text, "]");
@@ -1444,11 +1445,12 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         }
         if (card_fields(docs, i) > 0) any_fields = 1;
     }
-    /* The equip entries the editor set: each a card of the disc's, its body an object. */
+    /* The equip entries the editor set: each a card of the disc's, or the mod's own (723 up), its body an
+     * object. */
     for (i = 0; i < equip_count; i++) {
         const ModProjectEquip *edit = &project->equips[i];
-        if (edit->card < 1 || edit->card > 722) {
-            snprintf(message, sizeof message, "equip card %d is not 1 to 722", edit->card);
+        if (edit->card < 1 || (edit->card > 722 && !own_has(project, edit->card))) {
+            snprintf(message, sizeof message, "equip card %d is not 1 to 722 and no card of the mod's own", edit->card);
             fail(why, why_size, message);
             goto done;
         }

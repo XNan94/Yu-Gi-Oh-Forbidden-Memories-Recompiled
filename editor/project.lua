@@ -334,6 +334,15 @@ end
 -- The card as the mod has it (not to be changed: set does that).
 function Project:card(id) return self.entries[id] or self:disc(id) end
 
+-- The card of an id: a disc card with the mod's changes (card), or one the mod adds (added_card of its item),
+-- nil for an id neither has.
+function Project:card_of_id(id)
+    if math.type(id) ~= "integer" then return nil end
+    if id >= 1 and id <= self.game.count then return self:card(id) end
+    local item = self.added_rules and self.added_rules.by_id(self.added, id)
+    return item and self:added_card(item) or nil
+end
+
 function Project:edit(id)
     local card = self.entries[id]
     if not card then
@@ -1693,13 +1702,14 @@ local function type_named(names, text, monster_types)
 end
 
 -- A target of a rule, as the game reads one (tables.c target): {kind = "type"|"card", value =}.
--- nil when it names no card of the disc. A type the mod declares is its name (type_of reads it).
+-- nil when it names no card the game knows. A type the mod declares is its name (type_of reads it); a card
+-- is one a pool names (pool_card), so the mod's own "mod:key:1" is its id.
 function Project:read_target(value)
+    local card = self:pool_card(value)
     if type(value) == "string" then
         local type = type_named(self.names, value, self.monster_types)
-        if type and not self:number_of(value) then return {kind = "type", value = type} end
+        if type and not card then return {kind = "type", value = type} end
     end
-    local card = self:number_of(value)
     return card and {kind = "card", value = card} or nil
 end
 
@@ -1720,7 +1730,11 @@ end
 -- it cannot name, or one that is not an equip card, is one the game leaves out.
 function Project:read_equip(entry)
     if type(entry) ~= "table" then return nil end
-    local card = self:number_of(entry.card)
+    local card = self:pool_card(entry.card)
+    if card and card > self.game.count then -- another mod's card, or a locked entry's, is left unread
+        local item = self.added_rules and self.added_rules.by_id(self.added, card)
+        if not item or item.locked then card = nil end
+    end
     if not card or self:type_of(card) ~= self.names.equip_type then return nil end
     -- A gate (a rule under a mod setting, entry_gated) is no answer of the screen: the game
     -- applies it only while the setting has its value, which the editor cannot read. Any entry
@@ -1949,6 +1963,7 @@ function Project:equip_touched()
     self.equip_cache, self.equip_rows_cache, self.equip_edit_cache, self.equip_cards_cache, self.equip_projected_cache =
         nil, nil, nil, nil, nil
     self.equip_monsters_cache, self.equip_by_base, self.equip_file_by_card = nil, nil, nil
+    self.equip_all_ids_cache = nil
     self.bonus_steps_cache, self.bonus_cache = nil, nil
 end
 
@@ -1977,6 +1992,10 @@ end
 -- A card's base id: what a rule for a card is read for too (tables.c Tables_Equip, Cards_BaseId). The
 -- editor's yfm.cards.disc gives it as "base".
 function Project:base_of(card)
+    if math.type(card) == "integer" and card > self.game.count then
+        local item = self.added_rules and self.added_rules.by_id(self.added, card)
+        if item then return item.base or card end
+    end
     local read = self:disc(card)
     return read and read.base or card
 end
@@ -1986,10 +2005,12 @@ end
 -- type_choice) -- and -1 when nothing has that name: no type, not the disc's (cards.c keeps a mod's type
 -- over the disc's, and a name nothing knows is no monster type).
 function Project:type_of(id)
-    local card = self:card(id)
+    local own = math.type(id) == "integer" and self.added_rules and self.added_rules.by_id(self.added, id)
+    local card = own and self:added_card(own) or self:card(id)
     local type_ = card and card.type
     if math.type(type_) == "integer" then return type_ end
     if type_ ~= nil then return type_named(self.names, type_, self.monster_types) or -1 end
+    if own then return own.base and self:type_of(own.base) or -1 end -- its base's, as the mod has it
     local disc = self:disc(id)
     return disc and disc.type or -1
 end
@@ -1997,6 +2018,17 @@ end
 -- The card it plays as (cards.c Cards_EffectId): the mod's "effect" when its entry states one
 -- (card_effects, the one store of it), else its base card. Never -1, and the type is no part of it.
 function Project:effect_of(card)
+    if math.type(card) == "integer" and card > self.game.count then
+        local item = self.added_rules and self.added_rules.by_id(self.added, card)
+        if item then
+            local effect = item.given.effect
+            if effect ~= nil then
+                local named = math.type(effect) == "integer" and effect or self:number_of(effect)
+                if named then return named end
+            end
+            return item.base and self:effect_of(item.base) or card -- its base's, as the mod has it
+        end
+    end
     local effect = self.card_effects[card]
     if effect then return effect end
     local disc = self:disc(card)
@@ -2020,6 +2052,19 @@ end
 
 -- The ids a card's rules may be written for: itself, its base, and the card it plays as (Tables_Equip
 -- reads a rule for the equip, its base and its effect; effect_of is the mod's "effect").
+-- The card ids the equips' table goes over: the disc's, 1 to count, then the mod's own cards that have an id, in
+-- the added list's order. Made once per change (equip_touched).
+function Project:equip_all_ids()
+    if self.equip_all_ids_cache then return self.equip_all_ids_cache end
+    local out = {}
+    for id = 1, self.game.count do out[#out + 1] = id end
+    for _, item in ipairs(self:added_cards()) do
+        if item.id then out[#out + 1] = item.id end
+    end
+    self.equip_all_ids_cache = out
+    return out
+end
+
 function Project:equip_ids(equip)
     local out = {equip}
     local function add(id)
@@ -2043,14 +2088,16 @@ end
 function Project:equip_seed(out)
     local disc = self:disc_equip_table()
     local by_base = {}
-    for monster = 1, self.game.count do
+    for _, monster in ipairs(self:equip_all_ids()) do
         local base = self:base_of(monster)
         by_base[base] = by_base[base] or {}
         by_base[base][#by_base[base] + 1] = monster
     end
-    for equip = 1, self.game.count do
+    for _, equip in ipairs(self:equip_all_ids()) do
         local effect, as = self:effect_of(equip), 0
-        local plays = self:disc(effect)
+        -- The game asks the RETAIL type of the card it plays as (Cards_RetailType of Cards_EffectId): a disc
+        -- id is asked of the disc, own equip or not; only an own effect id goes by card_of_id.
+        local plays = effect > self.game.count and self:card_of_id(effect) or self:disc(effect)
         if self:type_of(equip) == self.names.equip_type and plays and plays.type == self.names.equip_type then
             as = effect
         end
@@ -2099,7 +2146,7 @@ function Project:equip_table()
         by_card[entry.card] = by_card[entry.card] or {}
         by_card[entry.card][#by_card[entry.card] + 1] = entry
     end
-    for equip = 1, self.game.count do
+    for _, equip in ipairs(self:equip_all_ids()) do
         for _, id in ipairs(self:equip_ids(equip)) do
             for _, entry in ipairs(by_card[id] or {}) do
                 entry.speaks = entry.speaks or {}
@@ -2109,7 +2156,7 @@ function Project:equip_table()
     end
     -- The types of the monsters, and the monsters of each type, once.
     local types, by_type = {}, {}
-    for monster = 1, self.game.count do
+    for _, monster in ipairs(self:equip_all_ids()) do
         local type = self:type_of(monster)
         types[monster] = type
         if type ~= nil then
@@ -2132,11 +2179,11 @@ function Project:equip_table()
             at[monster], seen[monster] = rule.allow, true
         end
         if rule.kind == "any" then
-            for monster = 1, self.game.count do say(monster) end
+            for _, monster in ipairs(self:equip_all_ids()) do say(monster) end
         elseif rule.kind == "type" then
             for _, monster in ipairs(by_type[rule.target] or {}) do say(monster) end
         else
-            if rule.target >= 1 and rule.target <= self.game.count then say(rule.target) end
+            if (rule.target >= 1 and rule.target <= self.game.count) or self:card_of_id(rule.target) then say(rule.target) end
             for _, monster in ipairs(by_base[rule.target] or {}) do
                 if monster ~= rule.target then say(monster) end
             end
@@ -2170,7 +2217,7 @@ end
 function Project:monsters_by_base()
     if self.equip_by_base then return self.equip_by_base end
     local out = {}
-    for monster = 1, self.game.count do
+    for _, monster in ipairs(self:equip_all_ids()) do
         local base = self:base_of(monster)
         out[base] = out[base] or {}
         out[base][#out[base] + 1] = monster
@@ -2228,15 +2275,27 @@ function Project:equip_rows()
     return rows
 end
 
-function Project:equip_name(id) return self:disc(id).name end
+function Project:equip_name(id) return self:card_name(id) end
+
+-- The name of an own card's base, or nil for a card that is not the mod's: a copy fits what its base fits.
+function Project:equip_base(id)
+    local item = math.type(id) == "integer" and id > self.game.count and self.added_rules and
+        self.added_rules.by_id(self.added, id)
+    if not item or not item.base then return nil end
+    return self:card_name(item.base)
+end
 
 -- The equip cards the editor works with: every card whose type in the mod is Equip (Cards_Type, not the
--- disc's), sorted.
+-- disc's), sorted, then the mod's own ones.
 function Project:equip_cards()
     if self.equip_cards_cache then return self.equip_cards_cache end
     local out = {}
     for id = 1, self.game.count do
         if self:type_of(id) == self.names.equip_type then out[#out + 1] = id end
+    end
+    -- The mod's own cards that are Equips, after the disc's, in the added list's order.
+    for _, item in ipairs(self:added_cards()) do
+        if item.id and self:type_of(item.id) == self.names.equip_type then out[#out + 1] = item.id end
     end
     self.equip_cards_cache = out
     return out
@@ -2255,8 +2314,12 @@ function Project:equip_monsters(equip)
     local kept = self.equip_monsters_cache[equip]
     if kept then return kept end
     local at, monsters = self:equip_table()[equip], {}
+    -- The disc's cards, then the mod's own ones that fit, in the added list's order.
     for monster in pairs(at or {}) do
-        if at[monster] == true then monsters[#monsters + 1] = monster end
+        if at[monster] == true and monster >= 1 and monster <= self.game.count then monsters[#monsters + 1] = monster end
+    end
+    for _, item in ipairs(self:added_cards()) do
+        if item.id and at and at[item.id] == true then monsters[#monsters + 1] = item.id end
     end
     table.sort(monsters)
     self.equip_monsters_cache[equip] = monsters
@@ -2364,19 +2427,9 @@ local function members_of(entry)
     return out
 end
 
--- Whether a list of an entry is one collect_equips writes: a list of whole numbers, each a card of the disc.
-local function is_card_list(list, count)
-    if type(list) ~= "table" then return false end
-    for key, value in pairs(list) do
-        if math.type(key) ~= "integer" or key < 1 then return false end
-        if math.type(value) ~= "integer" or value < 1 or value > count then return false end
-    end
-    return true
-end
-
 -- Whether an entry of the file is one the editor wrote, exactly: its members, duplicates included, are "card",
--- "add" and "remove" -- what editor_data.c's collect_equips builds -- its card is a whole number the disc has, and
--- each list is a list of card numbers. Anything else (a "bonus", a "setting", a type or a name in a list, a card in
+-- "add" and "remove" -- what editor_data.c's collect_equips builds -- its card is a whole number of a card there is
+-- (the disc's or the mod's own), and each list is a list of card numbers. Anything else (a "bonus", a "setting", a type or a name in a list, a card in
 -- quotes, a key written twice) is hand-written, and stays as it is.
 function Project:is_editor_equip(entry)
     if not entry.targets or entry.replace then return false end
@@ -2386,8 +2439,35 @@ function Project:is_editor_equip(entry)
         if has[key] then return false end -- a key written twice: the game reads one, the screen another
         has[key] = true
     end
-    return has.card == true and has.add == true and has.remove == true and math.type(raw.card) == "integer" and
-        is_card_list(raw.add, self.game.count) and is_card_list(raw.remove, self.game.count)
+    -- Whether a member's value is a card as the editor writes one: a disc card as a NUMBER (a name or a number in
+    -- quotes is hand-written), or one of the mod's own cards, by its id or by the text the C writes for it.
+    local function own(value)
+        local card = self:pool_card(value)
+        return card ~= nil and card > self.game.count and self:card_of_id(card) ~= nil
+    end
+    local function written(value)
+        if math.type(value) == "integer" then return value >= 1 and value <= self.game.count or own(value) end
+        return own(value)
+    end
+    local function written_list(list) return self:written_card_list(list) end
+    return has.card == true and has.add == true and has.remove == true and written(raw.card) and
+        written_list(raw.add) and written_list(raw.remove)
+end
+
+-- Whether a list of an entry is one the editor writes: a list of cards as is_editor_equip reads a value (a disc
+-- card as a number, or one of the mod's own, by its id or its text).
+function Project.written_card_list(self, list)
+    if type(list) ~= "table" then return false end
+    for key, value in pairs(list) do
+        if math.type(key) ~= "integer" or key < 1 then return false end
+        if math.type(value) == "integer" then
+            if value < 1 or (value > self.game.count and self:card_of_id(value) == nil) then return false end
+        else
+            local card = self:pool_card(value)
+            if card == nil or card <= self.game.count or self:card_of_id(card) == nil then return false end
+        end
+    end
+    return true
 end
 
 -- Whether the equip, or one of the ids it is read for (its base, its effect: Tables_Equip), is `id`: what a
@@ -2448,7 +2528,8 @@ end
 function Project:written_equip(equip)
     local at
     for _, entry in ipairs(self.equip_file) do
-        if entry.card == equip and self:is_editor_equip(entry) then at = entry.at end
+        -- The text and the id are the same card (the C writes an own card's text).
+        if self:pool_card(entry.card) == equip and self:is_editor_equip(entry) then at = entry.at end
     end
     if not at then return nil end
     -- Every later entry of the file, as the file has it: one the editor cannot show (a gate, an unknown key, a
@@ -2456,7 +2537,7 @@ function Project:written_equip(equip)
     local items = self.equip_items or {}
     for i = at + 1, #items do
         local entry = items[i]
-        local card = type(entry) == "table" and self:number_of(entry.card)
+        local card = type(entry) == "table" and self:pool_card(entry.card)
         -- A later entry of a card that is no disc card (a mod's copy) may speak for the equip too: it
         -- reads as its base or its effect, either of which may be this one (defect 4 of review 3).
         if card then
@@ -3261,15 +3342,51 @@ function Project:ritual_answer_without(card, own)
     return answer
 end
 
+-- Whether an own card of the mod's was removed since the last Save: it kept its id, but is no card any more
+-- (added_rules.by_id gives nothing for a removed one, so type_of gives -1).
+function Project:equip_removed_own(id)
+    if math.type(id) ~= "integer" or id <= self.game.count then return false end
+    for _, item in ipairs(self.added or {}) do
+        if item.removed and item.id == id then return true end
+    end
+    return false
+end
+
+-- The place of the editor's own entry of the equip in the file, read from the file's items as they are: the one
+-- written_equip cannot find any more once the card is removed (the entry names it by text, and pool_card gives no
+-- removed card). The removed item of that id is taken from the added list, its text from it, and the entry is one
+-- whose "card" is that text (or the id) and whose shape is the editor's own: exactly "card", "add" and "remove",
+-- the two lists as is_editor_equip reads them.
+function Project:own_equip_at(equip)
+    local text
+    for _, item in ipairs(self.added or {}) do
+        if item.removed and item.id == equip then text = self.added_rules.text(item, self:mod_id()) end
+    end
+    for at, raw in ipairs(type(self.equip_items) == "table" and self.equip_items or {}) do
+        if type(raw) == "table" and (raw.card == equip or (text ~= nil and raw.card == text)) then
+            local has, ok = {}, true
+            for _, key in ipairs(members_of(raw)) do
+                if (key ~= "card" and key ~= "add" and key ~= "remove") or has[key] then ok = false end
+                has[key] = true
+            end
+            if ok and has.card and has.add and has.remove and self:written_card_list(raw.add) and
+               self:written_card_list(raw.remove) then return at end
+        end
+    end
+end
+
 -- The equips the screen touched, in the order Save writes them: an equip after every edited card it reads as
 -- (its own ids: itself, its base, the card it plays as -- Tables_Equip reads a rule for all of them), so that its
 -- entry is the later one and wins for it. A card that is no Equip any more is left out (its pending change is
--- kept, not written, equip_saved). Ties (a cycle: cards that read as each other) go by id, and the ids are
--- sorted first, so the order is the same every time (no pairs() order).
+-- kept, not written, equip_saved) -- but an own card removed since the last Save is kept, its entry emptied.
+-- Ties (a cycle: cards that read as each other) go by id, and the ids are sorted first, so the order is the same
+-- every time (no pairs() order).
 function Project:equip_order()
     local touched = {}
     for _, edit in ipairs(self.equip_screen) do
-        if self:type_of(edit.card) == self.names.equip_type then touched[edit.card] = true end
+        -- An own card removed since the last Save is no Equip any more (type_of -1), but its entry in the file
+        -- must still be emptied: it is touched too.
+        if self:type_of(edit.card) == self.names.equip_type or self:equip_removed_own(edit.card) then touched[edit.card] = true end
     end
     local equips = {}
     for equip in pairs(touched) do equips[#equips + 1] = equip end
@@ -3338,7 +3455,7 @@ function Project:equip_screen_pairs(equip)
                 if allow == nil then allow = self:disc_equips(equip, target.value) end
                 resolved.targets[#resolved.targets + 1] = {kind = target.kind, value = target.value, allow = allow}
             end
-            for monster = 1, self.game.count do
+            for _, monster in ipairs(self:equip_all_ids()) do
                 local said = entry_answer(resolved, monster, self:type_of(monster), self:base_of(monster))
                 if said ~= nil then out[monster] = said end
             end
@@ -3359,7 +3476,8 @@ function Project:equip_entries(order)
     -- entry is computed against the list as Save will write it, not with a later card's old entry still in it.
     local rewritten = {}
     for _, equip in ipairs(order) do
-        local own = self:written_equip(equip)
+        -- A removed own card's entry is the file's too: found by text (own_equip_at), as written_equip cannot.
+        local own = self:written_equip(equip) or (self:equip_removed_own(equip) and self:own_equip_at(equip)) or nil
         if own then rewritten[own] = true end
     end
     -- The file's entries Save keeps: all but the old own entries of the rewritten cards.
@@ -3370,9 +3488,11 @@ function Project:equip_entries(order)
     local projected = self:read_equip_list(replaced_list)
     for _, equip in ipairs(order) do
         -- A card the mod no longer makes an Equip (a type changed on the Cards tab) has no rule the game
-        -- reads: nothing of it is written. Its change is kept for a type given back.
-        if self:type_of(equip) == self.names.equip_type then
-            local own = self:written_equip(equip)
+        -- reads: nothing of it is written. Its change is kept for a type given back -- but an own card removed
+        -- since the last Save still has its entry in the file, which is emptied (add {}, remove {}), once.
+        local removed_own = self:equip_removed_own(equip)
+        if self:type_of(equip) == self.names.equip_type or removed_own then
+            local own = self:written_equip(equip) or (removed_own and self:own_equip_at(equip)) or nil
             local old = own and self:equip_at(own) or nil
             local merged, keys = {}, {}
             if old then
@@ -3539,11 +3659,16 @@ end
 -- The entries Save wrote are the file's now: the file it wrote is the projected list (equip_projected), read
 -- again with read_equips, and the screen cleared, so that the project equals one opened on the saved mod.
 -- A change Save could not write (a card that is no Equip now) is still the screen's: it stays, and only it.
-function Project:equip_saved()
-    local projected = self:equip_projected()
+-- `projected` is the list this Save wrote (given by Project:save, read before the added cards were dropped):
+-- without one, the projected list is worked out now.
+function Project:equip_saved(projected)
+    if projected == nil then projected = self:equip_projected() end
     local pending = {}
     for _, edit in ipairs(self.equip_screen) do
-        if self:type_of(edit.card) ~= self.names.equip_type then pending[#pending + 1] = edit end
+        -- An own id that is no card of the mod any more (a removed card: its id is never used again) is dropped;
+        -- a disc card, or an own card still there, that is no Equip now stays pending.
+        local gone = edit.card > self.game.count and self:card_of_id(edit.card) == nil
+        if not gone and self:type_of(edit.card) ~= self.names.equip_type then pending[#pending + 1] = edit end
     end
     self.equip_screen = pending
     for _, equip in ipairs(self:bonus_cards()) do self.bonus_edits[equip] = nil end
@@ -4470,13 +4595,17 @@ end
 -- A new added card, a copy of disc card `base` with `name`; it is changed at once.
 function Project:new_card(base, name)
     if not self.added_rules then return nil end
-    return self.added_rules.new(self.added, base, name)
+    local item = self.added_rules.new(self.added, base, name)
+    self:equip_touched()
+    return item
 end
 
 -- A field of an added card set, nil to take it out: true when it was.
 function Project:set_added(item, field, value)
     if not self.added_rules then return false end
-    return self.added_rules.set(item, field, value)
+    local done = self.added_rules.set(item, field, value)
+    if done and (field == "type" or field == "effect") then self:equip_touched() end
+    return done
 end
 
 -- An added card taken out: true when it was. A card the pools or the manifest still name is not.
@@ -4487,7 +4616,9 @@ function Project:remove_added(item)
         local more = #uses > 1 and string.format(" (+%d more)", #uses - 1) or ""
         return false, "Still in " .. uses[1] .. more
     end
-    return self.added_rules.remove(self.added, item)
+    local done = self.added_rules.remove(self.added, item)
+    if done then self:equip_touched() end
+    return done
 end
 
 -- Where a card of the mod's is used: the pools and fixed decks that have it, then the mod's own entries ("cards") that
@@ -4563,6 +4694,57 @@ function Project:card_uses(item)
             out[#out + 1] = "a fusion that makes it"
         end
     end
+    -- The equips the FILE names after a Save of the present state: the entries equip_projected gives (the file's
+    -- own entries Save leaves, and the editor's), walked as they are -- a card as an id or as its text -- with no
+    -- pair table asked: an own id in "add" or "remove", or as "card", is a use, whether it fits now or not.
+    local paired = {}
+    local function pair_use(text)
+        if not paired[text] then
+            paired[text] = true
+            out[#out + 1] = text
+        end
+    end
+    -- Whether a value of an entry (an id, or a text) names the card.
+    local function names_card(value)
+        if item.id ~= nil then
+            return (math.type(value) == "integer" and value or self:pool_card(value)) == item.id
+        end
+        return names(value) or names_any(value)
+    end
+    local function mod_targets(card, targets)
+        for _, target in ipairs(targets or {}) do
+            -- A pair the mod added or removed names the card too: either is a use (a remove is as much one).
+            if target.kind == "card" then
+                if item.id ~= nil and target.value == item.id then
+                    pair_use("the equip " .. self:equip_name(card))
+                elseif card == item.id then
+                    pair_use("an equip of " .. self:card_name(target.value))
+                end
+            end
+        end
+    end
+    local projected = self:equip_projected()
+    if not projected then projected = self.equip_items or {} end
+    for _, raw in ipairs(projected) do
+        if type(raw) == "table" then
+            local card = math.type(raw.card) == "integer" and raw.card or self:pool_card(raw.card)
+            local targets = {}
+            for _, key in ipairs({"add", "remove"}) do
+                for _, value in ipairs(type(raw[key]) == "table" and raw[key] or {}) do targets[#targets + 1] = value end
+            end
+            if card then
+                if names_card(card) then
+                    for _, value in ipairs(targets) do
+                        local target = math.type(value) == "integer" and value or self:pool_card(value)
+                        if target then pair_use("an equip of " .. self:card_name(target)) end
+                    end
+                end
+                for _, value in ipairs(targets) do
+                    if names_card(value) then pair_use("the equip " .. self:equip_name(card)) end
+                end
+            end
+        end
+    end
     local members = {}
     for _, name in ipairs(Project.MEMBERS) do members[name] = true end
     for _, name in ipairs(Project.MEMBERS) do
@@ -4570,7 +4752,9 @@ function Project:card_uses(item)
     end
     for _, member in ipairs(self:members_in_order(manifest)) do
         local name, value = member[1], member[2]
-        if name ~= "cards" and name ~= "drops" and name ~= "decks" and name ~= "fusions" and not members[name] then
+        -- The equips of an item with an id are the ones above, not the manifest's.
+        if name ~= "cards" and name ~= "drops" and name ~= "decks" and name ~= "fusions" and not members[name] and
+           not (name == "equips" and item.id ~= nil) then
             if walk(value, {}, false) then out[#out + 1] = string.format("mod.json's \"%s\"", tostring(name)) end
         elseif prefix and (name == "drops" or name == "decks" or name == "fusions") then
             if walk(value, {}, false) then out[#out + 1] = string.format("mod.json's \"%s\"", name) end
@@ -4638,7 +4822,12 @@ function Project:save(write)
                         self:duelist_value(), next(about) ~= nil and about or nil, passwords,
                         next(self.member_edits) ~= nil and self.member_edits or nil, added, own)
     if not ok then return nil, why end
-    if self.added_rules then self.added_rules.saved(self.added) end
+    -- What this Save wrote, read before the added cards are dropped (a removed card's emptying edit is in it).
+    local projected = self:equip_projected()
+    if self.added_rules then
+        self.added_rules.saved(self.added)
+        self:equip_touched() -- a removed card dropped: the equips' tables are made anew
+    end
     for _, key in ipairs(INFO) do
         if self.is_new and key == "version" then self.info.version = "1.0" end
         if about[key] then self.info[key] = about[key] ~= "" and about[key] or nil end
@@ -4650,7 +4839,7 @@ function Project:save(write)
     self:pools_saved(drops)
     self:password_saved(passwords)
     self:fusion_saved(fusions)
-    self:equip_saved()
+    self:equip_saved(projected)
     self:ritual_saved(rituals)
     self:duelist_saved()
     return true

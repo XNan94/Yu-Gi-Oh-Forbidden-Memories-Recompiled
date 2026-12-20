@@ -3343,4 +3343,6 @@ duelists_tests()
 if duelist_random_path then dofile(duelist_random_path)(Project, Names) end
 print("editor project: ok")
 -- The random comparison, in this same run (dofile: same folder). It finds its file by this one's.
-if random_path then dofile(random_path)(Project, Names) end
+if random_path then
+    dofile(random_path)(Project, Names, dofile((project_path:gsub("project%.lua$", "")) .. "added_cards.lua"))
+end

@@ -3853,6 +3853,155 @@ local function naming_tests()
         ui.unit, ui.touch = 1, 0
     end)
 
+    check("54a. Equips: the own monster is found by the picker and added to an equip, saved with its name", function()
+        open_own()
+        press("Equips")
+        press("004  Card 4")
+        press("Add a monster")
+        assert(has("+  Ding"), "the own monster is listed with nothing typed")
+        press("A name or number")
+        type("din")
+        assert(has("+  Ding"), "part of its name finds it")
+        press("+  Ding")
+        press("Save")
+        local entries = saved[#saved].equips
+        assert(entries and #entries == 1 and entries[1].card == 4, "one entry of the equip")
+        assert(entries[1].add and #entries[1].add == 1 and entries[1].add[1] == 723, "the own monster added")
+        local own = saved[#saved].own
+        assert(own and own[723] == "mod:ding:1", "the own card named by Save's last argument")
+    end)
+
+    check("54b. an own Equip stands after the disc's with its hint, and its entry's card is its id", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 4, id = "wand", name = "Wand"}}}}})
+        press("Old")
+        press("Equips")
+        local wand, disc = has("+  Wand"), has("004  Card 4")
+        assert(wand, "the own equip is listed")
+        assert(disc and disc.middle < wand.middle, "after the disc's equips")
+        press("004  Card 4")
+        assert(not starts("It also fits what"), "no hint for a disc equip")
+        press("+  Wand")
+        assert(starts("It also fits what"), "the own equip's hint: " .. tostring((starts("It also"))))
+        press("Add a monster")
+        press("A name or number")
+        type("card 6")
+        press("006  Card 6")
+        press("Save")
+        local entries = saved[#saved].equips
+        assert(entries and #entries == 1 and entries[1].card == 724, "the entry's card is its id")
+    end)
+
+    check("54c. a file's equip with the own monster: a fit, taken out and saved, and the card free after", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   equips = {{card = 4, add = {"mod:ding:1"}, remove = {}}}}}})
+        press("Old")
+        press("Equips")
+        press("004  Card 4")
+        assert(has("+  Ding"), "the file's pair is a fit")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(starts("Still in the equip"), "refused first: " .. tostring((starts("Still"))))
+        press("Equips")
+        press("004  Card 4")
+        press("+  Ding")
+        press("Take it out")
+        assert(not has("+  Ding"), "taken out")
+        press("Save")
+        local entries = saved[#saved].equips or {}
+        assert(#entries == 1 and entries[1].card == 4, "one edit for card 4: " .. #entries)
+        assert(entries[1].own_at == 1, "the file's own entry: " .. tostring(entries[1].own_at))
+        for _, value in ipairs(entries[1].add or {}) do assert(value ~= 723, "not in add") end
+        for _, value in ipairs(entries[1].remove or {}) do assert(value ~= 723, "nor in remove") end
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not starts("Still in the equip"), "allowed after: " .. tostring((starts("Still"))))
+    end)
+
+    check("54e. a hand-written equip still names the card: the edit takes it out, and the card stays held", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   equips = {{card = 4, add = {"mod:ding:1"}}}}}})
+        press("Old")
+        press("Equips")
+        press("004  Card 4")
+        assert(has("+  Ding"), "the file's pair is a fit")
+        press("+  Ding")
+        press("Take it out")
+        assert(not has("+  Ding"), "taken out")
+        press("Save")
+        local entries = saved[#saved].equips or {}
+        assert(#entries == 1 and entries[1].card == 4, "one edit for card 4: " .. #entries)
+        assert(entries[1].own_at == 0, "no own entry: " .. tostring(entries[1].own_at))
+        assert(#(entries[1].remove or {}) == 1 and entries[1].remove[1] == 723, "723 removed")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(starts("Still in the equip"), "still refused: " .. tostring((starts("Still"))))
+    end)
+
+    check("54f. an own Equip's pair and the card taken out in one Save: the card is in the last argument, nothing left unsaved", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 4, id = "wand", name = "Wand"}},
+                                   equips = {{card = "mod:wand:1", add = {1}, remove = {}}}}}})
+        press("Old")
+        press("Equips")
+        press("+  Wand")
+        assert(has("001  Card 1"), "the own entry's pair is a fit")
+        press("001  Card 1")
+        press("Take it out")
+        assert(not has("001  Card 1"), "the pair is taken out")
+        press("Cards")
+        press("+  Wand")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(starts("Still in an equip of"), "still named by the pair's rule: " .. tostring((starts("Still"))))
+        -- The pair put back as on the disc: the rule is deleted, and the card goes.
+        press("Equips")
+        press("+  Wand")
+        press("Add a monster")
+        press("001  Card 1")
+        press("Cards")
+        press("+  Wand")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Wand"), "nothing names it any more: it goes")
+        press("Save")
+        assert(#saved == 1, "Save happens")
+        local id = 724
+        local s = saved[1]
+        for _, entry in ipairs(s.equips or {}) do
+            local names = entry.card == id
+            for _, value in ipairs(entry.add or {}) do names = names or value == id end
+            for _, value in ipairs(entry.remove or {}) do names = names or value == id end
+            if names then
+                assert(s.own and s.own[id] == "mod:wand:1",
+                       "an edit naming it has it in the last argument: " .. tostring((s.own and s.own[id])))
+            end
+        end
+        assert(not project_unsaved(), "nothing is left unsaved")
+        press("Save")
+        assert(#saved == 1, "a second Save writes nothing")
+    end)
+
+    check("54d. a file's equip naming another mod's card is left alone: Save has no equips", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   equips = {{card = 4, add = {"other:card:1"}}}}}})
+        press("Old")
+        press("Equips")
+        press("Save")
+        assert(#saved == 0, "nothing changed: the equips are left as they are")
+    end)
+
     check("53e. the Fusions picker's row of the longest own name fits at 640x480 and 1600x720 with touch 90", function()
         -- The longest name a card can have (the name field's 40), in the picker's row and in a table row with it.
         local long = string.rep("W", 40)
