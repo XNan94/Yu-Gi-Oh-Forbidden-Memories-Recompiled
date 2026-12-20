@@ -219,6 +219,35 @@ static void add_entry(JsonText *out, const Entry *entry, JsonDocument *const *do
     add_others(out, &first, entry->value);
     JsonText_Add(out, "}");
 }
+
+/* A copy with no "id" of its own is known to a save by its place in the array ("entry-<index>",
+ * cards.c). When the merge moves it, the old place is written as its "id", so the player keeps the
+ * card in the chest and the deck. */
+static void add_entry_kept(JsonText *out, const Entry *entry, int old, int place, JsonDocument *const *docs)
+{
+    const JsonValue *member;
+    char key[32];
+    int first = 1, stamped = 0;
+    if (old == place || Json_TypeOf(entry->value) != JSON_OBJECT || Json_Member(entry->value, "replace") ||
+        *Json_String(Json_Member(entry->value, "id"), "")) {
+        add_entry(out, entry, docs);
+        return;
+    }
+    snprintf(key, sizeof key, "entry-%d", old);
+    JsonText_Add(out, "{");
+    for (member = Json_At(entry->value, 0); member; member = Json_Next(member)) {
+        const char *name = Json_Name(member);
+        /* Only an "id" that is empty or no text goes: the old place takes its place. */
+        if (name && strcmp(name, "id") == 0 && (Json_TypeOf(member) != JSON_STRING || !*Json_String(member, "")))
+            continue;
+        add_member(out, &first, name, member);
+        if (stamped) continue;
+        add_string_member(out, &first, "id", key);
+        stamped = 1;
+    }
+    if (!stamped) add_string_member(out, &first, "id", key);
+    JsonText_Add(out, "}");
+}
 /* One thing written in the merged "cards": an old entry, or a changed card that had none. */
 typedef struct Item { int old; int card; long replace; } Item;
 
@@ -239,7 +268,7 @@ static void add_cards(JsonText *out, const Item *items, int item_count, const En
     for (i = 0; i < item_count; i++) {
         if (!first) JsonText_Add(out, ", ");
         first = 0;
-        if (items[i].old >= 0) add_entry(out, &entries[items[i].old], docs);
+        if (items[i].old >= 0) add_entry_kept(out, &entries[items[i].old], items[i].old, i, docs);
         else add_new_entry(out, items[i].card, project, docs);
     }
     JsonText_Add(out, "]");

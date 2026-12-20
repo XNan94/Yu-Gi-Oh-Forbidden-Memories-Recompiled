@@ -593,6 +593,42 @@ int main(void)
           "{\n"
           "    \"cards\": [{\"replace\": 1, \"finish\": \"n1\"}, {\"replace\": 1, \"name\": \"new\", \"title\": \"z\"}]\n"
           "}\n");
+    /* A copy with no "id" is known to a save by its place in the array (cards.c): a moved one keeps its
+     * old place as its "id", after its first member. */
+    {
+        static const ModProjectCard four[] = { { 4, "{\"name\": \"N\", \"attack\": 5}" } };
+        check("a moved copy keeps its old place",
+              "{\"cards\": [{\"copy\": 4, \"name\": \"A\", \"attack\": 100, \"art\": \"a.png\"}, "
+              "{\"copy\": 300, \"outline_color\": 1}]}", four, 1, NULL,
+              "{\n"
+              "    \"cards\": [\n"
+              "        {\"replace\": 4, \"name\": \"N\", \"attack\": 5},\n"
+              "        {\"copy\": 4, \"id\": \"entry-0\", \"name\": \"A\", \"attack\": 100, \"art\": \"a.png\"},\n"
+              "        {\"copy\": 300, \"id\": \"entry-1\", \"outline_color\": 1}\n"
+              "    ]\n"
+              "}\n");
+    }
+    {
+        static const ModProjectCard bare[] = { { 1, "{}" } };
+        check("an entry dropped before a copy: the copy keeps its old place",
+              "{\"cards\": [{\"replace\": 1, \"notes\": \"n\"}, {\"copy\": 5, \"name\": \"B\"}]}", bare, 1, NULL,
+              "{\n    \"cards\": [{\"copy\": 5, \"id\": \"entry-1\", \"name\": \"B\"}]\n}\n");
+        check("a copy with an id of its own is written as it was",
+              "{\"cards\": [{\"copy\": 6, \"id\": \"mine\", \"name\": \"C\"}]}", one, 1, NULL,
+              "{\n    \"cards\": [{\"replace\": 1, \"name\": \"new\"}, "
+              "{\"copy\": 6, \"id\": \"mine\", \"name\": \"C\"}]\n}\n");
+        check("a copy in its place gets no id", "{\"cards\": [{\"copy\": 7, \"name\": \"D\"}]}", NULL, 0, NULL,
+              "{\n    \"cards\": [{\"copy\": 7, \"name\": \"D\"}]\n}\n");
+        check("an empty or no-text id gives way to the old place",
+              "{\"cards\": [{\"replace\": 1, \"notes\": \"n\"}, {\"copy\": 8, \"id\": \"\", \"name\": \"E\"}, "
+              "{\"copy\": 9, \"id\": 5, \"x\": 1}]}", bare, 1, NULL,
+              "{\n    \"cards\": [{\"copy\": 8, \"id\": \"entry-1\", \"name\": \"E\"}, "
+              "{\"copy\": 9, \"id\": \"entry-2\", \"x\": 1}]\n}\n");
+        check("an entry that is no object counts as a place",
+              "{\"cards\": [7, {\"copy\": 10, \"name\": \"F\"}]}", one, 1, NULL,
+              "{\n    \"cards\": [{\"replace\": 1, \"name\": \"new\"}, 7, "
+              "{\"copy\": 10, \"id\": \"entry-1\", \"name\": \"F\"}]\n}\n");
+    }
     /* The game takes a card's picture from its last entry that is more than notes (cards.c): the fields go there. */
     check("an entry of notes after the card's", "{\"cards\": [{\"replace\": 1, \"title\": \"z\"}, "
           "{\"replace\": 1, \"notes\": \"n\"}]}", one, 1, NULL,
@@ -713,9 +749,14 @@ int main(void)
           "}\n");
     check("insert card 5", "{\"cards\": [{\"replace\": 3, \"x\": 1}, {\"copy\": 4}, {\"replace\": 9, \"y\": 2}]}",
           five, 1, NULL,
+          /* The copy keeps its place in the save: its old place is written as its "id". */
           "{\n"
-          "    \"cards\": [{\"replace\": 3, \"x\": 1}, {\"replace\": 5, \"name\": \"five\"}, {\"copy\": 4}, "
-          "{\"replace\": 9, \"y\": 2}]\n"
+          "    \"cards\": [\n"
+          "        {\"replace\": 3, \"x\": 1},\n"
+          "        {\"replace\": 5, \"name\": \"five\"},\n"
+          "        {\"copy\": 4, \"id\": \"entry-1\"},\n"
+          "        {\"replace\": 9, \"y\": 2}\n"
+          "    ]\n"
           "}\n");
     check("no cards member", "{\"id\": \"m\", \"name\": \"M\"}", five, 1, "New",
           "{\n"
