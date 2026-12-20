@@ -338,7 +338,7 @@ int main(void)
             assert(!PictureImport_CopyFile(WORK "/refused/mod", bad[i], WORK "/new/source.png", relative,
                                            sizeof(relative), why, sizeof(why)));
             assert(relative[0] == '\0' && !strcmp(why, "the picture could not be copied"));
-            assert(!folder_exists(WORK "/refused/mod") && !file_exists(WORK "/refused/mod/images"));
+            assert(!folder_exists(WORK "/refused/mod") && !folder_exists(WORK "/refused/mod/images"));
         }
         memset(too_long, 'k', PICTURE_STEM_MAX + 1); /* 91 letters */
         too_long[PICTURE_STEM_MAX + 1] = '\0';
@@ -351,7 +351,7 @@ int main(void)
 
     /* A stem of exactly PICTURE_STEM_MAX letters is taken, the name as long as it is. */
     {
-        char stem[PICTURE_STEM_MAX + 1], want[256];
+        char stem[PICTURE_STEM_MAX + 1], want[256], picture[sizeof(WORK "/long/") + sizeof(want)];
         memset(stem, 'k', PICTURE_STEM_MAX);
         stem[PICTURE_STEM_MAX] = '\0';
         fresh(WORK "/long");
@@ -359,7 +359,8 @@ int main(void)
         assert(PictureImport_CopyFile(WORK "/long", stem, WORK "/long/source.png", relative, sizeof(relative), why,
                                       sizeof(why)));
         snprintf(want, sizeof(want), "images/%s-1.png", stem);
-        assert(!strcmp(relative, want) && file_exists(WORK "/long/images"));
+        snprintf(picture, sizeof(picture), WORK "/long/%s", want);
+        assert(!strcmp(relative, want) && file_exists(picture));
         remove_tree(WORK "/long");
     }
 
