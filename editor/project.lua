@@ -1498,7 +1498,12 @@ function Project:fusion_edits()
         if not self:disc_result(e.a, e.b) then
             if e.gone then
                 if named[k] and not e.all then out[#out + 1] = {with = {e.a, e.b}} end
-            elseif e.result ~= nil and not written(k, e.result) then
+            elseif e.result == nil then
+                -- Taken out: a result the file gives (or may, unread) is written as a null.
+                if (named[k] and file_result[k] ~= nil) or self.fusion_unread[k] then
+                    out[#out + 1] = {with = {e.a, e.b}}
+                end
+            elseif not written(k, e.result) then
                 out[#out + 1] = {with = {e.a, e.b}, result = e.result}
             end
         end
