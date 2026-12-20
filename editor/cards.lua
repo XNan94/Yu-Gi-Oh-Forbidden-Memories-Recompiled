@@ -59,6 +59,12 @@ return function(app)
             rows[#rows + 1] = id
         end
         for i, id in ipairs(rows) do if id == chosen then row = i end end
+        -- Another row shown (another number, an item for a number or the other way round, or none): what was open is
+        -- shut. The same row shown keeps its pane.
+        if rows[row] ~= chosen then
+            choosing, typed = nil, {}
+            effects.shut()
+        end
         if not chosen and search == "" then
             for i, id in ipairs(rows) do
                 if not is_added(id) then
@@ -100,8 +106,29 @@ return function(app)
     -- The chooser's answer, for the picture asked for: it may be of another card than the one shown by now.
     function screen.picture(e)
         if not app.project then return end
-        local part, project = asked.part, asked.project
+        local part, project, item = asked.part, asked.project, asked.item
         asked = {}
+        if item then -- for an added card: the answer is its, whatever card e names
+            local still = false
+            for _, each in ipairs(app.project:added_cards()) do if each == item then still = true end end
+            if not still then -- taken out meanwhile: the file is dropped, nothing is set
+                if e.path then
+                    ui.folder(project and project.folder or app.project.folder)
+                    ui.drop_picture(e.path)
+                    ui.folder()
+                end
+                return
+            end
+            if project and project ~= app.project then return end
+            if e.path then
+                app.copies[#app.copies + 1] = {path = e.path}
+                ui.folder()
+                ui.folder(app.project.folder)
+                app.project:set_added(item, part, e.path)
+                app.message = ""
+            elseif e.why then app.message = e.why end
+            return
+        end
         if project and project ~= app.project then -- of a mod that was left: not this one's, and not to stay there
             if e.path then
                 ui.folder(project.folder)
@@ -257,10 +284,14 @@ return function(app)
                     w:label(at, y, g.tag, "Notes", app.colors.muted)
                     w:button("write_notes", at + g.tag, y, g.half - g.tag, notes ~= "" and notes or "None")
                 end)
-                line({}, function(y)
-                    local half = (width - g.gap) // 2
-                    w:button("drops", x, y, half, "Can be won: " .. (card.drops and "yes" or "no"))
-                    w:button("opponents", x + half + g.gap, y, half, "Opponents: " .. (card.opponents and "yes" or "no"))
+                line({}, function(y) -- three buttons sharing it evenly, so that no line is added
+                    local each = (width - 2 * g.gap) // 3
+                    local art = row.given.art ~= nil or row.given.thumbnail ~= nil
+                    w:button("drops", x, y, each, "Can be won: " .. (card.drops and "yes" or "no"))
+                    w:button("opponents", x + each + g.gap, y, each,
+                             "Opponents: " .. (card.opponents and "yes" or "no"))
+                    w:button("picture", x + 2 * (each + g.gap), y, each,
+                             art and "Picture: the mod's" or "Picture: its base's")
                 end)
                 return
             end
@@ -315,10 +346,25 @@ return function(app)
         return why or not ok and said or nil
     end
 
+    -- An added card's pictures: its given ones; else what its base shows, as the mod has it or the disc's.
+    local function added_art(item)
+        local given, base = item.given, item.base
+        local base_art = base and app.project:art(base) or {}
+        -- "art" serves both, as Project:art does for a disc's card: a thumbnail alone leaves the big one the base's.
+        local big, small = given.art or base_art.big, given.thumbnail or given.art or base_art.small
+        local own = given.art ~= nil or given.thumbnail ~= nil
+        return {big = big, small = small, big_see_through = given.art_transparent or false,
+                small_see_through = given.art_transparent or false, own = own}
+    end
+
     -- The card's two pictures as the game makes them: the big one at the left; beside it a block for each, with what it is
-    -- for over its file, and its button; then the buttons of both, and why one could not be read.
-    local function draw_art(x, y, width, height, id, card)
-        local u, art = ui.unit, app.project:art(id)
+    -- for over its file, and its button; then the buttons of both, and why one could not be read. A row is a disc card's
+    -- number or an added item.
+    local function draw_art(x, y, width, height, row, card)
+        local u = ui.unit
+        local item = is_added(row) and row or nil
+        local art = item and added_art(item) or app.project:art(row)
+        local id = item and item.base or row -- the disc's picture is the base's
         local gap, line, pad = 8 * u, 20 * u, 24 * u
         local done, choose = ui.text_width("Done") + pad, ui.text_width("Choose...") + pad
         ui.folder(app.project.folder)
@@ -341,18 +387,21 @@ return function(app)
         local function say(left, at, room, text, color)
             w:label(left, at + (line - w.row) // 2, math.max(room, 1), text, color)
         end
+        local no_file = item and "Its base's" or "The disc's own"
         local function words(left, at, title, file)
             at = at + (block - 2 * line) // 2
             say(left, at, edge - gap - left, title, app.colors.muted)
-            say(left, at + line, edge - gap - left, file or "The disc's own")
+            say(left, at + line, edge - gap - left, file or no_file)
         end
-        words(side, top, "Battle and Library", art.big)
+        local shown = item and not art.own -- what is shown is its base's: the words say so, not its path
+        words(side, top, "Battle and Library", not shown and art.big or nil)
         w:button("art_choose", edge, top + (block - w.row) // 2, choose, "Choose...")
-        words(side + small_w + gap, second, "Hand and field", art.small)
+        words(side + small_w + gap, second, "Hand and field", not shown and art.small or nil)
         w:button("thumbnail_choose", edge, second + (block - w.row) // 2, choose, "Choose...")
         local none, clear = not (art.big or art.small), art.big_see_through or art.small_see_through
-        local buttons = {{"art_none", "The disc's again", none}, {"art_clear", "See-through: " .. (clear and "yes" or "no"), none}}
-        if art.small and art.small ~= art.big and art.big then buttons[3] = {"thumbnail_none", "Small as big"} end
+        local buttons = {{"art_none", item and "Its base's again" or "The disc's again", none},
+                         {"art_clear", "See-through: " .. (clear and "yes" or "no"), none}}
+        if not item and art.small and art.small ~= art.big and art.big then buttons[3] = {"thumbnail_none", "Small as big"} end
         -- Each as wide as its words and an even share of what is left.
         local left, at = width - (#buttons - 1) * gap, x
         for _, button in ipairs(buttons) do left = left - ui.text_width(button[2]) - pad end
@@ -508,7 +557,7 @@ return function(app)
             draw_text(x, top, width - x - gap, height - top - gap, height, card)
         elseif choosing == "notes" then
             draw_notes(x, top, width - x - gap, height - top - gap, height, row_id)
-        elseif choosing == "picture" and not is_added(row_id) then
+        elseif choosing == "picture" then
             draw_art(x, top, width - x - gap, height - top - gap, row_id, card)
         elseif choosing == "more" then
             draw_more(x, top, width - x - gap, row_id, card)
@@ -552,29 +601,35 @@ return function(app)
             choosing = "notes"
             w:focus("notes")
         elseif key == "picture" then
-            if id then
+            if id or (added and not row_id.locked) then
                 choosing = "picture"
                 ui.folder() -- the PNGs are read again: one may have been painted over since
             end
         elseif key == "picture_done" then
             choosing, typed = "more", {}
         elseif key == "art_choose" or key == "thumbnail_choose" then
-            -- The chooser's answer comes later, as an event: the card and the part are kept until then.
+            -- The chooser's answer comes later, as an event: the card (or the item) and the part are kept until then.
             -- A second press while one is open is refused, and the first is still awaited.
-            if id then
-                local ok, why = ui.choose_picture(id)
-                if ok then asked = {project = app.project, part = key == "art_choose" and "art" or "thumbnail"}
-                else app.message = why end
-            end
+            local ok, why
+            if added then ok, why = ui.choose_picture(row_id.key) else ok, why = ui.choose_picture(id) end
+            if ok then asked = {project = app.project, item = added and row_id or nil,
+                                part = key == "art_choose" and "art" or "thumbnail"}
+            else app.message = why end
         elseif key == "art_none" then
-            if id then
+            if added then
+                set_of(row_id, "art", nil)
+                set_of(row_id, "thumbnail", nil)
+                set_of(row_id, "art_transparent", nil)
+            elseif id then
                 app.project:set_art(id, "art", nil)
                 app.project:set_art(id, "thumbnail", nil)
             end
         elseif key == "thumbnail_none" then
-            if id then app.project:set_art(id, "thumbnail", nil) end
+            if added then set_of(row_id, "thumbnail", nil) else app.project:set_art(id, "thumbnail", nil) end
         elseif key == "art_clear" then
-            if id then
+            if added then
+                set_of(row_id, "art_transparent", not (row_id.given.art_transparent == true))
+            elseif id then
                 local art = app.project:art(id)
                 app.project:set_art_transparent(id, not (art.big_see_through or art.small_see_through))
             end

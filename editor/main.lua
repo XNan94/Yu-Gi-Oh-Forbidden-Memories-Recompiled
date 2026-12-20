@@ -98,6 +98,11 @@ function app.save()
             if pictures.art then named[pictures.art] = true end
             if pictures.thumbnail then named[pictures.thumbnail] = true end
         end
+        -- The added cards' too: their given pictures are the mod's files.
+        for _, item in ipairs(app.project:added_cards()) do
+            if item.given.art then named[item.given.art] = true end
+            if item.given.thumbnail then named[item.given.thumbnail] = true end
+        end
         settle_copies(named)
     end
     if saved and incomplete then

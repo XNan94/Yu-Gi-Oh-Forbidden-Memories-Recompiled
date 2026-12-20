@@ -2644,6 +2644,142 @@ local function added_tests()
         assert(has("As on the disc"), "the disc card's reset")
         assert(not has("As its base"), "not the added card's")
     end)
+
+    -- The nth text `text`, pressed: two buttons may share a word (Choose...).
+    local function press_at(n, text)
+        local count, found = 0, nil
+        for _, t in ipairs(texts) do
+            if t.text == text then
+                count = count + 1
+                if count == n then found = t end
+            end
+        end
+        assert(found, "no " .. n .. "th text to press: " .. tostring(text))
+        event({type = "down", x = found.x, y = found.middle, button = 1})
+        event({type = "up", x = found.x, y = found.middle, button = 1})
+        show()
+    end
+
+    check("51k. a search that shows another row shuts the open pane", function()
+        open_own({copy = 7, id = "ding", name = "Ding"})
+        local search_now = ""
+        local function set_search(text)
+            press(search_now == "" and "Search a name or number" or search_now)
+            clear()
+            search_now = text
+            if text ~= "" then type(text) end
+        end
+        -- A disc card's Picture page open, and a search only the added card matches.
+        press("001  Card 1")
+        press("Effects, frame, text")
+        press("The disc's")
+        assert(has("Battle and Library"), "the disc card's picture page is open")
+        set_search("din")
+        assert(has("As its base"), "the added card's first page is shown")
+        assert(not has("Battle and Library"), "the pane is shut")
+        -- The same with the type's list open.
+        set_search("")
+        press("001  Card 1")
+        press(after("Type")) -- the type's own button, as check 4 presses it
+        assert(has("Cancel"), "the type's list is open")
+        set_search("din")
+        assert(has("As its base"), "the added card's first page is shown again")
+        assert(not has("Cancel"), "the list is shut")
+        -- A search that leaves the same row keeps the page open.
+        set_search("")
+        press("001  Card 1")
+        press("Effects, frame, text")
+        press("The disc's")
+        set_search("card")
+        assert(has("Battle and Library"), "the same row keeps the page open")
+    end)
+
+    check("51l. an added card's Picture page: its base's, then its own, and the file kept", function()
+        new_from_card1()
+        press("Frame, text, drops")
+        press("Picture: its base's")
+        assert(pictures[1] and pictures[1].source == "1" and not pictures[1].small,
+               "the base's big one: " .. tostring(pictures[1] and pictures[1].source))
+        assert(pictures[2] and pictures[2].source == "1" and pictures[2].small, "the base's small one")
+        local said = 0
+        for _, t in ipairs(texts) do said = said + (t.text == "Its base's" and 1 or 0) end
+        assert(said == 2, "said twice: " .. said)
+        assert(has("Its base's again"), "the button says it is its base's")
+        -- The chooser is asked for the card by its key, and its answer sets the art.
+        press("Choose...")
+        assert(chosen[1] and chosen[1].card == "card-1-ii", "the chooser with the key: " .. tostring(chosen[1] and chosen[1].card))
+        local path = "images/new-card-1-ii-1.png"
+        event({type = "picture", card = "card-1-ii", path = path})
+        show()
+        assert(pictures[1] and pictures[1].source == path, "the page shows the file: " .. tostring(pictures[1] and pictures[1].source))
+        press("Save")
+        assert(saved_added().fields.art == path, "saved as art: " .. tostring(saved_added().fields.art))
+        for _, d in ipairs(dropped) do assert(d.path ~= path, "the file is not dropped: " .. d.path) end
+        -- The small one, with the thumbnail.
+        press("Done") -- back to the second page, where the picture's button is
+        assert(has("Picture: the mod's"), "the button says the mod's now")
+        press("Picture: the mod's")
+        press_at(2, "Choose...")
+        assert(chosen[2] and chosen[2].card == "card-1-ii", "the chooser for the small one too")
+        local small_path = "images/new-card-1-ii-small.png"
+        event({type = "picture", card = "card-1-ii", path = small_path})
+        show()
+        press("Save")
+        assert(saved_added().fields.thumbnail == small_path,
+               "saved as thumbnail: " .. tostring(saved_added().fields.thumbnail))
+        for _, d in ipairs(dropped) do assert(d.path ~= small_path, "the small file is not dropped: " .. d.path) end
+        -- See-through, turned on.
+        press("See-through: no")
+        press("Save")
+        assert(saved_added().fields.art_transparent == true, "see-through saved as true")
+        -- Its base's again: all three go, and the files are dropped by the Save after.
+        press("Its base's again")
+        press("Save")
+        local names = {}
+        for _, d in ipairs(dropped) do names[d.path] = true end
+        assert(names[path] and names[small_path], "both files are dropped by the Save after")
+        local f = saved_added().fields
+        assert(f.art == nil and f.thumbnail == nil and f.art_transparent == nil, "all three are taken out")
+    end)
+
+    check("51m. a picture's answer after the card was taken out, or for an added card while another is shown", function()
+        new_from_card1()
+        press("Frame, text, drops")
+        press("Picture: its base's")
+        press("Choose...")
+        press("Done")
+        press("Take it out")
+        event({type = "picture", card = "card-1-ii", path = "images/gone.png"})
+        show()
+        local drop = dropped[#dropped]
+        assert(drop and drop.path == "images/gone.png", "the file is dropped")
+        assert(drop.folder == "added", "in the mod's folder: " .. tostring(drop.folder))
+        -- The answer for an added card goes to it, not to the disc card shown by now.
+        new_from_card1()
+        press("Frame, text, drops")
+        press("Picture: its base's")
+        press("Choose...")
+        press("001  Card 1")
+        event({type = "picture", card = 1, path = "images/other.png"})
+        show()
+        press("+  Card 1 II")
+        press("Frame, text, drops")
+        assert(has("Picture: the mod's"), "the added card has the picture")
+        press("001  Card 1")
+        press("Effects, frame, text")
+        assert(has("The disc's"), "the disc card has none of it")
+    end)
+
+    check("51n. a base the mod gives a picture: the added copy of it shows that one", function()
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", cards = {
+            {replace = 7, art = "a.png"}, {copy = 7, id = "ding", name = "Ding"}}}}})
+        press("Old")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Picture: its base's")
+        assert(pictures[1] and pictures[1].source == "a.png",
+               "the base's picture as the mod has it: " .. tostring(pictures[1] and pictures[1].source))
+    end)
 end
 
 picture_tests()
