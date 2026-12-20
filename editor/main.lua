@@ -238,6 +238,11 @@ local function act(action)
 end
 
 function event(e)
+    -- The picture chooser's answer, whatever screen is shown: it is about a card the Cards screen asked for.
+    if e.type == "picture" then
+        if app.project then screens.cards.picture(e) end
+        return true
+    end
     if #app.w.waiting > 0 then -- behind what waits for the next draw
         app.w.waiting[#app.w.waiting + 1] = e
         return true

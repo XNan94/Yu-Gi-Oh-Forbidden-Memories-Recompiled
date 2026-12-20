@@ -6,6 +6,7 @@ return function(app)
     local effects = ui.include("effects.lua")(app) -- what a monster does on the field: panes of its own over the card's
     local search, rows, row = "", {}, 1
     local choosing = nil  -- the field whose value is being picked from a list, or the pane open: "more", "description", "notes"
+    local asked = {}      -- the picture Choose was pressed for: asked.card and asked.part ("art" or "thumbnail")
     local typed = {}      -- a field as it is being typed, which may not be a value yet (an empty name)
     local screen = {}
 
@@ -51,6 +52,17 @@ return function(app)
             CHOICES[choosing] and CHOICES[choosing].pane
         choosing, typed = pane, {}
         return true
+    end
+
+    -- The chooser's answer, for the picture asked for: it may be of another card than the one shown by now.
+    function screen.picture(e)
+        if not app.project then return end
+        local part = asked.part
+        asked = {}
+        if e.path then
+            if part then app.project:set_art(e.card, part, e.path) end
+            app.message = ""
+        elseif e.why then app.message = e.why end
     end
 
     local function value_name(list, value) return list[value] or tostring(value) end
@@ -215,30 +227,55 @@ return function(app)
         return why or not ok and said or nil
     end
 
-    -- The card's two pictures as the game makes them: the big one, the small one beside it, what each is for, and whose.
+    -- The card's two pictures as the game makes them: the big one at the left; beside it a block for each, with what it is
+    -- for over its file, and its button; then the buttons of both, and why one could not be read.
     local function draw_art(x, y, width, height, id, card)
         local u, art = ui.unit, app.project:art(id)
-        local gap, button = 8 * u, ui.text_width("Done") + 24 * u
+        local gap, line, pad = 8 * u, 20 * u, 24 * u
+        local done, choose = ui.text_width("Done") + pad, ui.text_width("Choose...") + pad
         ui.folder(app.project.folder)
-        w:label(x, y, width - button - gap, card.name)
-        w:button("picture_done", x + width - button, y, button, "Done")
-        y, height = y + w.row + gap, height - w.row - gap
-        -- The small one and the words stand beside the big one, the reason under it, in lines of text: a phone's rows, a
-        -- finger's size each, would leave the pictures nothing.
-        local line = 20 * u
-        local big_w = math.max(math.min(width * 11 // 20, (height - line - gap) * 102 // 96), 1)
-        local big_h, small_w = math.max(big_w * 96 // 102, 1), math.max(big_w // 3, 1)
-        local side, small_h = x + big_w + gap, math.max(small_w * 32 // 40, 1)
+        w:label(x, y, width - done - gap, card.name)
+        w:button("picture_done", x + width - done, y, done, "Done")
+        local top = y + w.row + gap
+        local body = math.max(height - 2 * (w.row + gap) - gap - line, 1) -- left for the pictures
+        local big_w = math.max(math.min(width * 2 // 5, body * 102 // 96), 1)
+        local big_h, block = math.max(big_w * 96 // 102, 1), math.max(w.row, 2 * line)
+        local side, edge = x + big_w + gap, x + width - choose
+        local small_w = math.max(math.min(big_w // 3, block * 40 // 32), 1)
+        local small_h = math.max(small_w * 32 // 40, 1)
         local big = {art.big and {art.big, art.big_see_through}}
         local small = {art.small and {art.small, art.small_see_through}}
         if art.big and art.small ~= art.big then small[#small + 1] = big[1] end
-        local why = draw_picture(x, y, big_w, big_h, id, false, big)
-        local why_small = draw_picture(side, y, small_w, small_h, id, true, small)
-        local function say(at, top, text, color) w:label(at, top + (line - w.row) // 2, x + width - at, text, color) end
-        local said = {{"Battle and Library", app.colors.muted}, {art.big or "The disc's own"},
-                      {"Hand and field", app.colors.muted}, {art.small or "The disc's own"}}
-        for i, words in ipairs(said) do say(side, y + small_h + gap + (i - 1) * line, words[1], words[2]) end
-        if why or why_small then say(x, y + big_h + gap, why or why_small, app.colors.text) end
+        local second = top + block + gap
+        local why = draw_picture(x, top, big_w, big_h, id, false, big)
+        local why_small = draw_picture(side, second + (block - small_h) // 2, small_w, small_h, id, true, small)
+        -- A line of text, not a button's height: `at` is its top.
+        local function say(left, at, room, text, color)
+            w:label(left, at + (line - w.row) // 2, math.max(room, 1), text, color)
+        end
+        local function words(left, at, title, file)
+            at = at + (block - 2 * line) // 2
+            say(left, at, edge - gap - left, title, app.colors.muted)
+            say(left, at + line, edge - gap - left, file or "The disc's own")
+        end
+        words(side, top, "Battle and Library", art.big)
+        w:button("art_choose", edge, top + (block - w.row) // 2, choose, "Choose...")
+        words(side + small_w + gap, second, "Hand and field", art.small)
+        w:button("thumbnail_choose", edge, second + (block - w.row) // 2, choose, "Choose...")
+        local none, clear = not (art.big or art.small), art.big_see_through or art.small_see_through
+        local buttons = {{"art_none", "The disc's again", none}, {"art_clear", "See-through: " .. (clear and "yes" or "no"), none}}
+        if art.small and art.small ~= art.big and art.big then buttons[3] = {"thumbnail_none", "Small as big"} end
+        -- Each as wide as its words and an even share of what is left.
+        local left, at = width - (#buttons - 1) * gap, x
+        for _, button in ipairs(buttons) do left = left - ui.text_width(button[2]) - pad end
+        for _, button in ipairs(buttons) do
+            local wide = ui.text_width(button[2]) + pad + left // #buttons
+            w:button(button[1], at, top + body + gap, wide, button[2], {disabled = button[3]})
+            at = at + wide + gap
+        end
+        if why or why_small then
+            say(x, top + body + gap + w.row + gap, width, why or why_small, app.colors.text)
+        end
     end
 
     local function draw_card(x, y, width, id, card)
@@ -361,6 +398,22 @@ return function(app)
             ui.folder() -- the PNGs are read again: one may have been painted over since
         elseif key == "picture_done" then
             choosing, typed = "more", {}
+        elseif key == "art_choose" or key == "thumbnail_choose" then
+            -- The chooser's answer comes later, as an event: the card and the part are kept until then.
+            asked.card, asked.part = id, key == "art_choose" and "art" or "thumbnail"
+            local ok, why = ui.choose_picture(id)
+            if not ok then
+                app.message = why
+                asked = {}
+            end
+        elseif key == "art_none" then
+            app.project:set_art(id, "art", nil)
+            app.project:set_art(id, "thumbnail", nil)
+        elseif key == "thumbnail_none" then
+            app.project:set_art(id, "thumbnail", nil)
+        elseif key == "art_clear" then
+            local art = app.project:art(id)
+            app.project:set_art_transparent(id, not (art.big_see_through or art.small_see_through))
         elseif key == "notes" then
             app.project:set(id, key, action.text)
         elseif key == "equip_attack" or key == "equip_defense" then

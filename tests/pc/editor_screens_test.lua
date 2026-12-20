@@ -39,6 +39,13 @@ function ui.picture(x, y, w, h, source, small, see_through)
     if why then return nil, why end
     return true
 end
+local chosen = {}       -- every ui.choose_picture call: {card = , why = }
+local choose_why = nil  -- what the chooser refuses with, when it does
+function ui.choose_picture(card)
+    chosen[#chosen + 1] = {card = card, why = choose_why}
+    if choose_why then return nil, choose_why end
+    return true
+end
 function ui.close() closed = true end
 function ui.include(name) return dofile(folder .. name) end
 
@@ -126,6 +133,7 @@ local function start(options)
     texts, closed, saved, played, save_fails = {}, false, {}, {}, false
     pictures, folders, order = {}, {}, {}
     picture_fails = options and options.picture_fails or {}
+    chosen, choose_why = {}, options and options.choose_fails or nil
     mods, manifests = {}, {}
     cards.on_screen = options and options.on_screen or nil
     if options then
@@ -1985,7 +1993,15 @@ local function picture_tests()
             assert(#pictures == 4, where .. "the mod's two, which fail, and the disc's two: " .. #pictures)
             local big, small = pictures[2], pictures[4]
             local left = width * 2 // 5 + 24 * ui.unit
-            assert(big.h >= 96 * ui.unit and small.h >= 24 * ui.unit, where .. "pictures of a size to see: " .. big.h .. ", " .. small.h)
+            local title, hand = starts("Ba"), starts("Ha") -- cut short in the narrow window
+            for _, t in ipairs(texts) do -- each file stands under its own title
+                if t.text == "a.png" then
+                    local over = t.middle < hand.middle and title or hand
+                    assert(t.middle > over.middle, where .. "the file under its title: " .. over.text)
+                end
+            end
+            assert(title.middle < hand.middle, where .. "the big one's words first")
+            assert(big.h >= 90 * ui.unit and small.h >= 24 * ui.unit, where .. "pictures of a size to see: " .. big.h .. ", " .. small.h)
             local boxes = {}
             local function box(what, x, y, w, h)
                 assert(x >= left and x + w <= width and y >= 0 and y + h <= height, where .. "inside the right part: " .. what)
@@ -1996,16 +2012,175 @@ local function picture_tests()
             end
             box("the big picture", big.x, big.y, big.w, big.h)
             box("the small picture", small.x, small.y, small.w, small.h)
-            local said = 0
+            -- Every text of the pane, and every button as its whole box: none over another, none out of the pane.
+            local said, seen = 0, {}
             for _, t in ipairs(texts) do
                 if t.x >= left and t.middle >= big.y then -- under the pane's first line: no tab of the bar
                     said = said + 1
-                    box(t.text, t.x, t.middle - 8 * ui.unit, ui.text_width(t.text), 16 * ui.unit)
+                    local b
+                    for _, f in ipairs(fills) do
+                        if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then b = f end
+                    end
+                    if b and not seen[b] then
+                        seen[b] = true
+                        box(t.text .. "'s button", b.x, b.y, b.w, b.h)
+                    elseif not b then
+                        box(t.text, t.x, t.middle - 8 * ui.unit, ui.text_width(t.text), 16 * ui.unit)
+                    end
                 end
             end
-            assert(said == 5, where .. "two lines for each picture, and why: " .. said)
+            assert(said >= 7, where .. "the lines of the pictures, their buttons and why: " .. said)
         end
         ui.unit, ui.touch = 1, 0
+    end)
+
+    -- The Choose button of a block: the first (the smaller y), or the second.
+    local function press_choose(second)
+        local found
+        for _, t in ipairs(texts) do
+            if t.text == "Choose..." and (not found or (second and t.middle > found.middle) or
+                                         (not second and t.middle < found.middle)) then
+                found = t
+            end
+        end
+        assert(found, second and "no second Choose" or "no first Choose")
+        event({type = "down", x = found.x, y = found.middle, button = 1})
+        event({type = "up", x = found.x, y = found.middle, button = 1})
+        show()
+    end
+
+    check("40j. the picture pane's buttons: there, and off while the card has no picture of its own", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        assert(button_of("The disc's again").color == colors.disabled, "The disc's again is off")
+        assert(button_of("See-through: no").color == colors.disabled, "the see-through is off")
+        assert(not has("Small as big"), "and no thumbnail button")
+        local chooses = {}
+        for _, t in ipairs(texts) do if t.text == "Choose..." then chooses[#chooses + 1] = t end end
+        assert(#chooses == 2 and chooses[1].middle ~= chooses[2].middle, "a Choose for each block")
+    end)
+
+    check("40k. Choose for the big one: its answer sets the art, and Save writes it", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        assert(chosen[#chosen].card == 1, "the card is asked for")
+        event({type = "picture", card = 1, path = "images/card-001-1.png"})
+        show()
+        assert(has("images/card-001-1.png"), "the pane says the file")
+        press("Save")
+        assert(saved[1].cards[1].art == "images/card-001-1.png", "saved as the art")
+        assert(saved[1].cards[1].thumbnail == nil, "and no thumbnail")
+    end)
+
+    check("40l. Choose for the small one gives the thumbnail, and keeps the art", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        event({type = "picture", card = 1, path = "images/card-001-1.png"})
+        show()
+        press_choose(true)
+        event({type = "picture", card = 1, path = "images/card-001-2.png"})
+        show()
+        press("Save")
+        assert(saved[1].cards[1].art == "images/card-001-1.png", "the art kept")
+        assert(saved[1].cards[1].thumbnail == "images/card-001-2.png", "the thumbnail set")
+    end)
+
+    check("40m. the answer for card 1 comes while card 2, or another tab, is shown", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        press("002  Card 2")
+        assert(event({type = "picture", card = 1, path = "images/card-001-1.png"}), "it asks for a new drawing")
+        show()
+        press("Save")
+        assert(saved[1].cards[1] and saved[1].cards[1].art == "images/card-001-1.png", "card 1 gets it")
+        assert(not saved[1].cards[2], "card 2 does not")
+        -- Another tab, the Cards screen not shown when the answer comes.
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        press("Done")
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        tab("Drops")
+        assert(event({type = "picture", card = 1, path = "images/card-001-2.png"}), "it asks for a new drawing")
+        show()
+        tab("Cards")
+        press("001  Card 1")
+        press("Save")
+        assert(saved[1].cards[1].art == "images/card-001-2.png", "card 1 gets it from another tab")
+    end)
+
+    check("40n. a chooser that refuses says why", function()
+        start({choose_fails = "no file chooser here"})
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        assert(chosen[#chosen].why == "no file chooser here", "the refusal recorded")
+        assert(has("no file chooser here"), "and said at the bar")
+        -- A picture that was chosen and could not be taken says why too, and sets nothing.
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        assert(event({type = "picture", card = 1, why = "not a PNG: choose a .png file"}), "it asks for a new drawing")
+        show()
+        assert(has("not a PNG: choose a .png file"), "the reason is at the bar")
+        assert(button_of("The disc's again").color == colors.disabled, "and the card has no picture of its own")
+    end)
+
+    check("40o. The disc's again, the see-through turned twice, Small as big", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {name = "Old", cards = {{replace = 1, art = "a.png", thumbnail = "t.png"}}}}})
+        press("Old")
+        open_picture()
+        assert(button_of("Small as big"), "the thumbnail's button")
+        press("See-through: no")
+        assert(has("See-through: yes"), "turned on")
+        press("See-through: yes")
+        assert(has("See-through: no"), "and off again")
+        press("Small as big")
+        assert(not has("Small as big"), "the thumbnail is gone")
+        press("The disc's again")
+        assert(not has("a.png"), "the art is gone too")
+        assert(button_of("The disc's again").color == colors.disabled, "and its buttons are off")
+        press("Save")
+        local written = saved[1].cards[1] or {}
+        assert(written.art == nil and written.thumbnail == nil, "nothing written for it")
+        -- With both still there, the one button takes both.
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {name = "Old", cards = {{replace = 1, art = "a.png", thumbnail = "t.png"}}}}})
+        press("Old")
+        open_picture()
+        press("The disc's again")
+        assert(not has("a.png") and not has("t.png"), "neither file is left")
+    end)
+
+    check("40p. an answer with nothing to do changes nothing", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        event({type = "picture", card = 1, path = "images/card-001-1.png"})
+        show()
+        assert(not has("images/card-001-1.png"), "nothing was asked: nothing is set")
+        press_choose(false)
+        event({type = "picture", card = 1})
+        show()
+        assert(not has("images/card-001-1.png"), "neither a path nor a why: nothing")
     end)
 end
 picture_tests()
