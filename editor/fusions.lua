@@ -12,8 +12,18 @@ return function(app)
 
     local LAST_DISC = 722   -- the disc's cards end here; the mod's own are numbered from 723
 
+    local row_cache = {}    -- the list for a search and a table
+    -- A row's joined lower-case text and its number strings, kept by the row itself: after a rule
+    -- changes, the table's rows are the same tables but for the edited pairs, so only new rows are
+    -- worked out. Dropped in screen.shown(), as the names are.
+    local text_of = setmetatable({}, {__mode = "k"})
+    local numbers_of = setmetatable({}, {__mode = "k"})
+    local names = {}
+
     function screen.shown()
         chosen, picking, search, pick_search, selected = {}, nil, "", "", nil
+        row_cache, row_of_list, row_of_pair, row_of_at = {}, nil, nil, nil
+        text_of, numbers_of, names = setmetatable({}, {__mode = "k"}), setmetatable({}, {__mode = "k"}), {}
     end
 
     -- Escape leaves the picker, then the screen.
@@ -34,36 +44,68 @@ return function(app)
     end
 
     -- What the list shows: every fusion of the mod's table whose cards' names (or numbers) have the
-    -- search in them. The table is thousands of rows and this runs on every draw, so the list is
-    -- worked out once per search and table (the project keeps one table until a rule changes).
-    local row_cache = {}
-
-    -- A number finds only the disc's cards.
-    local function number_found(id, wanted)
-        return type(id) == "number" and id <= LAST_DISC and tostring(id) == wanted
+    -- search in them. The table is thousands of rows and this runs on every draw, so a card's
+    -- lower-case name, a row's text and the list are worked out once per search and table (the
+    -- project keeps one table until a rule changes).
+    -- One lower-case name for each card: an own card is found by its own name, a number only as a disc card.
+    local function lower(id)
+        if type(id) ~= "number" then return "" end
+        local text = names[id]
+        if not text then
+            text = app.project:fusion_name(id):lower()
+            names[id] = text
+        end
+        return text
     end
 
     local function rows()
         local table_rows = app.project:fusion_rows()
-        if row_cache.rows == table_rows and row_cache.search == search then return row_cache.out end
-        local out, wanted = {}, search:lower()
+        -- Nothing searched: the table's rows themselves.
+        if search == "" then return table_rows end
+        if row_cache.rows ~= table_rows then row_cache = {rows = table_rows} end
+        if row_cache.search == search then return row_cache.out end
+        local out = {}
+        local wanted = search:lower()
         for _, row in ipairs(table_rows) do
-            -- The names alone: an own card is found by its own name, a number only as a disc card.
-            local text = name(row.a) .. " " .. name(row.b) .. " " .. (row.result and name(row.result) or "")
-            if wanted == "" or text:lower():find(wanted, 1, true) or number_found(row.a, wanted) or
-               number_found(row.b, wanted) or number_found(row.result, wanted) then
+            local text = text_of[row]
+            if not text then
+                text = lower(row.a) .. " " .. lower(row.b) .. " " .. (row.result and lower(row.result) or "")
+                text_of[row] = text
+            end
+            local numbers = numbers_of[row]
+            if not numbers then
+                numbers = {}
+                for _, id in ipairs({row.a, row.b, row.result}) do
+                    if type(id) == "number" and id <= LAST_DISC then numbers[id] = tostring(id) end
+                end
+                numbers_of[row] = numbers
+            end
+            -- The search may run over two names ("elf kuri"), so it is looked for in the joined text.
+            if text:find(wanted, 1, true) or numbers[row.a] == wanted or numbers[row.b] == wanted or
+               numbers[row.result] == wanted then
                 out[#out + 1] = row
             end
         end
-        row_cache = {rows = table_rows, search = search, out = out}
+        row_cache.search, row_cache.out = search, out
         return out
     end
 
+    -- The row of the chosen pair: worked out once per list and pair (the list is the same table
+    -- until the search or the rules change).
+    local row_of_list, row_of_pair, row_of_at
+
     local function row_of(list, pair)
         if not pair then return nil end
+        if row_of_list == list and row_of_pair == pair then return row_of_at end
+        row_of_at = nil
         for i, row in ipairs(list) do
-            if row.a == pair.a and row.b == pair.b then return i end
+            if row.a == pair.a and row.b == pair.b then
+                row_of_at = i
+                break
+            end
         end
+        row_of_list, row_of_pair = list, pair
+        return row_of_at
     end
 
     local function changed(pair)

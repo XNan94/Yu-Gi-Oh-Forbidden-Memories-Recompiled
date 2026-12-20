@@ -133,6 +133,11 @@ each opens what the other saved.
   base** (the button's name there) deletes that rule. In the game a copy also counts as its base when it is a tribute,
   but a rule that names the copy takes only the copy.
 - **Save** writes the mod. **Play it** saves, turns the mod on and restarts the game with it.
+- What a screen costs: the game ends an editor script past 20,000,000 Lua instructions in one call, or past 64 MB
+  (`editor_window.c`), and the work not saved goes with it. The disc's fusion table has 25,146 pairs, so the fusions
+  are kept as a ground (the disc's table and the file's rules, made once) with the screen's edits over it, and an edit
+  changes its pairs only; the equips keep what each card is (`equip_fact`). Check 57 of `editor_screens_test.lua`
+  counts every draw and press of every tab on a disc of the real size and holds each under 3,000,000.
 - **The decks**, under the Decks button: the same screen as the drops, with the deck alone (the pool the game deals an
   opponent's 40 cards from). Its cards are shown by weight with their chance; a weight edit or **Add a card** writes
   the opponent's `"decks"` entry. A deck of fewer than 14 different cards is warned of ("The game keeps the old deck

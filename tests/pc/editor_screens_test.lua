@@ -5308,6 +5308,105 @@ check("50. the campaign map: an arrow, Confirm, the camera, and back to the disc
     ui.touch = 0
 end)
 
+-- --- what the screens cost ----------------------------------------------------
+--
+-- The game stops a script past CALL_BUDGET Lua instructions in one call, or past MEMORY_LIMIT of memory (64 MB;
+-- editor_window.c), and the work not saved is lost. Here the disc has its real size (722 cards, 25,146 fusions, about as many equips), and every draw and
+-- press of every tab is counted (`counted`, lua_script_test.c): the most any may take is three million, under a
+-- sixth of that (the dearest today: the first letter of a search over the fusions, which names every row once).
+local function cost_test()
+    local MOST, RITUAL = 3000000, 22
+    local EQUIP = dofile(folder .. "names.lua").equip_type
+    local count, fusions, equips, rituals, types = cards.count, disc_fusions, disc_equips, disc_rituals, card_types
+    local seed, seen = 1, {}
+    local function rnd(n) seed = seed * 48271 % 0x7FFFFFFF return seed % n + 1 end
+    cards.count, disc_fusions, disc_equips, disc_rituals, card_types = 722, {}, {}, {}, {}
+    for id = 301, 336 do card_types[id] = EQUIP end
+    for id = 665, 692 do card_types[id] = RITUAL end
+    while #disc_fusions < 25146 do
+        local a, b = rnd(722), rnd(722)
+        if a > b then a, b = b, a end
+        if not seen[a * 1000 + b] then
+            seen[a * 1000 + b] = true
+            disc_fusions[#disc_fusions + 1] = {a, b, rnd(722)}
+        end
+    end
+    for id = 301, 336 do
+        for monster = 1, 600 do if rnd(4) == 1 then disc_equips[#disc_equips + 1] = {id, monster} end end
+    end
+    for id = 665, 692 do disc_rituals[#disc_rituals + 1] = {id, rnd(600), rnd(600), rnd(600), rnd(600)} end
+    local list, at, worst = {}, nil, {}
+    for i = 1, 40 do list[i] = {replace = i * 7, attack = 100 + i} end
+    for i = 1, 20 do list[#list + 1] = {copy = i * 11, id = "own" .. i, name = "Own card " .. i} end
+    list[#list + 1] = {copy = 301, id = "sword", name = "Sword"}
+    list[#list + 1] = {copy = 665, id = "rit", name = "Rit"}
+    mods = {{name = "Old", folder = "old"}}
+    manifests = {old = {id = "mod", name = "Old", cards = list,
+                        fusions = {{with = {5, "mod:own1:1"}, result = "mod:own2:1"}, {with = {1, 2}, result = 3}},
+                        equips = {{card = "mod:sword:1", add = {1, 2}, remove = {}}}}}
+    local function take(what, f, ...)
+        local cost = counted(f, ...)
+        if cost > (worst[at] and worst[at].cost or -1) then worst[at] = {cost = cost, what = what} end
+    end
+    local function look(what)
+        texts, fills, pictures = {}, {}, {}
+        take(what .. ", drawn", draw, 1600, 720)
+    end
+    local function send(what, e) take(what, event, e) look(what) end
+    local function click(t, what)
+        send(what, {type = "down", x = t.x, y = t.middle, button = 1})
+        send(what, {type = "up", x = t.x, y = t.middle, button = 1})
+    end
+    local function hit(text) click(assert(has(text), at .. ": no text to press: " .. text), "press " .. text) end
+    local function letters(text) for c in text:gmatch(".") do send("type " .. c, {type = "text", text = c}) end end
+    -- The n-th card row in sight, of those right of x.
+    local function row(n, x)
+        local k = 0
+        for _, t in ipairs(texts) do
+            if t.x >= (x or 0) and (t.text:match("^%d%d%d  ") or t.text:match("^%+  ")) then
+                k = k + 1
+                if k == n then return click(t, "press row " .. n) end
+            end
+        end
+        error(at .. ": no row " .. n)
+    end
+    local function open(name)
+        at = name
+        while not has(name) do hit("More") end
+        hit(name)
+    end
+    at = "the mod opened"
+    take("main.lua", dofile, folder .. "main.lua")
+    look("the list of mods")
+    hit("Old")
+    for _, name in ipairs({"Cards", "Drops", "Decks", "Duelists", "Starter", "Packs", "Tower", "Map", "Stars", "Values"}) do open(name) end
+    open("Cards") row(3) hit("Search a name or number") letters("card 7")
+    open("Fusions") row(1) row(3) hit("Card name or number") letters("card 7")
+    at = "a fusion added"
+    for i, title in ipairs({"First card", "Second card", "Result card"}) do hit(title) row(i + 1) end
+    hit("Add fusion")
+    open("Equips") row(1) row(4)
+    at = "a monster added to an equip"
+    hit("Add a monster") row(5)
+    open("Rituals") row(1) row(3)
+    at = "Save"
+    hit("Save")
+    assert(#saved > 0, "the mod is saved")
+    cards.count, disc_fusions, disc_equips, disc_rituals, card_types = count, fusions, equips, rituals, types
+    collectgarbage()
+    local memory = collectgarbage("count") / 1024
+    print(string.format("editor cost: %.1f MB of memory kept", memory))
+    local over = {}
+    if memory > 32 then over[1] = string.format("%.1f MB kept", memory) end
+    for name, each in pairs(worst) do
+        print(string.format("editor cost: %-28s %5.2f million (%s)", name, each.cost / 1e6, each.what))
+        if each.cost > MOST then over[#over + 1] = name .. ": " .. each.cost .. " (" .. each.what .. ")" end
+    end
+    table.sort(over)
+    assert(#over == 0, "a screen costs more than " .. MOST .. " instructions: " .. table.concat(over, "; "))
+end
+if counted then check("57. every screen is far below the game's limit for a script, on a disc of the real size", cost_test) end
+
 for _, c in ipairs(checks) do
     local ok, why = pcall(c.f)
     if not ok then error(c.name .. ": " .. tostring(why), 0) end
