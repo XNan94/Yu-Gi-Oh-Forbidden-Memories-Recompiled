@@ -15,6 +15,11 @@
 #include <stdio.h>
 #include <string.h>
 
+/* 5903 is where the game's fusion table has on the American disc, WA_MRG.MRG
+ * offset 0xB87800. A wrong number here passed every test, for they make their
+ * own disc from the same name. */
+_Static_assert(DISC_FUSION_SECTOR == 5903, "the fusion table's sector on the American disc");
+
 /* WA_MRG is a file from FAKE_LBA on; the fusion block of terrain 0 starts at
  * DISC_FUSION_SECTOR of it. */
 #define FAKE_LBA 1000

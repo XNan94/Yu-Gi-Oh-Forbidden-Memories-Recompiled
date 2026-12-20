@@ -15,6 +15,11 @@
 #include <stdio.h>
 #include <string.h>
 
+/* 5935 is where the game's ritual table has on the American disc, WA_MRG.MRG
+ * offset 0xB97800 (0xB63000 + 0x34800). A wrong number here passed every test,
+ * for they make their own disc from the same name. */
+_Static_assert(DISC_RITUAL_SECTOR == 5935, "the ritual table's sector on the American disc");
+
 /* WA_MRG is a file from FAKE_LBA on; the ritual table is at DISC_RITUAL_SECTOR of it. */
 #define FAKE_LBA 1000
 static unsigned char block[DISC_RITUAL_SECTORS * 2048];

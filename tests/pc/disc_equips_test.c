@@ -16,6 +16,11 @@
 #include <stdio.h>
 #include <string.h>
 
+/* 5898 is where the game's equip table has on the American disc, WA_MRG.MRG
+ * offset 0xB85000 (0xB63000 + 0x22000). A wrong number here passed every test,
+ * for they make their own disc from the same name. */
+_Static_assert(DISC_EQUIP_SECTOR == 5898, "the equip table's sector on the American disc");
+
 /* WA_MRG is a file from FAKE_LBA on; the equip block of terrain 0 starts at
  * DISC_EQUIP_SECTOR of it. */
 #define FAKE_LBA 1000

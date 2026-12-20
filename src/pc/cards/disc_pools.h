@@ -5,7 +5,8 @@
  * four 1460-byte rows of 722 halfword weights (deck, S/A-POW, B/C/D,
  * S/A-TEC) and the rank table. */
 #define WA_PATH "\\DATA\\WA_MRG.MRG;1"
-#define DROPS_SECTOR 7478 /* 0xE9B000 / 2048 */
+/* 7478: where the opponents' card pools start in WA_MRG.MRG. */
+#define DROPS_SECTOR (0xE9B000 / 2048)
 #define DROPS_SECTORS 3   /* one opponent's block */
 #define DROP_ROW 1460     /* 722 weights and 16 bytes of padding */
 /* Opponents 1-39; 0 is no opponent. */
