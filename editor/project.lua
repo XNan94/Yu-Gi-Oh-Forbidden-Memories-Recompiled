@@ -1480,11 +1480,16 @@ function Project:fusion_edits()
     local function written(k, result)
         return file_named[k] == true and not self.fusion_unread[k] and file_result[k] == result
     end
+    -- A pair whose file rule the editor cannot read, and that the screen has not edited, is left
+    -- alone: the game reads it, and the editor does not know what it says (fusion_unread, read_fusions).
+    local screen_at = {}
+    for _, edit in ipairs(self.fusion_screen) do screen_at[pair_key(edit.a, edit.b)] = true end
+    local function sure(k) return not self.fusion_unread[k] or screen_at[k] end
     for _, row in ipairs(disc) do
         local k, e = pair_key(row.a, row.b), eff[pair_key(row.a, row.b)]
         if e.gone then
             if not e.all and not taken[row.result] then out[#out + 1] = {with = {row.a, row.b}} end
-        elseif e.result ~= row.result and not written(k, e.result) then
+        elseif e.result ~= row.result and not written(k, e.result) and sure(k) then
             out[#out + 1] = {with = {row.a, row.b}, result = e.result}
         end
     end
@@ -1500,10 +1505,10 @@ function Project:fusion_edits()
                 if named[k] and not e.all then out[#out + 1] = {with = {e.a, e.b}} end
             elseif e.result == nil then
                 -- Taken out: a result the file gives (or may, unread) is written as a null.
-                if (named[k] and file_result[k] ~= nil) or self.fusion_unread[k] then
+                if ((named[k] and file_result[k] ~= nil) or self.fusion_unread[k]) and sure(k) then
                     out[#out + 1] = {with = {e.a, e.b}}
                 end
-            elseif not written(k, e.result) then
+            elseif not written(k, e.result) and sure(k) then
                 out[#out + 1] = {with = {e.a, e.b}, result = e.result}
             end
         end
@@ -1542,11 +1547,24 @@ end
 -- The rules Save wrote are the file's now, and the screen's edits are in them.
 function Project:fusion_saved(rules)
     for _, rule in ipairs(rules) do
-        local read = self:read_fusion(rule)
-        if read then
-            local had = false
-            for _, other in ipairs(self.fusion_file) do had = had or same_rule(other, read) end
-            if not had then self.fusion_file[#self.fusion_file + 1] = read end
+        if rule.with then
+            -- Every rule of the pair leaves the file, one whose result the editor cannot read too,
+            -- as the C writer has it (mod_project.c rule_stays): the one written comes at the end.
+            local a, b = math.min(rule.with[1], rule.with[2]), math.max(rule.with[1], rule.with[2])
+            local k, kept = pair_key(a, b), {}
+            for _, other in ipairs(self.fusion_file) do
+                if not other.a or pair_key(other.a, other.b) ~= k then kept[#kept + 1] = other end
+            end
+            self.fusion_file = kept
+            self.fusion_unread[k] = nil
+            kept[#kept + 1] = {a = a, b = b, result = rule.result}
+        else
+            local read = self:read_fusion(rule)
+            if read then
+                local had = false
+                for _, other in ipairs(self.fusion_file) do had = had or same_rule(other, read) end
+                if not had then self.fusion_file[#self.fusion_file + 1] = read end
+            end
         end
     end
     self.fusion_screen = {}
