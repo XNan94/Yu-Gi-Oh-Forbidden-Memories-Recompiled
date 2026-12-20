@@ -9,11 +9,21 @@
  * fields the mod is to have for it among ModProject_Fields, "{}" for none. */
 typedef struct ModProjectCard { int id; const char *fields; } ModProjectCard;
 
+/* One card the mod ADDS: a "cards" entry with a "copy" and no "replace". Its key is the entry's "id" when that
+ * is a text and not empty, else "entry-<index>", <index> its place in the file's list from 0. `copy` is the
+ * disc card it is a copy of (1 to 722), 0 to keep the file's; `fields` a JSON object's text with the members the
+ * mod is to have for it among ModProject_AddedFields ("{}" for none); `removed` 1 takes the entry away. */
+typedef struct ModProjectAdded { const char *key; int copy; const char *fields; int removed; } ModProjectAdded;
+
 /* The card keys the editor owns, in the order they are written; NULL ends it. */
 extern const char *const ModProject_Fields[];   /* "name", "description", "attack", "defense", "type",
                                                    "attribute", "level", "stars", "frame", "tags",
                                                    "effect", "trap_threshold",
                                                    "monster_effects", "notes" */
+
+/* The card keys an added card's fields may have: ModProject_Fields' and "password", "drops", "opponents", in the
+ * order they are written; NULL ends it. */
+extern const char *const ModProject_AddedFields[];
 
 /* One opponent's pool the editor changed: the edit's whole text, "{}" to take it away. `key` is "drops" or "decks",
  * `duelist` the opponent's stock name, or the identity of one the mod adds ("<mod>:<id>"), `pool` "pow", "bcd" or "tec", and NULL in "decks", whose body is the duelist's
@@ -111,6 +121,10 @@ typedef struct ModProject {
     int member_count;
     const ModProjectPassword *passwords; /* no card twice; may be NULL when password_count is 0 */
     int password_count;
+    /* The cards the mod adds, in the order a new one is written; no key twice. A key the file has changes that
+     * entry where it is, and `removed` takes it away; one it has not makes a new entry at the end of "cards". */
+    const ModProjectAdded *added;    /* may be NULL when added_count is 0 */
+    int added_count;
 } ModProject;
 
 /* The new mod.json in `out`, laid out by JsonText_Value (indent 0) and ended with a newline: 1, or 0 with why in

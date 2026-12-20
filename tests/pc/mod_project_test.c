@@ -63,6 +63,185 @@ static void check(const char *what, const char *old, const ModProjectCard *cards
     JsonText_Free(&out);
 }
 
+/* Merges `old` with some added cards and compares the text with `expected`, then merges again. */
+static void check_added(const char *what, const char *old, const ModProjectAdded *added, int added_count,
+                        const char *expected)
+{
+    ModProject project = {0};
+    JsonText out = {0}, again = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.name = NULL;
+    project.card_named = named;
+    project.added = added;
+    project.added_count = added_count;
+    if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
+        printf("FAIL %s: refused (%s)\n", what, why);
+        failures++;
+    } else if (!out.text || strcmp(out.text, expected) != 0) {
+        printf("FAIL %s:\n--- got ---\n%s\n--- want ---\n%s\n", what, out.text ? out.text : "(null)", expected);
+        failures++;
+    } else if (!ModProject_Merge(out.text, &project, &again, why, sizeof why) || strcmp(again.text, out.text) != 0) {
+        printf("FAIL %s: merging again changed the text\n", what);
+        failures++;
+    }
+    JsonText_Free(&again);
+    JsonText_Free(&out);
+}
+
+/* The same with one card edit as well. */
+static void check_added_card(const char *what, const char *old, const ModProjectCard *card,
+                             const ModProjectAdded *added, int added_count, const char *expected)
+{
+    ModProject project = {0};
+    JsonText out = {0}, again = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.name = NULL;
+    project.card_named = named;
+    project.cards = card;
+    project.count = 1;
+    project.added = added;
+    project.added_count = added_count;
+    if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
+        printf("FAIL %s: refused (%s)\n", what, why);
+        failures++;
+    } else if (!out.text || strcmp(out.text, expected) != 0) {
+        printf("FAIL %s:\n--- got ---\n%s\n--- want ---\n%s\n", what, out.text ? out.text : "(null)", expected);
+        failures++;
+    } else if (!ModProject_Merge(out.text, &project, &again, why, sizeof why) || strcmp(again.text, out.text) != 0) {
+        printf("FAIL %s: merging again changed the text\n", what);
+        failures++;
+    }
+    JsonText_Free(&again);
+    JsonText_Free(&out);
+}
+
+/* Whether a merge with these added cards is refused, with `part` in the reason. */
+static void refuse_added(const char *what, const char *old, const ModProjectAdded *added, int added_count,
+                         const char *part)
+{
+    ModProject project = {0};
+    JsonText out = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.name = NULL;
+    project.card_named = named;
+    project.added = added;
+    project.added_count = added_count;
+    if (ModProject_Merge(old, &project, &out, why, sizeof why)) {
+        printf("FAIL %s: accepted\n", what);
+        failures++;
+    } else if (!strstr(why, part)) {
+        printf("FAIL %s: wrong reason (%s), wanted \"%s\"\n", what, why, part);
+        failures++;
+    }
+    JsonText_Free(&out);
+}
+
+/* The cards a mod adds: new ones, edits of the file's by key, and removals. */
+static void added_tests(void)
+{
+    /* A new card goes at the very end of "cards", after everything the file and the card edits have. */
+    static const ModProjectCard four[] = { { 4, "{\"name\": \"Four\"}" } };
+    static const ModProjectAdded dragon[] = { { "dragon", 3, "{\"name\": \"Dragon\", \"attack\": 1200}", 0 } };
+    check_added_card("an added card goes last", "{\"cards\": [{\"replace\": 4, \"title\": \"x\"}]}", four, dragon, 1,
+                     "{\n    \"cards\": [\n        {\"replace\": 4, \"name\": \"Four\", \"title\": \"x\"},\n"
+                     "        {\"copy\": 3, \"id\": \"dragon\", \"name\": \"Dragon\", \"attack\": 1200}\n    ]\n}\n");
+    /* A file with no "cards" gets the list, as for a changed card. */
+    static const ModProjectAdded elf[] = { { "elf", 2, "{}", 0 } };
+    check_added("cards made for an added card", "{\"id\": \"m\"}", elf, 1,
+                "{\n    \"id\": \"m\",\n    \"cards\": [{\"copy\": 2, \"id\": \"elf\"}]\n}\n");
+    static const ModProjectAdded knight[] = { { "knight", 1, "{\"name\": \"Knight\"}", 0 } };
+    check_added("a new mod's added card", NULL, knight, 1,
+                "{\n    \"id\": \"mod\",\n    \"name\": \"\",\n    \"version\": \"1.0\",\n    \"cards\": "
+                "[{\"copy\": 1, \"id\": \"knight\", \"name\": \"Knight\"}]\n}\n");
+    /* Two new ones in the order given. */
+    static const ModProjectAdded pair[] = { { "a", 1, "{}", 0 }, { "b", 2, "{}", 0 } };
+    check_added("two added cards keep their order", "{\"cards\": []}", pair, 2,
+                "{\n    \"cards\": [{\"copy\": 1, \"id\": \"a\"}, {\"copy\": 2, \"id\": \"b\"}]\n}\n");
+    /* An edit by its "id": the other members stay, in their order, and a field it leaves out goes. */
+    static const ModProjectAdded hero[] = { { "h", 0, "{\"name\": \"N\"}", 0 } };
+    check_added("an added card edited by its id",
+                "{\"cards\": [{\"id\": \"h\", \"copy\": 3, \"name\": \"Old\", \"count\": 2, "
+                "\"variant_permille\": 5, \"finish\": \"f\", \"xyz\": 1}]}", hero, 1,
+                "{\n    \"cards\": [{\"copy\": 3, \"id\": \"h\", \"name\": \"N\", \"count\": 2, "
+                "\"variant_permille\": 5, \"finish\": \"f\", \"xyz\": 1}]\n}\n");
+    static const ModProjectAdded drop_attack[] = { { "s", 0, "{\"name\": \"New\"}", 0 } };
+    check_added("a field the edit leaves out goes", "{\"cards\": [{\"id\": \"s\", \"copy\": 1, \"name\": \"Old\", "
+                "\"attack\": 5}]}", drop_attack, 1,
+                "{\n    \"cards\": [{\"copy\": 1, \"id\": \"s\", \"name\": \"New\"}]\n}\n");
+    /* An edit by "entry-<index>", of an entry with no "id" that does not move: no id is written. */
+    static const ModProjectAdded by_place[] = { { "entry-1", 0, "{\"name\": \"B\"}", 0 } };
+    check_added("an entry without an id edited by its place",
+                "{\"cards\": [{\"copy\": 5, \"finish\": \"a\"}, {\"copy\": 6, \"title\": \"b\"}]}", by_place, 1,
+                "{\n    \"cards\": [{\"copy\": 5, \"finish\": \"a\"}, {\"copy\": 6, \"name\": \"B\", "
+                "\"title\": \"b\"}]\n}\n");
+    /* The same when a disc card's new entry comes before them: each old place is written once as its id. */
+    static const ModProjectCard disc_four[] = { { 4, "{\"attack\": 100}" } };
+    check_added_card("a moved entry without an id keeps its place",
+                     "{\"cards\": [{\"copy\": 5, \"finish\": \"a\"}, {\"copy\": 6, \"title\": \"b\"}]}", disc_four,
+                     by_place, 1,
+                     "{\n    \"cards\": [\n        {\"replace\": 4, \"attack\": 100},\n        {\"copy\": 5, "
+                     "\"id\": \"entry-0\", \"finish\": \"a\"},\n        {\"copy\": 6, \"id\": \"entry-1\", "
+                     "\"name\": \"B\", \"title\": \"b\"}\n    ]\n}\n");
+    /* Any text that is not empty is a key, "007" too. */
+    static const ModProjectAdded digits[] = { { "007", 0, "{\"name\": \"y\"}", 0 } };
+    check_added("\"007\" is a key", "{\"cards\": [{\"id\": \"007\", \"copy\": 2, \"finish\": \"x\"}]}", digits, 1,
+                "{\n    \"cards\": [{\"copy\": 2, \"id\": \"007\", \"name\": \"y\", \"finish\": \"x\"}]\n}\n");
+    /* A "copy" written as a name: kept when the edit's copy is 0 or the same card, written when it is another. */
+    static const ModProjectAdded keep_copy[] = { { "n", 0, "{}", 0 } };
+    check_added("a name kept with copy 0", "{\"cards\": [{\"id\": \"n\", \"copy\": \"Blue-Eyes\"}]}", keep_copy, 1,
+                "{\n    \"cards\": [{\"copy\": \"Blue-Eyes\", \"id\": \"n\"}]\n}\n");
+    static const ModProjectAdded same_copy[] = { { "n", 3, "{}", 0 } };
+    check_added("a name kept when the number is the same", "{\"cards\": [{\"id\": \"n\", \"copy\": \"Blue-Eyes\"}]}",
+                same_copy, 1, "{\n    \"cards\": [{\"copy\": \"Blue-Eyes\", \"id\": \"n\"}]\n}\n");
+    static const ModProjectAdded other_copy[] = { { "n", 5, "{}", 0 } };
+    check_added("another copy is written as a number", "{\"cards\": [{\"id\": \"n\", \"copy\": \"Blue-Eyes\"}]}",
+                other_copy, 1, "{\n    \"cards\": [{\"copy\": 5, \"id\": \"n\"}]\n}\n");
+    /* Removed: the entry goes, and the next one without an id gets its old place as its id. */
+    static const ModProjectAdded away[] = { { "gone", 0, "{}", 1 } };
+    check_added("an added card removed", "{\"cards\": [{\"id\": \"gone\", \"copy\": 1}, {\"copy\": 2, "
+                "\"finish\": \"b\"}]}", away, 1,
+                "{\n    \"cards\": [{\"copy\": 2, \"id\": \"entry-1\", \"finish\": \"b\"}]\n}\n");
+    static const ModProjectAdded not_there[] = { { "nope", 0, "{}", 1 } };
+    check_added("a removal of nothing changes nothing", "{\"id\": \"m\", \"cards\": [{\"id\": \"x\", \"copy\": 1}]}",
+                not_there, 1, "{\n    \"id\": \"m\",\n    \"cards\": [{\"id\": \"x\", \"copy\": 1}]\n}\n");
+    check_added("a removal alone makes no cards list", "{\"id\": \"m\"}", not_there, 1, "{\n    \"id\": \"m\"\n}\n");
+    /* Two entries with one key, no edit of it: both stay as they are. */
+    static const ModProjectAdded other[] = { { "other", 0, "{\"name\": \"z\"}", 0 } };
+    check_added("two entries of one key stay when it is not edited",
+                "{\"cards\": [{\"id\": \"k\", \"copy\": 1, \"finish\": \"a\"}, {\"id\": \"k\", \"copy\": 2, "
+                "\"finish\": \"b\"}, {\"id\": \"other\", \"copy\": 3}]}", other, 1,
+                "{\n    \"cards\": [\n        {\"id\": \"k\", \"copy\": 1, \"finish\": \"a\"},\n        "
+                "{\"id\": \"k\", \"copy\": 2, \"finish\": \"b\"},\n        {\"copy\": 3, \"id\": \"other\", "
+                "\"name\": \"z\"}\n    ]\n}\n");
+    /* What is refused: a bad key, a key twice, a copy that is no card, bad fields, a key the file has twice. */
+    static const ModProjectAdded empty_key[] = { { "", 1, "{}", 0 } };
+    static const ModProjectAdded long_key[] = { { "012345678901234567890123456789012345678901234567890123456789"
+                                                  "012345678901234567890123456789", 1, "{}", 0 } };
+    static const ModProjectAdded odd_key[] = { { "a b", 1, "{}", 0 } };
+    static const ModProjectAdded twice[] = { { "dup", 1, "{}", 0 }, { "dup", 2, "{}", 0 } };
+    static const ModProjectAdded no_copy[] = { { "x", 0, "{}", 0 } };
+    static const ModProjectAdded high_copy[] = { { "x", 723, "{}", 0 } };
+    static const ModProjectAdded list_fields[] = { { "x", 1, "[1]", 0 } };
+    static const ModProjectAdded odd_field[] = { { "x", 1, "{\"colour\": \"red\"}", 0 } };
+    static const ModProjectAdded edit_key[] = { { "k", 0, "{}", 0 } };
+    static const ModProjectAdded edit_copy[] = { { "k", 900, "{}", 0 } };
+    refuse_added("an empty key", "{}", empty_key, 1, "its key");
+    refuse_added("a key over 80 letters", "{}", long_key, 1, "its key");
+    refuse_added("a key with another letter", "{}", odd_key, 1, "its key");
+    refuse_added("a key twice", "{}", twice, 2, "is there twice");
+    refuse_added("a new card with no copy", "{}", no_copy, 1, "is a copy of no card");
+    refuse_added("a new card with a copy past the disc", "{}", high_copy, 1, "is a copy of no card");
+    refuse_added("fields that are not an object", "{}", list_fields, 1, "are not an object");
+    refuse_added("an unknown field", "{}", odd_field, 1, "unknown field");
+    refuse_added("a key the file has twice", "{\"cards\": [{\"id\": \"k\", \"copy\": 1}, {\"id\": \"k\", "
+                 "\"copy\": 2}]}", edit_key, 1, "two cards have the key");
+    refuse_added("an edit with a copy past the disc", "{\"cards\": [{\"id\": \"k\", \"copy\": 1}]}", edit_copy, 1,
+                 "is a copy of no card");
+}
+
 /* The same of a mod's own texts, with no card. */
 static void check_info(const char *what, const char *old, const char *name, const char *author, const char *version,
                        const char *description, const char *expected)
@@ -1247,6 +1426,7 @@ int main(void)
         }
         JsonText_Free(&out);
     }
+    added_tests();
     if (failures) {
         printf("%d failure(s)\n", failures);
         return 1;
