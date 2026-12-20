@@ -72,11 +72,19 @@ return function(app)
         end
     end
 
-    -- A search's rows: the opponents' (with their numbers) or the disc's cards.
+    -- A search's rows: the opponents' (with their numbers) or the cards', the mod's own without a number.
     local function found_text(who)
         if type(who) ~= "number" then return who end
         if adding == "duelist" then return string.format("%03d  %s", who, app.project:opponent_name(who)) end
-        return string.format("%03d  %s", who, app.project:disc(who).name)
+        if who > app.project.game.count then return "+  " .. app.project:card_name(who) end
+        return string.format("%03d  %s", who, app.project:card_name(who))
+    end
+
+    -- A card's row in a list: "+  Name" for one the mod adds, its number and name for a disc card.
+    local function card_text(id, name)
+        if not id then return tostring(name) end
+        if id > app.project.game.count then return "+  " .. tostring(name) end
+        return string.format("%03d  ", id) .. tostring(name)
     end
 
     local function draw_found(x, y, room, height, gap)
@@ -123,7 +131,7 @@ return function(app)
         for i, card in ipairs(cards) do if chosen and card.id == chosen then lit = i end end
         w:list("tower_deck", x, y, room, math.max(height - y - gap, w.row), #cards, function(i)
             local card = cards[i]
-            return (card.id and string.format("%03d  ", card.id) or "") .. tostring(card.name), tostring(card.copies)
+            return card_text(card.id, card.name), tostring(card.copies)
         end, lit)
     end
 
@@ -149,7 +157,7 @@ return function(app)
         y = y + w.row + gap // 2
         w:list("tower_reward", x, y, room, math.max(height - y - gap, w.row), #cards, function(i)
             local card = cards[i]
-            return (card.id and string.format("%03d  ", card.id) or "") .. tostring(card.name)
+            return card_text(card.id, card.name)
         end, chosen)
     end
 
@@ -211,7 +219,7 @@ return function(app)
     end
     local function filter()
         if adding ~= "duelist" then
-            found = app.project:search(search)
+            found = app.project:pool_search(search)
         else
             local wanted = search:lower()
             found = {}

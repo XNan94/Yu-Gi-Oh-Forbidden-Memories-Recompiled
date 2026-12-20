@@ -102,12 +102,12 @@ end
 function Packs.cards(project, pool)
     local out, at, total = {}, {}, 0
     local function add(name, weight)
-        local id = project:number_of(name)
+        local id = project:member_card(name)
         if not id and not (type(name) == "string" and name:find(":", 1, true)) or not whole(weight, 1, Packs.WEIGHT) then return end
         local key = id or name
         if at[key] then at[key].weight = at[key].weight + weight
         else
-            at[key] = {id = id, name = id and project:disc(id).name or name, weight = weight}
+            at[key] = {id = id, name = id and project:card_name(id) or name, weight = weight}
             out[#out + 1] = at[key]
         end
         total = total + weight
@@ -184,7 +184,10 @@ local function problem_of(project, entry)
         elseif slot.cards == nil or #Packs.cards(project, slot.cards) > 0 then deals = true end
         if is_object(slot) then
             for _, card in ipairs((Packs.cards(project, slot.cards))) do different[card.id or card.name] = true end
-            if slot.card ~= nil and project:number_of(slot.card) then different[project:number_of(slot.card)] = true end
+            if slot.card ~= nil then
+                local card = project:member_card(slot.card)
+                if card then different[card] = true end
+            end
         end
     end
     if not deals then return "It has no cards" end
@@ -217,12 +220,19 @@ end
 
 -- A card's weight in a pool, 0 to take it out. A list, whose cards weigh 1 each, stays one while that is enough.
 function Packs.set_card(project, at, tier, id, weight)
-    local pool, disc = type(tier.cards) == "table" and tier.cards or nil, project:disc(id).name
-    local name = project:number_of(disc) == id and disc or tostring(id)
+    local pool = type(tier.cards) == "table" and tier.cards or nil
+    local name = project:own_text(id)
+    if not name then
+        if id > project.game.count then name = tostring(id)
+        else
+            local disc = project:disc(id).name
+            name = project:number_of(disc) == id and disc or tostring(id)
+        end
+    end
     if type(pool) == "table" and not is_object(pool) or pool == nil then
         local items, had = {}, nil
         for _, each in ipairs(pool or {}) do
-            if project:number_of(each) ~= id then items[#items + 1] = each
+            if project:member_card(each) ~= id then items[#items + 1] = each
             elseif not had then
                 had = each
                 if weight > 0 then items[#items + 1] = each end
@@ -234,13 +244,13 @@ function Packs.set_card(project, at, tier, id, weight)
         for _, each in ipairs(items) do
             local key = tostring(each)
             if not weights[key] then order[#order + 1] = key end
-            weights[key] = project:number_of(each) == id and weight or (weights[key] or 0) + 1
+            weights[key] = project:member_card(each) == id and weight or (weights[key] or 0) + 1
         end
         return put_pool(project, at, tier, setmetatable(weights, {__order = order}))
     end
     local keep
     for _, member in ipairs(project:members_in_order(pool)) do
-        if project:number_of(member[1]) == id then
+        if project:member_card(member[1]) == id then
             if keep then pool = with(pool, member[1], nil) else keep = member[1] end
         end
     end

@@ -60,7 +60,10 @@ return function(app)
             w:button("pack_cancel", x + room - cancel, y, cancel, "Cancel")
             y = y + w.row + gap // 2
             w:list("pack_found", x, y, room, math.max(height - y - gap, w.row), #found, function(i)
-                return string.format("%03d  %s", found[i], app.project:disc(found[i]).name)
+                local id = found[i]
+                local name = app.project:card_name(id)
+                if id > app.project.game.count then return "+  " .. name end
+                return string.format("%03d  %s", id, name)
             end, #found > 0 and 1 or nil)
             return
         end
@@ -84,7 +87,8 @@ return function(app)
         for i, card in ipairs(cards) do if chosen and card.id == chosen then lit = i end end
         w:list("pack_cards", x, y, room, math.max(height - y - gap, w.row), #cards, function(i)
             local card = cards[i]
-            return (card.id and string.format("%03d  ", card.id) or "") .. card.name, string.format("%d  %.1f%%", card.weight, 100 * card.weight / total)
+            local name = card.id and (card.id > app.project.game.count and "+  " or string.format("%03d  ", card.id)) .. card.name or card.name
+            return name, string.format("%d  %.1f%%", card.weight, 100 * card.weight / total)
         end, lit)
     end
 
@@ -134,7 +138,7 @@ return function(app)
         if done then screen.act(done) end
     end
     local function filter()
-        found = app.project:search(search)
+        found = app.project:pool_search(search)
         w:scroll_to("pack_found", 1)
     end
 

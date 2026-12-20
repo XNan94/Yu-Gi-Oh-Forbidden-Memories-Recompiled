@@ -55,7 +55,7 @@ each opens what the other saved.
   that takes a pair away, and says where. An entry
   that makes several cards, and another mod's card, stay in the file as they are, outside the sums the screen shows.
   An entry with `"count"`, `"count_setting"` or `"variant_permille"`, or whose copy is no disc card, is shown and
-  kept, not edited. Left for later: naming it in packs, and its effects and password.
+  kept, not edited. Left for later: its effects and password.
 - **Effects**, in that pane: what the monster does on the field, up to eight, in the order they resolve. **Add** makes one and
   opens it; a row pressed twice, or **Change**, opens the one it says; **Up**, **Down** and **Remove** act on the row lit. An
   effect is a list of lines (when, what it does, to whom, how much, for each of which monsters), each opened by a press; only
@@ -77,6 +77,10 @@ each opens what the other saved.
   left out and says so; a wrong deck, field or number is told of too. Another name starts the climbs of its players over: a
   save knows the tower by it. The music, the stories, an unlock with conditions and the duelists a win unlocks are kept, and
   not changed here (`"tower"`, `editor/tower_rules.lua`).
+- In these three the mod's own cards are found first in the pickers, with a +, and may be named wherever a disc card may: in a
+  starter deck or pool, in a pack, in a floor's deck and among its reward cards. The three are written whole, so the card
+  goes in as its text, "mod-id:key:1" (`Project:own_text`), and is read back by it (`Project:member_card`): a bare number past
+  the disc's cards is no own card. **Take it out** refuses while one of them names the card.
 - **Map**: the campaign map's sixteen places. A place has what Confirm does, its four arrows (where each leads, the direction that
   takes it, when it is open by a story flag, its picture, its place on the screen and the frames of the move), the camera's
   numbers and, in the town, where the Millennium Puzzle stands. **As on the disc** puts one back. What the game would stumble on
@@ -414,7 +418,7 @@ Each step ends with the FM Editor still working and able to open what this one s
    adds has its deck and drops there too. Of a duelist, its name is what the tab edits: its other keys (a portrait, an
    unlock, its AI) are kept as the file has them.
 5. **New cards and pictures**. A card's pictures are shown and chosen (Cards, **Picture**). New cards are made;
-   naming them in drops, decks, fusions, equips and rituals is done; packs, the starter deck and the tower are next.
+   naming them in drops, decks, fusions, equips, rituals, packs, the starter decks and the tower is done.
 6. **The map**, edited on the map.
 7. **The desktop editor goes** once every screen of it has its place here. Its checks and its importer of modded discs
    stay as command line tools, and as the tests' second opinion on what this editor writes.

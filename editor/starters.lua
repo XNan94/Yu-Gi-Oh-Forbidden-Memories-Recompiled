@@ -53,11 +53,11 @@ function Starters.cards(project, kind, entry)
     for _, member in ipairs(project:members_in_order(cards_in(kind, entry))) do
         local name, count = member[1], member[2]
         if not (kind == "deck" and CONTROL[name]) and math.type(count) == "integer" and count > 0 and count <= Starters.MOST[kind] then
-            local id = project:number_of(name)
+            local id = project:member_card(name)
             local row = id and at[id]
             if row then row.count = row.count + count
             elseif id or name:find(":", 1, true) then
-                row = {id = id, name = id and project:disc(id).name or name, count = count}
+                row = {id = id, name = id and project:card_name(id) or name, count = count}
                 out[#out + 1] = row
                 if id then at[id] = row end
             end
@@ -114,10 +114,18 @@ function Starters.set_card(project, kind, at, id, count)
     if not is_object(entry) then return end
     local cards, names = cards_in(kind, entry) or setmetatable({}, {__order = {}}), {}
     for _, member in ipairs(project:members_in_order(cards)) do
-        if not (kind == "deck" and CONTROL[member[1]]) and project:number_of(member[1]) == id then names[#names + 1] = member[1] end
+        if not (kind == "deck" and CONTROL[member[1]]) and project:member_card(member[1]) == id then names[#names + 1] = member[1] end
     end
-    local disc = project:disc(id).name
-    local keep = names[1] or not CONTROL[disc] and project:number_of(disc) == id and disc or tostring(id)
+    -- The text the file writes for it: an own card by its identity (the disc's table has it not), a disc card by its name.
+    local own = math.type(id) == "integer" and id > project.game.count
+    local text
+    if own then text = project:own_text(id) else text = project:disc(id).name end
+    local keep = names[1]
+    if not keep and not CONTROL[text] then
+        if own then keep = text
+        elseif project:number_of(text) == id then keep = text end
+    end
+    keep = keep or tostring(id)
     for _, name in ipairs(names) do if name ~= keep then cards = with(cards, name, nil) end end
     cards = with(cards, keep, count > 0 and math.min(count, Starters.MOST[kind]) or nil)
     put_entry(project, kind, at, kind == "deck" and cards or with(entry, "cards", cards))
