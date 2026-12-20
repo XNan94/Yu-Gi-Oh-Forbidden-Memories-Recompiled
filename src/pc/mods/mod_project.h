@@ -37,8 +37,15 @@ typedef struct ModProjectPool {
     int own_count, also_count;
 } ModProjectPool;
 
-/* One fusion rule the editor set: the two cards of the pair (either order) and what they make, 0 to forbid it. */
-typedef struct ModProjectFusion { int a, b, result; } ModProjectFusion;
+/* One fusion rule the editor set: the two cards of the pair (either order) and what they make, 0 to forbid it.
+ * `drop` 1: the pair's rules leave the file and none is written in their place (a null would forbid the
+ * fusion a copy has from its base). */
+typedef struct ModProjectFusion { int a, b, result; int drop; } ModProjectFusion;
+
+/* One card the mod itself adds, as the editor numbers it: `id` the number the editor gives the mod's own cards
+ * (723 up, disc cards are 1 to 722), `text` the key the mod's "cards" entry has, which mod.json writes as
+ * "<mod id>:<key>:1" wherever a card is a text. */
+typedef struct ModProjectOwn { int id; const char *text; } ModProjectOwn;
 
 /* One equip entry the editor set: `card` the disc equip card's number (1 to 722), `present` whether mod.json is to
  * have the entry at all (0: the card's own entry is taken away), `body` a JSON object's text with the entry's
@@ -121,6 +128,10 @@ typedef struct ModProject {
     int member_count;
     const ModProjectPassword *passwords; /* no card twice; may be NULL when password_count is 0 */
     int password_count;
+    /* The mod's own cards, by the number the editor gives them (723 up, disc cards are 1 to 722):
+     * mod.json writes each one as the text ("<mod id>:<key>:1"). May be NULL when own_count is 0. */
+    const ModProjectOwn *own;
+    int own_count;
     /* The cards the mod adds, in the order a new one is written; no key twice. A key the file has changes that
      * entry where it is, and `removed` takes it away; one it has not makes a new entry at the end of "cards". */
     const ModProjectAdded *added;    /* may be NULL when added_count is 0 */

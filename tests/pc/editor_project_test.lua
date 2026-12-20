@@ -1480,6 +1480,48 @@ local function fusion_tests()
     local big = Project.new(many, Names, "mods/x", "x")
     assert(#big:fusion_rows() == 2, "two pairs of a card mod's ids are two rows: " .. #big:fusion_rows())
     assert(big:disc_result(1, 1030) == 7 and big:disc_result(2, 6) == 8, "each keeps its own result")
+
+    -- A pair with one of the mod's own cards, moved from no rule to never to a result and back:
+    -- what the screen shows is written once, and nothing after the Save.
+    local had = Project.Added
+    Project.Added = dofile((project_path:gsub("project%.lua$", "")) .. "added_cards.lua")
+    local function rule(state)
+        if state == "none" then return nil end
+        if state == "never" then return setmetatable({with = {2, "x:ding:1"}, result = false}, {__null = {result = true}}) end
+        return {with = {2, "x:ding:1"}, result = state}
+    end
+    local function set(p, own, state) p:set_fusion(2, own, state == "none" and "disc" or state ~= "never" and state or nil) end
+    local function shown(p, own)
+        local r = p:fusion_of(2, own)
+        return not r and "none" or r.result or "never"
+    end
+    -- What a move writes: nothing, a drop, a never (a null) or the result.
+    local function written(p)
+        local e = p:fusion_edits()
+        return #e == 0 and "-" or (e[1].drop and "drop" or e[1].result or "null")
+    end
+    local function wanted(from, to)
+        return from == to and "-" or to == "none" and "drop" or to == "never" and "null" or to
+    end
+    for _, from in ipairs({"none", "never", 4, 5}) do
+        for _, to in ipairs({"none", "never", 4, 5}) do
+            local p = fused({id = "x", cards = {{copy = 1, id = "ding", name = "Ding"}}, fusions = {rule(from)}})
+            local own = p:added_cards()[1].id
+            local where = "file " .. from .. " -> screen " .. to
+            assert(shown(p, own) == from, where .. ": the file's state is shown: " .. shown(p, own))
+            assert(#p:fusion_edits() == 0, where .. ": nothing to write when opened")
+            set(p, own, to)
+            assert(written(p) == wanted(from, to), where .. ": written " .. written(p))
+            p:save(function() return true end)
+            assert(shown(p, own) == to, where .. ": the screen after Save: " .. shown(p, own))
+            assert(#p:fusion_edits() == 0, where .. ": nothing left after Save")
+            for _, next_ in ipairs({"none", "never", 4}) do
+                set(p, own, next_)
+                assert(written(p) == wanted(to, next_), where .. ", then " .. next_ .. ": written " .. written(p))
+            end
+        end
+    end
+    Project.Added = had
 end
 
 -- --- rituals --------------------------------------------------------------

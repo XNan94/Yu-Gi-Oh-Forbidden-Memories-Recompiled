@@ -1278,11 +1278,20 @@ end
 -- cannot show it (it stays in the file, untouched).
 function Project:read_fusion(rule)
     if type(rule) ~= "table" then return nil end
+    -- A card as a pool names one, but an entry the editor only shows (locked) is left unread, as is another mod's.
+    local function card_of(value)
+        local card = self:pool_card(value)
+        if card and card > self.game.count then
+            local item = self.added_rules and self.added_rules.by_id(self.added, card)
+            if not item or item.locked then return nil end
+        end
+        return card
+    end
     if rule.remove ~= nil then
         if rule.remove == "all" and self:number_of(rule.remove) == nil then -- exactly (tables.c removes_all)
             return {all = true}
         end
-        local card = self:number_of(rule.remove)
+        local card = card_of(rule.remove)
         return card and {remove = card} or nil
     end
     if type(rule.with) ~= "table" or #rule.with ~= 2 then return nil end
@@ -1290,7 +1299,7 @@ function Project:read_fusion(rule)
     -- no "result" member at all, or one that is not a card (a boolean), is one
     -- it notes and drops, so the disc's answer stands; "result": null (or 0) is
     -- the one that forbids the pair.
-    local a, b = self:number_of(rule.with[1]), self:number_of(rule.with[2])
+    local a, b = card_of(rule.with[1]), card_of(rule.with[2])
     if not a or not b then return nil end
     local result = rule.result
     if result == nil or (result == false and not is_null(rule, "result")) then
@@ -1300,7 +1309,7 @@ function Project:read_fusion(rule)
         -- A null (or a 0) is the forbid.
         result = nil
     else
-        result = self:number_of(result)
+        result = card_of(result)
         if not result then
             -- A card the editor cannot name, which the game may: its rule still answers for the pair
             -- (the last one in the file, which this one may be: fusion_unread, read_fusions).
@@ -1385,7 +1394,7 @@ local function fusion_made(self, edits)
         if edit.disc then
             -- As the disc has it: a pair it does not fuse is taken out of the table altogether.
             local e, result = entry(edit.a, edit.b), disc[pair_key(edit.a, edit.b)]
-            e.result, e.mod, e.gone, e.all = result, false, result == nil, nil
+            e.result, e.mod, e.gone, e.all, e.drop = result, false, result == nil, nil, edit.drop
         else
             put(edit.a, edit.b, edit.result, true)
         end
@@ -1407,17 +1416,28 @@ function Project:fusion_rows()
     if self.fusion_rows_cache then return self.fusion_rows_cache end
     local rows = {}
     for _, e in ipairs(self:fusion_table()) do
-        if not e.gone and not (e.result == nil and self:disc_result(e.a, e.b) == nil) then
-            -- The mod's only when the pair is not as the disc has it now.
+        -- A pair of the mod's own cards that the mod forbids is shown ("never"), so it can be put as on the disc.
+        local own = e.a > self.game.count or e.b > self.game.count
+        if not e.gone and not (e.result == nil and self:disc_result(e.a, e.b) == nil and not (own and e.mod)) then
+            -- The mod's only when the pair is not as the disc has it now, or for an own pair it forbids: both
+            -- results are nil there, and it must still be put as on the disc.
             rows[#rows + 1] = {a = e.a, b = e.b, result = e.result,
-                               mod = e.mod and e.result ~= self:disc_result(e.a, e.b)}
+                               mod = e.mod and (e.result ~= self:disc_result(e.a, e.b) or (own and e.result == nil))}
         end
     end
     self.fusion_rows_cache = rows
     return rows
 end
 
-function Project:fusion_name(id) return self:disc(id).name end
+function Project:fusion_name(id) return self:card_name(id) end
+
+-- The name of an own card's base, or nil for a card that is not the mod's: a copy fuses as its base does.
+function Project:fusion_base(id)
+    local item = math.type(id) == "integer" and id > self.game.count and self.added_rules and
+        self.added_rules.by_id(self.added, id)
+    if not item or not item.base then return nil end
+    return self:card_name(item.base)
+end
 
 function Project:fusion_of(a, b)
     for _, row in ipairs(self:fusion_rows()) do
@@ -1438,7 +1458,18 @@ function Project:set_fusion(a, b, result)
     for i = #self.fusion_screen, 1, -1 do
         if self.fusion_screen[i].a == a and self.fusion_screen[i].b == b then table.remove(self.fusion_screen, i) end
     end
-    self.fusion_screen[#self.fusion_screen + 1] = {a = a, b = b, result = result, disc = result == "disc"}
+    -- For a pair with one of the mod's own cards, as on the disc is not a null: a copy makes its base's fusions
+    -- when no rule names it, and a null forbids them. A rule the file has is dropped instead.
+    local drop = false
+    if result == "disc" and (a > self.game.count or b > self.game.count) then
+        local k = pair_key(a, b)
+        for _, rule in ipairs(self.fusion_file) do
+            if rule.a and pair_key(rule.a, rule.b) == k then drop = true end
+        end
+        -- A rule the editor cannot read is the pair's too (the game reads it): it is dropped as well.
+        if self.fusion_unread[k] then drop = true end
+    end
+    self.fusion_screen[#self.fusion_screen + 1] = {a = a, b = b, result = result, disc = result == "disc", drop = drop}
     self:fusion_touched()
 end
 
@@ -1470,13 +1501,22 @@ function Project:fusion_edits()
     -- whose file rule the editor cannot read is not known, so its edit is.
     local alone_at = {}
     for _, f in ipairs(fusion_made(self, {})) do alone_at[pair_key(f.a, f.b)] = f end
+    local function state(x)
+        if not x or x.gone then return "none" end
+        return x.result or "never"
+    end
     local function file_says(k, e)
         if self.fusion_unread[k] then return false end
+        -- A pair with one of the mod's own cards: no rule, a forbidden one and a result are three answers, for a
+        -- copy fuses as its base when no rule names it.
+        if e.a > self.game.count or e.b > self.game.count then return state(alone_at[k]) == state(e) end
         local f = alone_at[k]
         if not f then return false end
         local f_shown = not f.gone and not (f.result == nil and self:disc_result(f.a, f.b) == nil)
         local e_shown = not e.gone and not (e.result == nil and self:disc_result(e.a, e.b) == nil)
-        if not f_shown or not e_shown then return f_shown == e_shown end
+        if not f_shown or not e_shown then
+            return f_shown == e_shown
+        end
         return f.result == e.result
     end
     -- The results whose every recipe is gone, and not by a "remove": "all", and one of whose
@@ -1494,7 +1534,8 @@ function Project:fusion_edits()
     table.sort(removed)
     for _, result in ipairs(removed) do taken[result] = true end
     local out = {}
-    -- One remove rule is enough to take every recipe of a result away; the file's others stay.
+    -- One remove rule is enough to take every recipe of a result away; the file's others stay. Only the disc's
+    -- results: a result of the mod's has no row there, so the disc makes none of it.
     for _, result in ipairs(removed) do out[#out + 1] = {remove = result} end
     -- What the file says of a pair, in the shape of an edit's result: its last rule wins, as the
     -- game reads the rules in order (tables.c read_fusion).
@@ -1530,11 +1571,18 @@ function Project:fusion_edits()
     for _, k in ipairs(order) do
         local e = eff[k]
         if screen_at[k] and not file_says(k, e) and not self:disc_result(e.a, e.b) then
-            if e.gone then
+            if e.drop then
+                -- As on the disc: the pair's rules are taken away, and none written (a null would forbid them).
+                if named[k] or self.fusion_unread[k] then out[#out + 1] = {with = {e.a, e.b}, drop = true} end
+            elseif e.gone then
                 if named[k] and not e.all then out[#out + 1] = {with = {e.a, e.b}} end
             elseif e.result == nil then
-                -- Taken out: a result the file gives (or may, unread) is written as a null.
-                if (named[k] and file_result[k] ~= nil) or self.fusion_unread[k] then
+                -- Taken out: a result the file gives (or may, unread) is written as a null. A pair with one of the
+                -- mod's own cards is written so whenever the file does not already forbid it: a null is not a no
+                -- rule there (a copy makes its base's fusions).
+                if e.a > self.game.count or e.b > self.game.count then
+                    if not written(k, nil) then out[#out + 1] = {with = {e.a, e.b}} end
+                elseif (named[k] and file_result[k] ~= nil) or self.fusion_unread[k] then
                     out[#out + 1] = {with = {e.a, e.b}}
                 end
             elseif not written(k, e.result) then
@@ -1552,22 +1600,27 @@ function Project:fusion_edits()
         if rule.a then last_written[pair_key(rule.a, rule.b)] = i end
     end
     for _, rule in ipairs(out) do
-        local read = as_read(rule)
-        local had = false
-        if read.a then
-            local i = last_written[pair_key(read.a, read.b)]
-            if i and written[i] and same_rule(written[i], read) then
-                written[i], had = nil, true
-            end
+        if rule.drop then
+            -- Always written: what it asks is that the pair's rule go.
+            kept[#kept + 1] = rule
         else
-            for i = 1, #written do
-                if written[i] and same_rule(written[i], read) then
+            local read = as_read(rule)
+            local had = false
+            if read.a then
+                local i = last_written[pair_key(read.a, read.b)]
+                if i and written[i] and same_rule(written[i], read) then
                     written[i], had = nil, true
-                    break
+                end
+            else
+                for i = 1, #written do
+                    if written[i] and same_rule(written[i], read) then
+                        written[i], had = nil, true
+                        break
+                    end
                 end
             end
+            if not had then kept[#kept + 1] = rule end
         end
-        if not had then kept[#kept + 1] = rule end
     end
     self.fusion_edit_cache = kept
     return kept
@@ -1576,7 +1629,7 @@ end
 -- The rules Save wrote are the file's now, and the screen's edits are in them.
 function Project:fusion_saved(rules)
     for _, rule in ipairs(rules) do
-        if rule.with then
+        if rule.drop or rule.with then
             -- Every rule of the pair leaves the file, one whose result the editor cannot read too,
             -- as the C writer has it (mod_project.c rule_stays): the one written comes at the end.
             local a, b = math.min(rule.with[1], rule.with[2]), math.max(rule.with[1], rule.with[2])
@@ -1586,7 +1639,8 @@ function Project:fusion_saved(rules)
             end
             self.fusion_file = kept
             self.fusion_unread[k] = nil
-            kept[#kept + 1] = {a = a, b = b, result = rule.result}
+            -- As on the disc: nothing is written of the pair (a null would forbid it).
+            if not rule.drop then kept[#kept + 1] = {a = a, b = b, result = rule.result} end
         else
             local read = self:read_fusion(rule)
             if read then
@@ -4430,12 +4484,8 @@ function Project:remove_added(item)
     if not self.added_rules then return false end
     local uses = self:card_uses(item)
     if #uses > 0 then
-        local more = ""
-        if #uses > 1 then
-            local n = #uses - 1
-            more = n == 1 and " and 1 more place" or string.format(" and %d more places", n)
-        end
-        return false, "It is in " .. uses[1] .. more .. ": take it out there first"
+        local more = #uses > 1 and string.format(" (+%d more)", #uses - 1) or ""
+        return false, "Still in " .. uses[1] .. more
     end
     return self.added_rules.remove(self.added, item)
 end
@@ -4460,16 +4510,25 @@ function Project:card_uses(item)
         if value == text then return true end
         return copy and short ~= nil and value == short
     end
+    -- A card of an entry that makes several, or a locked one, has no id: the file names it "mod:key:n", and only
+    -- in the sections a screen writes it in (drops, decks, fusions), so any of its cards there is a use of it.
+    local prefix = item.id == nil and (self.added_rules.text(item, self:mod_id()):gsub(":%d+$", "")) .. ":" or nil
+    local function names_any(value)
+        if type(value) ~= "string" or not prefix then return false end
+        if value:sub(1, #prefix) ~= prefix then return false end
+        local rest = value:sub(#prefix + 1)
+        return rest ~= "" and rest:match("^%d+$") ~= nil
+    end
     -- Whether a table has it, at any depth, each table once.
     local function walk(value, seen, copy_ok)
         if type(value) ~= "table" then return false end
         if seen[value] then return false end
         seen[value] = true
         for key, each in pairs(value) do
-            if names(key) then return true end
+            if names(key) or names_any(key) then return true end
             if type(each) == "table" then
                 if walk(each, seen, copy_ok) then return true end
-            elseif names(each, copy_ok and key == "copy") then return true end
+            elseif names(each, copy_ok and key == "copy") or names_any(each) then return true end
         end
         return false
     end
@@ -4496,6 +4555,14 @@ function Project:card_uses(item)
     for _, each in ipairs(entries) do
         if walk(each.entry, {}, true) then out[#out + 1] = "the card " .. each.name end
     end
+    -- The fusions as the screen has them now: a rule naming it as a material or as a result.
+    for _, row in ipairs(self:fusion_rows()) do
+        if row.a == item.id or row.b == item.id then
+            out[#out + 1] = "a fusion with " .. self:fusion_name(row.a == item.id and row.b or row.a)
+        elseif row.result == item.id then
+            out[#out + 1] = "a fusion that makes it"
+        end
+    end
     local members = {}
     for _, name in ipairs(Project.MEMBERS) do members[name] = true end
     for _, name in ipairs(Project.MEMBERS) do
@@ -4503,8 +4570,10 @@ function Project:card_uses(item)
     end
     for _, member in ipairs(self:members_in_order(manifest)) do
         local name, value = member[1], member[2]
-        if name ~= "cards" and name ~= "drops" and name ~= "decks" and not members[name] then
+        if name ~= "cards" and name ~= "drops" and name ~= "decks" and name ~= "fusions" and not members[name] then
             if walk(value, {}, false) then out[#out + 1] = string.format("mod.json's \"%s\"", tostring(name)) end
+        elseif prefix and (name == "drops" or name == "decks" or name == "fusions") then
+            if walk(value, {}, false) then out[#out + 1] = string.format("mod.json's \"%s\"", name) end
         end
     end
     return out
@@ -4556,9 +4625,18 @@ function Project:save(write)
     local passwords = self:password_edits()
     local added = self.added_rules and self.added_rules.edits(self.added) or nil
     if added and #added == 0 then added = nil end
+    -- The fusions name the mod's own cards by text: their id as the editor has it, and what mod.json calls it. A card
+    -- removed since the last Save is there too: the file being read still names it.
+    local own = nil
+    for _, item in ipairs(self.added or {}) do
+        if not item.locked and item.id then
+            own = own or {}
+            own[item.id] = self.added_rules.text(item, self:mod_id())
+        end
+    end
     local ok, why = write(self.folder, (self.is_new or about.name) and self.name or nil, cards, written_drops, fusions, equips, rituals,
                         self:duelist_value(), next(about) ~= nil and about or nil, passwords,
-                        next(self.member_edits) ~= nil and self.member_edits or nil, added)
+                        next(self.member_edits) ~= nil and self.member_edits or nil, added, own)
     if not ok then return nil, why end
     if self.added_rules then self.added_rules.saved(self.added) end
     for _, key in ipairs(INFO) do

@@ -51,10 +51,10 @@ each opens what the other saved.
   `"id"`) is made from the name once and never changes: a player's save knows the card by it. It can now be put in an
   opponent's drops and deck too (Drops, Decks, **Add a card**: the mod's own stand first, with a +). mod.json has it
   as "mod-id:key:1", the identity the game knows it by; it takes its part of the 2048 and counts for the 14 cards a
-  deck needs. **Take it out** refuses while the mod still names the card, and says where. An entry that makes several
-  cards, and another mod's card, stay in the file as they are, outside the sums the screen shows. An entry with
-  `"count"`, `"count_setting"` or `"variant_permille"`, or whose copy is no disc card, is shown and kept, not edited.
-  Left for later: naming it in fusions and packs, and its effects and password.
+  deck needs. **Take it out** refuses while the mod still names the card, in a fusion too, and says where. An entry
+  that makes several cards, and another mod's card, stay in the file as they are, outside the sums the screen shows.
+  An entry with `"count"`, `"count_setting"` or `"variant_permille"`, or whose copy is no disc card, is shown and
+  kept, not edited. Left for later: naming it in packs, and its effects and password.
 - **Effects**, in that pane: what the monster does on the field, up to eight, in the order they resolve. **Add** makes one and
   opens it; a row pressed twice, or **Change**, opens the one it says; **Up**, **Down** and **Remove** act on the row lit. An
   effect is a list of lines (when, what it does, to whom, how much, for each of which monsters), each opened by a press; only
@@ -98,16 +98,24 @@ each opens what the other saved.
 - **The drops**, under the Drops button: the opponents on the left, changed ones marked; on the right one of their pools
   (S/A-POW, B/C/D or S/A-TEC) as the mod makes it, its cards by weight with their chance in percent of 2048, followed
   by ", shared by N" when N cards take it: the mod's own cards won (or dealt) in that card's place have their even part
-  of it. A card's weight is typed in the field, **Add a card** searches the disc's 722 for one (type, Enter takes
-  the first found, then type its weight and Enter again), **Take out** removes the chosen card and
+  of it. A row of the mod's own card has the chance of its own weight alone, without its part of its base's. A card's
+  weight is typed in the field, **Add a card** searches the mod's own cards and the disc's 722 for one (type, Enter
+  takes the first found, then type its weight and Enter again), **Take out** removes the chosen card and
   **As on the disc** puts the pool back as the disc has it.
   The cards the mod adds, changes or takes out come first and say so; a weight given to one taken out brings it back.
 - **The fusions**, under the Fusions button: the disc's fusion table with the mod's rules over it (this mod's:
   another installed mod's rules are not shown, as on Drops), as one list (card A + card B, and what it makes,
   "never" for a forbidden pair, "mod" for a pair the mod changed), with a search by card name or number. Above it,
-  a new rule: **First card**, **Second card** and **Result card** open a picker (a search and the disc's cards it
-  finds), and **Add fusion** sets the pair. **Take out** forbids the chosen pair, **As on the disc** puts it back as
-  the disc has it; a pair taken out that the disc does not fuse leaves the list, and nothing is chosen any more.
+  a new rule: **First card**, **Second card** and **Result card** open a picker (a search, the mod's own cards first
+  with a +, then the disc's cards it finds), and **Add fusion** sets the pair. A card the mod adds can be a material
+  and the result; in mod.json it is "mod-id:key:1". A copy also makes its base's fusions in the game, and the screen
+  says so for an own card: a rule that names the copy itself comes before one that names its base, so
+  {"with": [own, X], "result": null} forbids one. The fusions a copy has from its base are not listed: the screen only
+  says it has them. For a pair with one of the mod's own cards, **Take out** forbids it ("result": null; the row stays
+  and says "never"), and **As its base** (the button's name there) deletes the mod's rule, so that the copy makes its
+  base's fusions again. **As on the disc** puts a disc pair back as the disc has it; a pair taken out that the disc
+  does not fuse leaves the list, and nothing is chosen any more. Save writes the pairs changed on the screen, when
+  that is not what the file makes of them already, and no other.
 - **The rituals**, under the Rituals button: the disc's ritual table with the mod's rules over it, as one list
   (the ritual card and what it summons, "taken away" for a ritual the mod removes, "mod" for one it changed), with
   a search by card name or number. Pick one: below, its three tributes (**Tribute 1-3**) and its **Result** open a
@@ -177,7 +185,7 @@ What it does, and what it writes:
   it again), the `"setting"` entry, and the file-name tables the editor does not show (a rule naming a file the editor
   cannot read stays in the file as it is).
 - Limits: `DISC_FUSION_LIST_MAX` (262144 rows, `src/pc/cards/disc_fusions.h`) is the most the disc's table can be;
-  the disc has 5297 rows. `yfm.cards.fusions` allocates for the rows the disc has, not for the limit. A rule the editor
+  the disc has 25,146 rows. `yfm.cards.fusions` allocates for the rows the disc has, not for the limit. A rule the editor
   cannot read (a card not on the disc, a malformed `"with"`) is left in the file and not shown.
 
 ## The Equips tab
@@ -391,7 +399,7 @@ Each step ends with the FM Editor still working and able to open what this one s
    adds has its deck and drops there too. Of a duelist, its name is what the tab edits: its other keys (a portrait, an
    unlock, its AI) are kept as the file has them.
 5. **New cards and pictures**. A card's pictures are shown and chosen (Cards, **Picture**). New cards are made;
-   naming them in drops and decks is done; fusions, equips, rituals, packs, the starter deck and the tower are next.
+   naming them in drops, decks and fusions is done; equips, rituals, packs, the starter deck and the tower are next.
 6. **The map**, edited on the map.
 7. **The desktop editor goes** once every screen of it has its place here. Its checks and its importer of modded discs
    stay as command line tools, and as the tests' second opinion on what this editor writes.

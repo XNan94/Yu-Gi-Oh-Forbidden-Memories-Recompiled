@@ -114,7 +114,7 @@ function project.read(name)
     if manifest then return manifest end
     return nil, "cannot read " .. name
 end
-function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info, passwords, members, added)
+function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info, passwords, members, added, own)
     if save_fails == "raises" then error("the writer broke") end
     if save_fails then return nil, "disk full" end
     -- The pool edits are a list (project.lua pool_edits); the checks here ask for one by its opponent and pool.
@@ -125,7 +125,7 @@ function project.save(name, title, changed, drops, fusions, equips, rituals, due
     end
     saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = by_opponent, list = drops, fusions = fusions,
                         equips = equips, rituals = rituals, duelists = duelists, passwords = passwords, info = info,
-                        members = members, added = added}
+                        members = members, added = added, own = own}
     return true
 end
 function project.play(name)
@@ -752,13 +752,14 @@ check("8g14. a pair the file has twice is set once, and setting it again writes 
     assert(#saved == count or next(saved[#saved].fusions or {}) == nil, "a second Save writes no fusion")
 end)
 
--- Draws and presses at a phone's size (1600x720, unit 2, touch 90), then puts it all back.
-local function phone(f)
-    local unit, touch = ui.unit, ui.touch
-    ui.unit, ui.touch = 2, 90
+-- Draws and presses at a phone's size (1600x720, unit 2, touch 90 unless given), then puts it all back.
+local function phone(f, width, height, unit, touch)
+    width, height, unit, touch = width or 1600, height or 720, unit or 2, touch or 90
+    local had_unit, had_touch = ui.unit, ui.touch
+    ui.unit, ui.touch = unit, touch
     local function big()
         texts, fills, pictures = {}, {}, {}
-        draw(1600, 720)
+        draw(width, height)
     end
     local function press_big(text)
         local t = has(text)
@@ -769,7 +770,7 @@ local function phone(f)
     end
     big()
     local ok, why = pcall(f, press_big)
-    ui.unit, ui.touch = unit, touch
+    ui.unit, ui.touch = had_unit, had_touch
     show()
     if not ok then error(why, 0) end
 end
@@ -3278,7 +3279,7 @@ local function naming_tests()
         press("+  Ding")
         press("Frame, text, drops")
         press("Take it out")
-        assert(starts("It is in the S/A-POW of"), "the message: " .. tostring(texts[#texts] and texts[#texts].text))
+        assert(starts("Still in the S/A-POW of Simon Muran"), "the message: " .. tostring(texts[#texts] and texts[#texts].text))
         press("Drops")
         press("+  Ding")
         press("Take out")
@@ -3394,12 +3395,17 @@ local function naming_tests()
         open_used({cards = {{copy = 7, id = "ding", name = "Ding"},
                             {copy = "mod:ding", id = "shiny", name = "Shiny", variant_permille = 500}}})
         press("Take it out")
-        assert(starts("It is in the card Shiny"), "the variant's name: " .. tostring(starts("It is")))
+        assert(starts("Still in the card Shiny"), "the variant's name: " .. tostring(starts("Still")))
         assert(has("+  Ding"), "and the card is still listed")
-        -- (2) a section the editor only keeps names it
+        -- (2) a fusion that names it is told as the fusion itself
         open_used({fusions = {{with = {"mod:ding:1", 5}, result = 9}}})
         press("Take it out")
-        assert(has_part("fusions"), "the fusions are named: " .. tostring(starts("It is")))
+        assert(has_part("Still in a fusion with Card 5"), "the fusion is named: " .. tostring(starts("Still")))
+        assert(has("+  Ding"), "and the card is still listed")
+        -- (2b) a section the editor only keeps names it
+        open_used({my_notes = {"mod:ding:1"}})
+        press("Take it out")
+        assert(has_part('mod.json\'s "my_notes"'), "the section is named: " .. tostring(starts("Still")))
         assert(has("+  Ding"), "and the card is still listed")
         -- (3) a fixed deck names it
         local fixed = {fixed = true}
@@ -3407,7 +3413,7 @@ local function naming_tests()
         fixed["mod:ding:1"] = 1
         open_used({decks = {["Simon Muran"] = fixed}})
         press("Take it out")
-        assert(starts("It is in the deck of Simon Muran"), "the fixed deck: " .. tostring(starts("It is")))
+        assert(starts("Still in the deck of Simon Muran"), "the fixed deck: " .. tostring(starts("Still")))
         assert(has("+  Ding"), "and the card is still listed")
         -- Allowed: no one names this one, while another own card is named
         open_used({cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 7, id = "other", name = "Other"}},
@@ -3425,7 +3431,7 @@ local function naming_tests()
         open_used({cards = {{copy = 7, id = "ding", name = "Ding"},
                             {copy = "mod:ding", id = "shiny", name = "Shiny", variant_permille = 500}}})
         press("Take it out")
-        assert(starts("It is in the card Shiny"), "refused first: " .. tostring(starts("It is")))
+        assert(starts("Still in the card Shiny"), "refused first: " .. tostring(starts("Still")))
         press("+  Shiny")
         press("Take it out")
         press("Save")
@@ -3436,6 +3442,450 @@ local function naming_tests()
         press("Save")
         local s = saved[#saved]
         assert(s.added and s.added[1] and s.added[1].removed == true, "saved as removed")
+    end)
+
+    check("52k. a drops entry naming mod:ding:2 keeps a card of count 2, and it goes when nothing names it", function()
+        local entry = {copy = 7, id = "ding", name = "Ding", count = 2}
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {entry},
+                                   drops = {["Simon Muran"] = {pow = {["mod:ding:2"] = 500}}}}}})
+        press("Old")
+        press("+  Ding")
+        press("Take it out") -- a card of count 2 is only shown: no page to open
+        assert(starts('Still in mod.json\'s "drops"'), "kept: " .. tostring(starts("Still")))
+        assert(has("+  Ding"), "and the card is still listed")
+        press("Drops")
+        assert(not has("+  Ding"), "a card of count 2 is no row of the Drops tab")
+        -- The same mod without the drops: nothing names it, so it goes.
+        open_own({count = 2})
+        press("+  Ding")
+        press("Take it out")
+        assert(not has("+  Ding"), "nothing names it: it goes")
+    end)
+
+    check("53a. Fusions: a rule with the own card is added, and one making it", function()
+        open_own()
+        press("Fusions")
+        press("First card")
+        local ding, disc = has("+  Ding"), has("001  Card 1")
+        assert(ding, "the own card is listed with nothing typed")
+        assert(disc and ding.middle < disc.middle, "and above the disc's cards")
+        press("A name or number")
+        type("din")
+        assert(has("+  Ding"), "part of its name finds it")
+        press("+  Ding")
+        pick("Second card", 5)
+        pick("Result card", 9)
+        press("Add fusion")
+        press("Save")
+        local rules = saved[#saved].fusions
+        assert(rules and #rules == 1, "one rule written")
+        local rule = rules[1]
+        assert((rule.with[1] == 5 and rule.with[2] == 723) or (rule.with[1] == 723 and rule.with[2] == 5), "the pair")
+        assert(rule.result == 9, "its result")
+        local own = saved[#saved].own
+        assert(own and own[723] == "mod:ding:1", "the own card named by Save's last argument")
+        -- A rule making the own card.
+        pick("First card", 1)
+        pick("Second card", 2)
+        press("Result card")
+        press("A name or number")
+        type("din")
+        press("+  Ding")
+        press("Add fusion")
+        press("Save")
+        local made = saved[#saved].fusions
+        assert(made and #made == 1 and made[1].result == 723, "the own card as the result")
+    end)
+
+    check("53b. a file's fusion naming the own card opens in the table, found by its name, and taken away is not written", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   fusions = {{with = {"mod:ding:1", 5}, result = 9}}}}})
+        press("Old")
+        press("Fusions")
+        assert(has("005  Card 5 + Ding"), "the rule is in the table: " .. tostring(has("005  Card 5 + Ding")))
+        press("Card name or number")
+        type("ding")
+        assert(has("005  Card 5 + Ding"), "found by the own card's name")
+        press("005  Card 5 + Ding")
+        press("As its base")
+        assert(not has("005  Card 5 + Ding"), "the row is gone")
+        press("Save")
+        local rules = saved[#saved] and saved[#saved].fusions or {}
+        assert(#rules == 1, "one edit: " .. #rules)
+        assert(rules[1].drop == true and rules[1].with[1] == 5 and rules[1].with[2] == 723, "the drop of 5 and 723")
+        local count = #saved
+        press("Save")
+        assert(#saved == count, "a second Save writes nothing")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Ding"), "the card can be taken out then")
+    end)
+
+    check("53c. a rule with another mod's card, or with mod:ding, is left untouched and shown with no name", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   fusions = {{with = {"other:card:1", 5}, result = 9}, {with = {"mod:ding", 6}, result = 9}}}}})
+        press("Old")
+        press("Fusions")
+        for _, t in ipairs(texts) do
+            assert(not t.text:find("other:card", 1, true) and not t.text:find("mod:ding", 1, true),
+                   "no name is made for a card it does not know: " .. t.text)
+        end
+        press("Save")
+        assert(#saved == 0, "nothing changed: the rules are left as they are")
+    end)
+
+    check("53d. the line on the base's fusions is shown for an own card picked, and not for a disc card", function()
+        open_own()
+        press("Fusions")
+        press("First card")
+        press("A name or number")
+        type("din")
+        press("+  Ding")
+        assert(starts("It also makes the fusions of Kuriboh"), "the own card's base: " .. tostring(starts("It also")))
+        press("First card")
+        press("A name or number")
+        type("card 5")
+        press("005  Card 5")
+        assert(not starts("It also makes the fusions of"), "not for a disc card")
+    end)
+
+    check("53f. the Fusions search finds a rule by a disc card's number and by a name with 5, not by a number only", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 7, id = "five", name = "Five"},
+                                            {copy = 7, id = "zeta", name = "Zeta"}}}}})
+        press("Old")
+        press("Fusions")
+        pick("First card", 5)
+        pick("Second card", 1)
+        pick("Result card", 2)
+        press("Add fusion")
+        pick("First card", 20)
+        pick("Second card", 21)
+        pick("Result card", 22)
+        press("Add fusion")
+        press("First card")
+        press("A name or number")
+        type("five")
+        press("+  Five")
+        pick("Second card", 1)
+        pick("Result card", 2)
+        press("Add fusion")
+        press("First card")
+        press("A name or number")
+        type("zeta")
+        press("+  Zeta")   -- 725: a 5 in its number, none in its row
+        pick("Second card", 1)
+        pick("Result card", 2)
+        press("Add fusion")
+        press("Card name or number")
+        type("5")
+        -- The stand-in's fusions with a 5 (none), and one of these rules': Card 5, the only name with a 5
+        -- (Five has no 5; 725 only its number).
+        local expected = 0
+        for _, row in ipairs(disc_fusions) do
+            if row[1] == 5 or row[2] == 5 or row[3] == 5 then expected = expected + 1 end
+        end
+        expected = expected + 1
+        local found = 0
+        for _, t in ipairs(texts) do if t.text:find(" + ", 1, true) then found = found + 1 end end
+        assert(found == expected, "the rows with a 5: " .. found .. ", of " .. expected)
+        local row = starts("001  Card 1 + ")
+        assert(row and row.text:find("Card 5", 1, true), "the row with Card 5: " .. tostring(row and row.text))
+        assert(not has("001  Card 1 + Five"), "Five not: no 5 in its name")
+        assert(not has("001  Card 1 + Zeta"), "Zeta not: its 725 is in no row's text")
+        assert(not has("020  Card 20 + Card 21"), "nor 20 + 21")
+    end)
+
+    check("53g. a card only the result of a fusion is kept, and goes once the rule is put as on the disc", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   fusions = {{with = {1, 5}, result = "mod:ding:1"}}}}})
+        press("Old")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(starts("Still in a fusion that makes it"), "kept: " .. tostring(starts("Still")))
+        assert(has("+  Ding"), "and the card is still listed")
+        press("Fusions")
+        assert(has("001  Card 1 + Card 5"), "the rule is in the table")
+        press("001  Card 1 + Card 5")
+        press("As on the disc")
+        assert(not has("001  Card 1 + Card 5"), "the rule is gone")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Ding"), "now the card goes")
+    end)
+
+    check("53h. Take out forbids an own card's pair: the row stays as never, and As on the disc drops it", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   fusions = {{with = {"mod:ding:1", 5}, result = 9}}}}})
+        press("Old")
+        press("Fusions")
+        press("005  Card 5 + Ding")
+        press("Take out")
+        assert(has("005  Card 5 + Ding"), "the row stays")
+        assert(has_part("never"), "says never: " .. tostring(after("005  Card 5 + Ding")))
+        press("Save")
+        local rule = (saved[#saved] and saved[#saved].fusions or {})[1]
+        assert(rule and rule.result == nil and not rule.drop and rule.with[1] == 5 and rule.with[2] == 723,
+               "the pair forbidden: " .. tostring(rule))
+        assert(#(saved[#saved].fusions) == 1, "one edit")
+        local count = #saved
+        press("Save")
+        assert(#saved == count, "a second Save writes nothing")
+        assert(has("005  Card 5 + Ding") and has_part("never"), "the row still says never after the Save")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(starts("Still in a fusion with"), "still refused: " .. tostring(starts("Still")))
+        press("Fusions")
+        press("005  Card 5 + Ding")
+        press("As its base")
+        press("Save")
+        rule = (saved[#saved] and saved[#saved].fusions or {})[1]
+        assert(rule and rule.drop == true, "the drop: " .. tostring(rule))
+        count = #saved
+        press("Save")
+        assert(#saved == count, "a second Save writes nothing")
+    end)
+
+    check("53i. a rule with an own card added and taken out is written with no result, or not at all put as on the disc", function()
+        open_own()
+        press("Fusions")
+        press("First card")
+        press("A name or number")
+        type("din")
+        press("+  Ding")
+        pick("Second card", 5)
+        pick("Result card", 9)
+        press("Add fusion")
+        assert(has("005  Card 5 + Ding"), "the rule is in the table")
+        press("005  Card 5 + Ding")
+        press("Take out")
+        press("Save")
+        local rules = saved[#saved] and saved[#saved].fusions or {}
+        assert(#rules == 1 and rules[1].result == nil and not rules[1].drop, "one edit with no result: " .. tostring(rules[1]))
+        assert(has("005  Card 5 + Ding") and has_part("never"), "the row stays as never")
+        local count = #saved
+        press("Save")
+        assert(#saved == count, "a second Save writes nothing")
+        -- The same rule put as on the disc before a Save: no edit.
+        open_own()
+        press("Fusions")
+        press("First card")
+        press("A name or number")
+        type("din")
+        press("+  Ding")
+        pick("Second card", 5)
+        pick("Result card", 9)
+        press("Add fusion")
+        press("005  Card 5 + Ding")
+        press("As its base")
+        press("Save")
+        assert(#saved == 0 or next(saved[#saved].fusions or {}) == nil, "no edit")
+    end)
+
+    check("53j. a rule put as on the disc and the card taken out in one Save: the drop, and the own card still named", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   fusions = {{with = {"mod:ding:1", 5}, result = 9}}}}})
+        press("Old")
+        press("Fusions")
+        assert(has("005  Card 5 + Ding"), "the file's rule is in the table")
+        press("005  Card 5 + Ding")
+        press("As its base")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not starts("Still in"), "not kept by the rule any more")
+        press("Save")
+        local s = saved[#saved]
+        local rule = (s and s.fusions or {})[1]
+        assert(rule and rule.drop == true, "the drop is there: " .. tostring(rule))
+        assert(s and s.own and s.own[723], "the last argument still has 723: " .. tostring(s and s.own and s.own[723]))
+    end)
+
+    check("53k. a row with an own card says As its base, its never row has the hint, and the longest name fits", function()
+        local long = string.rep("W", 40)
+        -- Every text drawn fits its room, at a phone's size.
+        local function fits()
+            for _, t in ipairs(texts) do
+                local room = 1600 - t.x
+                for _, f in ipairs(fills) do
+                    if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
+                        room = f.x + f.w - t.x
+                    end
+                end
+                assert(t.x >= 0, "a text starts left of the window")
+                assert(ui.text_width(t.text) <= room + 1,
+                       '"' .. t.text .. '" is wider than its room: ' .. ui.text_width(t.text) .. " past " .. room)
+            end
+        end
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old",
+                                   cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 7, id = "other", name = long},
+                                            {copy = 7, id = "third", name = "Third"}},
+                                   fusions = {{with = {723, 5}, result = 9}, {with = {725, 724}, result = 9}}}}})
+        press("Old")
+        press("Fusions")
+        press("005  Card 5 + Ding")
+        assert(has("As its base"), "the own pair's row: As its base")
+        assert(not has("As on the disc"), "and no As on the disc")
+        press("001  Card 1 + Card 2")
+        assert(has("As on the disc"), "a disc pair's row: As on the disc")
+        assert(not has("As its base"), "and no As its base")
+        press("005  Card 5 + Ding")
+        press("Take out")
+        assert(has_part("Never: not even its base's fusion"), "the never row's hint: " .. tostring(starts("Never")))
+        -- Drawn as a phone draws it: the button and the hint fit their rooms.
+        texts, fills = {}, {}
+        ui.unit, ui.touch = 2, 90
+        draw(1600, 720)
+        assert(has("As its base"), "As its base at 1600x720")
+        assert(has_part("Never: not even its base's fusion"), "the hint too")
+        fits()
+        ui.unit, ui.touch = 1, 0
+        show()
+        -- The refusal of a card in a fusion with the longest name, at the same size.
+        press("Cards")
+        press("+  Third")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(has_part("Still in a fusion with " .. long), "the refusal names it: " .. tostring(starts("Still")))
+        texts, fills = {}, {}
+        ui.unit, ui.touch = 2, 90
+        draw(1600, 720)
+        assert(has_part("Still in a fusion with WWWW"), "what holds it, and the name's beginning")
+        fits()
+        ui.unit, ui.touch = 1, 0
+    end)
+
+    check("53l. the wide Fusions screen: an own pair's row, its never hint, and the list under it", function()
+        for _, size in ipairs({{960, 720}, {1280, 720}}) do
+            local width, height = size[1], size[2]
+            local where = width .. "x" .. height .. ": "
+            ui.unit, ui.touch = 1, 0
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                       fusions = {{with = {723, 5}, result = 9}}}}})
+            press("Old")
+            press("Fusions")
+            draw(width, height)
+            press("005  Card 5 + Ding")
+            assert(has("As its base"), where .. "the own pair's row: As its base")
+            press("Take out")
+            draw(width, height)
+            local hint = has_part("Never: not even its base's fusion")
+            assert(hint, where .. "the never hint is on the screen")
+            local first = has("001  Card 1 + Card 2")
+            assert(first and hint.middle < first.middle, where .. "the list's first row is still under it")
+            -- Only the screen's own texts: the tabs' row above is not its.
+            local below = has("Search").middle
+            for _, t in ipairs(texts) do
+                if t.middle > below then
+                    local room = width - t.x
+                    for _, f in ipairs(fills) do
+                        if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
+                            room = f.x + f.w - t.x
+                        end
+                    end
+                    assert(ui.text_width(t.text) <= room + 1,
+                           where .. '"' .. t.text .. '" is wider than its room: ' .. ui.text_width(t.text) .. " past " .. room)
+                end
+            end
+        end
+        ui.unit, ui.touch = 1, 0
+    end)
+
+    check("53m. the short Fusions screen: the picker opened, cancelled and opened again keeps its columns", function()
+        for _, size in ipairs({{1600, 720, 3, 135}, {2400, 1080, 3, 135}}) do
+            local width, height, unit, touch = size[1], size[2], size[3], size[4]
+            local where = width .. "x" .. height .. ", touch " .. touch .. ": "
+            ui.unit, ui.touch = 1, 0
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}}}}})
+            press("Old")
+            press("Fusions")
+            phone(function(press)
+                local function columns()
+                    assert(has("First card") and has("Second card") and has("Result card"), where .. "the three cards")
+                    assert(has("Add fusion") and has("Take out"), where .. "the buttons below them")
+                end
+                columns()
+                press("First card")
+                assert(has("Cancel") and has("A name or number"), where .. "the picker")
+                press("Cancel")
+                columns()
+                press("First card")
+                press("A name or number")
+                type("din")
+                press("+  Ding") -- a press draws at this size
+                columns()
+                local line = starts("Ding + ")
+                assert(line, where .. "the picked line names it: " .. tostring(line and line.text))
+                -- Only the screen's own texts: the tabs' row above is not its.
+                local below = has("First card").middle
+                for _, t in ipairs(texts) do
+                    if t.middle > below then
+                        local room = width - t.x
+                        for _, f in ipairs(fills) do
+                            if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
+                                room = f.x + f.w - t.x
+                            end
+                        end
+                        assert(ui.text_width(t.text) <= room + 1,
+                               where .. '"' .. t.text .. '" is wider than its room: ' .. ui.text_width(t.text) .. " past " .. room)
+                    end
+                end
+            end, width, height, unit, touch)
+        end
+        ui.unit, ui.touch = 1, 0
+    end)
+
+    check("53e. the Fusions picker's row of the longest own name fits at 640x480 and 1600x720 with touch 90", function()
+        -- The longest name a card can have (the name field's 40), in the picker's row and in a table row with it.
+        local long = string.rep("W", 40)
+        for _, size in ipairs({{640, 480, 1, 90}, {1600, 720, 2, 90}}) do
+            local width, height, unit, touch = size[1], size[2], size[3], size[4]
+            local where = width .. "x" .. height .. ", touch " .. touch .. ": "
+            ui.unit, ui.touch = 1, 0
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = long}},
+                                       fusions = {{with = {723, 5}, result = 9}}}}})
+            press("Old")
+            press("Fusions")
+            press("First card")
+            assert(has("+  " .. long), "the own card is listed")
+            local ok, why = pcall(function()
+                texts, fills = {}, {}
+                ui.unit, ui.touch = unit, touch
+                draw(width, height)
+                for _, t in ipairs(texts) do
+                    local room = width - t.x
+                    for _, f in ipairs(fills) do
+                        if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
+                            room = f.x + f.w - t.x
+                        end
+                    end
+                    assert(t.x >= 0, where .. "a text starts left of the window")
+                    assert(ui.text_width(t.text) <= room + 1,
+                           where .. '"' .. t.text .. '" is wider than its room: ' .. ui.text_width(t.text) .. " past " .. room)
+                end
+            end)
+            ui.unit, ui.touch = 1, 0
+            if not ok then error(why, 0) end
+        end
     end)
 end
 
