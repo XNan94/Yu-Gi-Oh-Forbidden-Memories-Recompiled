@@ -1118,9 +1118,10 @@ end
 -- Groups and no sort: some screens search at every draw.
 function Project:ranked(count, name_of, wanted)
     wanted = wanted:lower()
+    local number = wanted:match("^0*(%d+)$") -- 004, as the lists write it, is 4
     local groups = {{}, {}, {}, {}}
     for id = 1, count do
-        local group = groups[(wanted == "" or tostring(id) == wanted) and 1 or rank(name_of(id):lower(), wanted)]
+        local group = groups[(wanted == "" or tostring(id) == number) and 1 or rank(name_of(id):lower(), wanted)]
         if group then group[#group + 1] = id end
     end
     local out = groups[1]
