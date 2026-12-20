@@ -603,6 +603,155 @@ local function fixed_cases()
     end
 end
 
+-- Every member of a parsed file named `text`, at any depth: how many, and the last one's value.
+local function named_in(value, text, found)
+    found = found or {times = 0}
+    if type(value) ~= "table" or (value[1] ~= "object" and value[1] ~= "list") then return found end
+    for _, each in ipairs(value[2]) do
+        if value[1] == "object" then
+            if each[1] == text then found.times, found.value = found.times + 1, each[2] end
+            named_in(each[2], text, found)
+        else
+            named_in(each, text, found)
+        end
+    end
+    return found
+end
+
+-- The "cards" entries of a file, the objects among them.
+local function card_entries(file)
+    local list, out = member(file, "cards"), {}
+    for _, entry in ipairs(list and list[1] == "list" and list[2] or {}) do
+        if entry[1] == "object" then out[#out + 1] = entry end
+    end
+    return out
+end
+
+local function entry_field(entry, name)
+    local value = member(entry, name)
+    return value and value[2]
+end
+
+-- A Save that must work, and the file as it is after it.
+local function saved(p)
+    log[#log + 1] = "Save"
+    local ok, why = p:save(yfm.project.save)
+    check(ok, "the Save is made", tostring(why))
+    text = mod_read()
+    return parse(text)
+end
+
+-- The editor's id of a card the game names: a disc card as it is, an own one by its text (own_order), nil when the
+-- editor has no card of it (one of a "count" entry is only shown).
+local function to_editor(p, card)
+    if math.type(card) ~= "integer" or card <= yfm.cards.count then return card end
+    local text = own_order[card]
+    local item = text and p.added_rules and p.added_rules.by_text(p.added, text, p:mod_id())
+    return item and item.id or nil
+end
+
+-- The editor's own id of a card, by its text.
+local function editor_text(p, card)
+    local item = p.added_rules and p.added_rules.by_id(p.added, card)
+    return item and p.added_rules.text(item, p:mod_id()) or nil
+end
+
+-- The editor's pool in the game's ids: every own card by its text, so that a "count" entry before another own card
+-- does not shift them (the editor gives no id to a locked one).
+local function shown_pool(p, opponent, pool)
+    local out = {}
+    for card, weight in pairs(p:pool(opponent, pool)) do
+        if card > yfm.cards.count then
+            local text = editor_text(p, card)
+            local id = text and own[text]
+            if id then out[id] = weight end
+        else
+            out[card] = weight
+        end
+    end
+    return out
+end
+
+-- Cases with cards made and renamed: each step is checked on the file just written (mod_read), the last also on
+-- the mod opened again.
+local function added_cases()
+    -- (a) a mod without "cards": a new card, its weight, a rename, another weight, and a Save that changes nothing.
+    mod, text, log = -#FIXED - 1, '{"id": "pools-mod", "name": "Pools"}', {}
+    assert(mod_write(text))
+    local file, p = parse(text), open()
+    own, own_order, counted = own_cards(file)
+    own_texts = own_cards_text(file)
+    local item = p:new_card(1, "Ding")
+    check(item ~= nil, "a new card is made", "added cards (a)")
+    local key = "pools-mod:" .. item.key .. ":1"
+    p:set_weight(1, "pow", item.id, 500)
+    local after = saved(p)
+    local found = named_in(after, key)
+    check(found.times == 1 and found.value[1] == "number" and found.value[2] == 500,
+          "the drops name the new card with its weight", key .. " (added cards (a))")
+    local entries = card_entries(after)
+    check(#entries == 1 and entry_field(entries[1], "name") == "Ding", "the cards list has the new card's entry",
+          "added cards (a)")
+    check(not p:unsaved(), "nothing is unsaved after the Save", "added cards (a)")
+    p:set_added(item, "name", "Dong")
+    after = saved(p)
+    found = named_in(after, key)
+    check(found.times == 1 and found.value[2] == 500, "a rename keeps the key and the pool's weight",
+          key .. " (added cards (a))")
+    entries = card_entries(after)
+    check(#entries == 1 and entry_field(entries[1], "name") == "Dong", "the entry is renamed", "added cards (a)")
+    p:set_weight(1, "pow", item.id, 300)
+    after = saved(p)
+    found = named_in(after, key)
+    check(found.times == 1 and found.value[2] == 300, "the new weight is in the file once", key .. " (added cards (a))")
+    local same = mod_read()
+    after = saved(p)
+    check(mod_read() == same, "a Save with nothing changed leaves the file as it was", "added cards (a)")
+    -- (c) the card taken out of the pool, then removed: neither "cards" nor "drops" names it.
+    p:take_out(1, "pow", item.id)
+    local removed, why = p:remove_added(item)
+    check(removed, "the card is removed once no pool has it", tostring(why) .. " (added cards (c))")
+    after = saved(p)
+    check(named_in(after, key).times == 0, "neither the drops nor the cards name it", key .. " (added cards (c))")
+    for _, entry in ipairs(card_entries(after)) do
+        check(entry_field(entry, "name") ~= "Dong", "no entry of the removed card stays", "added cards (c)")
+    end
+    local again = open()
+    own, own_order, counted = own_cards(after)
+    same_pool(shown_pool(again, 1, "pow"), game_pool(after, 1, "pow"), "opened again, the file is what the game deals",
+              "added cards (c)")
+
+    -- (b) an added card with no "id", named by its place, and a new "replace" entry written in the same Save.
+    mod, text, log = -#FIXED - 2, '{"id": "pools-mod", "name": "Pools", "cards": [{"replace": 9}, {"copy": 5}], ' ..
+        '"drops": {"Simon Muran": {"pow": {"pools-mod:entry-1:1": 400}}}}', {}
+    assert(mod_write(text))
+    file, p = parse(text), open()
+    own, own_order, counted = own_cards(file)
+    own_texts = own_cards_text(file)
+    check(own["pools-mod:entry-1:1"] == 723, "the second entry is entry-1", "added cards (b)")
+    p:set(2, "attack", 1234) -- a new "replace" entry of card 2
+    p:set_weight(1, "pow", 723, 700)
+    after = saved(p)
+    own, own_order, counted = own_cards(after)
+    local names, weight = false, nil
+    local drops = member(after, "drops")
+    for _, entry in ipairs(drops and drops[2] or {}) do
+        for _, each in ipairs(entry[2][1] == "object" and entry[2][2] or {}) do
+            if each[2][1] == "object" then
+                for _, card in ipairs(each[2][2]) do
+                    if card[1]:find("^pools%-mod:") then
+                        check(own[card[1]] ~= nil, "the drops name a card the file has", card[1] .. " (added cards (b))")
+                        names, weight = true, card[2][2]
+                    end
+                end
+            end
+        end
+    end
+    check(names and weight > 0, "the drops still name the mod's card, with its weight", "added cards (b)")
+    check(game_pool(after, 1, "pow")[own["pools-mod:entry-1:1"] or -1] ~= nil or game_pool(after, 1, "pow")[723] ~= nil,
+          "the game deals it", "added cards (b)")
+end
+
 -- Whether a pool the file has names a card of an own entry with a "count": the editor leaves it out of its sums (it
 -- stays a text there), so what it shows is not compared with the game's reading.
 local function names_counted(file, opponent, pool)
@@ -991,6 +1140,7 @@ local function run()
 end
 
 fixed_cases()
+added_cases()
 for at = 1, MODS do
     mod = SEED + at - 1
     state = mod * 7919 + 1

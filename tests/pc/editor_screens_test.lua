@@ -3021,6 +3021,65 @@ local function naming_tests()
             if not ok then error(why, 0) end
         end
     end)
+
+    -- A mod with "ding" (a copy of 7) and other entries around it, opened on the Cards tab with "ding" shown.
+    local function open_used(manifest)
+        local old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}}}
+        for key, value in pairs(manifest or {}) do old[key] = value end
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = old}})
+        press("Old")
+        press("+  Ding")
+        press("Frame, text, drops")
+    end
+
+    check("52i. Take it out is refused with the place, and the card stays, while another card or section names it", function()
+        -- (1) another entry is its variant
+        open_used({cards = {{copy = 7, id = "ding", name = "Ding"},
+                            {copy = "mod:ding", id = "shiny", name = "Shiny", variant_permille = 500}}})
+        press("Take it out")
+        assert(starts("It is in the card Shiny"), "the variant's name: " .. tostring(starts("It is")))
+        assert(has("+  Ding"), "and the card is still listed")
+        -- (2) a section the editor only keeps names it
+        open_used({fusions = {{with = {"mod:ding:1", 5}, result = 9}}})
+        press("Take it out")
+        assert(has_part("fusions"), "the fusions are named: " .. tostring(starts("It is")))
+        assert(has("+  Ding"), "and the card is still listed")
+        -- (3) a fixed deck names it
+        local fixed = {fixed = true}
+        for i = 1, 39 do fixed[i] = 1 end
+        fixed["mod:ding:1"] = 1
+        open_used({decks = {["Simon Muran"] = fixed}})
+        press("Take it out")
+        assert(starts("It is in the deck of Simon Muran"), "the fixed deck: " .. tostring(starts("It is")))
+        assert(has("+  Ding"), "and the card is still listed")
+        -- Allowed: no one names this one, while another own card is named
+        open_used({cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 7, id = "other", name = "Other"}},
+                   fusions = {{with = {"mod:other:1", 5}, result = 9}}})
+        press("Take it out")
+        assert(not has("+  Ding"), "a card no one names goes")
+        -- Allowed: only mod:ding-2:1 is named, not mod:ding:1
+        open_used({cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 7, id = "ding-2", name = "Other"}},
+                   fusions = {{with = {"mod:ding-2:1", 5}, result = 9}}})
+        press("Take it out")
+        assert(not has("+  Ding"), "another key that begins alike is not it")
+    end)
+
+    check("52j. once its variant is taken out and saved, the card can be taken out", function()
+        open_used({cards = {{copy = 7, id = "ding", name = "Ding"},
+                            {copy = "mod:ding", id = "shiny", name = "Shiny", variant_permille = 500}}})
+        press("Take it out")
+        assert(starts("It is in the card Shiny"), "refused first: " .. tostring(starts("It is")))
+        press("+  Shiny")
+        press("Take it out")
+        press("Save")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Ding"), "now it goes")
+        press("Save")
+        local s = saved[#saved]
+        assert(s.added and s.added[1] and s.added[1].removed == true, "saved as removed")
+    end)
 end
 
 picture_tests()

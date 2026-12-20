@@ -4388,10 +4388,12 @@ function Project:remove_added(item)
     return self.added_rules.remove(self.added, item)
 end
 
--- Where a card of the mod's is used: the pools and fixed decks that have it, then the manifest's members other than cards,
--- drops and decks in which its text stands as a key or a value, at any depth: "mod.json's \"fusions\"".
+-- Where a card of the mod's is used: the pools and fixed decks that have it, then the mod's own entries ("cards") that
+-- name it, then the manifest's other members in which its text stands as a key or a value, at any depth: "mod.json's
+-- \"fusions\"". The sections the screen edits are walked as it has them now, not as the file was opened.
 function Project:card_uses(item)
     local text, out = self.added_rules.text(item, self:mod_id()), {}
+    local short = text:match("^(.*):1$")
     local POOL_TITLES = {pow = "S/A-POW", bcd = "B/C/D", tec = "S/A-TEC", deck = "deck"}
     for _, opponent in ipairs(self:opponent_list()) do
         for _, pool in ipairs({"pow", "bcd", "tec", "deck"}) do
@@ -4401,21 +4403,56 @@ function Project:card_uses(item)
         end
     end
     local manifest = self.manifest
-    local function walk(value, seen)
-        if type(value) == "table" then
-            if seen[value] then return false end
-            seen[value] = true
-            for key, each in pairs(value) do
-                if (type(key) == "string" and key == text) or walk(each, seen) then return true end
-            end
-            return false
+    -- Whether a key or a value names the card. Only a "copy" may leave the ":1" off (cards.c).
+    local function names(value, copy)
+        if value == text then return true end
+        return copy and short ~= nil and value == short
+    end
+    -- Whether a table has it, at any depth, each table once.
+    local function walk(value, seen, copy_ok)
+        if type(value) ~= "table" then return false end
+        if seen[value] then return false end
+        seen[value] = true
+        for key, each in pairs(value) do
+            if names(key) then return true end
+            if type(each) == "table" then
+                if walk(each, seen, copy_ok) then return true end
+            elseif names(each, copy_ok and key == "copy") then return true end
         end
-        return value == text
+        return false
+    end
+    -- The entries that may name it: the file's "replace" ones, and those of the added cards still there but this one.
+    -- A removed card's is not looked in: the manifest is the file as it was opened.
+    local entries = {}
+    for _, member in ipairs(self:members_in_order(manifest)) do
+        if member[1] == "cards" then
+            for _, entry in ipairs(type(member[2]) == "table" and member[2] or {}) do
+                if is_object(entry) and entry.copy == nil then
+                    local base = self:number_of(entry.replace)
+                    local name = base and self:card_name(base) or "another entry of \"cards\""
+                    entries[#entries + 1] = {entry = entry, name = name ~= "?" and "the mod's change of " .. name or
+                        "another entry of \"cards\""}
+                end
+            end
+        end
+    end
+    for _, other in ipairs(self:added_cards()) do
+        if other ~= item and other.entry then
+            entries[#entries + 1] = {entry = other.entry, name = self.added_rules.card(other).name}
+        end
+    end
+    for _, each in ipairs(entries) do
+        if walk(each.entry, {}, true) then out[#out + 1] = "the card " .. each.name end
+    end
+    local members = {}
+    for _, name in ipairs(Project.MEMBERS) do members[name] = true end
+    for _, name in ipairs(Project.MEMBERS) do
+        if walk(self:member(name), {}, false) then out[#out + 1] = string.format("mod.json's \"%s\"", name) end
     end
     for _, member in ipairs(self:members_in_order(manifest)) do
         local name, value = member[1], member[2]
-        if name ~= "cards" and name ~= "drops" and name ~= "decks" and walk(value, {}) then
-            out[#out + 1] = string.format("mod.json's \"%s\"", tostring(name))
+        if name ~= "cards" and name ~= "drops" and name ~= "decks" and not members[name] then
+            if walk(value, {}, false) then out[#out + 1] = string.format("mod.json's \"%s\"", tostring(name)) end
         end
     end
     return out
