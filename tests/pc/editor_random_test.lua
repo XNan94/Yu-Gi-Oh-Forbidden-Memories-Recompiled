@@ -842,6 +842,421 @@ return function(Project, Names, Added)
         save_edits(p, number, manifest, show)
         Project.Added = had_added
     end
+    -- --- rituals --------------------------------------------------------------
+    -- The Rituals tab against the same reading: a mod.json's "rituals" entries as src/pc/cards/tables.c
+    -- read_rituals reads them, and the answer as Tables_RitualRule / Tables_Ritual take it (the LAST read
+    -- entry of a card; a null result forbids), and Duel_CheckRitual's redirect for a card that plays by
+    -- another's ritual (duel_effect_object_pool.c). An entry's "card", tributes and result are read by the
+    -- same text reader as the equips' (number_of, OWN_TEXT): a tribute X or {card = X} names X, read here
+    -- as its id, and a wrong text names no card -- which leaves the whole entry out. The disc's Ritual
+    -- cards are the disc's monsters 4..7, typed Ritual for this part only (put back at its end), with a
+    -- disc ritual table; the mods are the equips part's, with own cards and 1 to 6 ritual entries.
+    local RITUAL_TYPE = 22
+    local disc_types = {}
+    for id = 4, 7 do disc_types[id], DISC[id].type = DISC[id].type, RITUAL_TYPE end
+    local DISC_RITUALS = {{4, 1, 2, 3, 5}, {5, 2, 3, 4, 6}, {4, 1, 2, 3, 9}}
+    local DISC_RITUAL_AT = {}
+    for _, row in ipairs(DISC_RITUALS) do if not DISC_RITUAL_AT[row[1]] then DISC_RITUAL_AT[row[1]] = row end end
+    local RITUAL_IDS = {4, 5, 6, 7}
+    -- A JSON null reaches Lua as false: its object's metatable keeps which members were nulls.
+    local function null_of(table_, key)
+        local meta = getmetatable(table_)
+        return type(meta) == "table" and type(meta.__null) == "table" and meta.__null[key] == true
+    end
+    -- The mod's own cards, as the equips part reads them: id COUNT + 1, COUNT + 2... in the file's order,
+    -- each a copy of a disc card with its own fields over it (added_cards.lua). Sets ADDED, OWN, OWN_TEXT.
+    local function setup_own(manifest)
+        ADDED, OWN, OWN_TEXT = 0, {}, {}
+        for _, entry in ipairs(manifest.cards or {}) do
+            if type(entry) == "table" and entry.copy ~= nil and entry.replace == nil then
+                ADDED = ADDED + 1
+                local id, base = COUNT + ADDED, number_of(entry.copy)
+                local type_, effect = card_field(manifest, base)
+                if entry.type ~= nil then
+                    local value = math.type(entry.type) == "integer" and entry.type or type_named(manifest, entry.type)
+                    if value ~= nil and (value < 24 or value == 24) then type_ = value end
+                end
+                OWN[id] = {base = base, type = type_, effect = effect,
+                           key = type(entry.id) == "string" and entry.id ~= "" and entry.id or "entry-" .. (ADDED - 1)}
+                OWN_TEXT[(manifest.id or "x") .. ":" .. OWN[id].key .. ":1"] = id
+            end
+        end
+    end
+    -- Whether a card is a ritual played as one (tables.c read_rituals): its type is Ritual, and so is the
+    -- disc type of the card it plays as (its "effect", else its base's).
+    local function ritual_plays(manifest, card)
+        if card == nil then return false end
+        local type_, effect = card_field(manifest, card)
+        return type_ == RITUAL_TYPE and DISC[effect] ~= nil and DISC[effect].type == RITUAL_TYPE
+    end
+    -- A card a tribute names: a card value, or an object's "card".
+    local function ritual_tribute(value)
+        if type(value) == "table" then return value.card ~= nil and number_of(value.card) or nil end
+        return number_of(value)
+    end
+    -- One entry as read_rituals reads it: nil (left out), {removed = true}, or {tributes =, result =}.
+    local function read_entry(manifest, entry)
+        if type(entry) ~= "table" then return nil end
+        local card = number_of(entry.card)
+        if not card or not ritual_plays(manifest, card) then return nil end
+        if null_of(entry, "result") then return {card = card, removed = true} end
+        if type(entry.tributes) ~= "table" then return nil end
+        local count_ = #entry.tributes
+        if count_ < 1 or count_ > 5 then return nil end
+        local tributes = {}
+        for i = 1, count_ do
+            local id = ritual_tribute(entry.tributes[i])
+            if not id then return nil end
+            tributes[i] = id
+        end
+        local result = number_of(entry.result)
+        if not result then return nil end
+        return {card = card, tributes = tributes, result = result}
+    end
+    -- The entries the game has of a card, in the file's order (Tables_HasRitual: any of them).
+    local function entries_of(manifest, card)
+        local out = {}
+        for _, entry in ipairs(manifest.rituals or {}) do
+            local read = read_entry(manifest, entry)
+            if read and read.card == card then out[#out + 1] = read end
+        end
+        return out
+    end
+    -- The game's answer for a ritual card (Duel_CheckRitual): a card playing by another's ritual, with no
+    -- rule of its own and no disc recipe, is that card's; the LAST entry of the card answers (a take-out
+    -- forbids), else the disc's first record. nil: no ritual at all.
+    local function ritual_reference(manifest, card)
+        if not ritual_plays(manifest, card) then return nil end
+        local _, effect = card_field(manifest, card)
+        if effect ~= card and #entries_of(manifest, card) == 0 and not DISC_RITUAL_AT[card] then card = effect end
+        local entries = entries_of(manifest, card)
+        for i = #entries, 1, -1 do
+            local entry = entries[i]
+            if entry.removed then return {removed = true} end
+            return {tributes = entry.tributes, result = entry.result}
+        end
+        local row = DISC_RITUAL_AT[card]
+        if row then return {tributes = {row[2], row[3], row[4]}, result = row[5]} end
+        return nil
+    end
+    -- 1: a copy plays as 6 (its base's effect), and 6 as 5: the game takes the effect's card once, so the copy
+    -- makes nothing, and never what 5 makes. 2: 6 plays as 7, a Ritual only the mod has a recipe for: 6 makes it.
+    local FIXED = {
+        {id = "m", name = "M", cards = {{replace = 4, effect = 6}, {replace = 6, effect = 5}, {copy = 4, id = "once"}},
+         rituals = {}},
+        {id = "m", name = "M", cards = {{replace = 6, effect = 7}, {copy = 7, id = "own"}},
+         rituals = {{card = 7, tributes = {1, 2}, result = 9}}},
+    }
+    -- 6 plays as 5, and has an entry of its own under a setting: it shows what the mod makes of 5 and keeps its gate,
+    -- also while a change of 5 is not whole yet.
+    do
+        local p = Project.new({count = COUNT, disc = disc_card, equips = function() return DISC_EQUIPS end,
+                               rituals = function() return DISC_RITUALS end}, Names, "mods/x", "m",
+                              {id = "m", name = "M", settings = {{key = "gate", type = "toggle"}},
+                               cards = {{replace = 6, effect = 5}},
+                               rituals = {{card = 5, tributes = {1, 2}, result = 9},
+                                          {card = 6, tributes = {3, 3}, result = 8, setting = "gate", value = 1}}})
+        for _, step in ipairs({"as opened", "with a change of 5 not whole"}) do
+            local row = p:ritual_of(6)
+            assert(row and row.result == 9 and #row.tributes == 2 and row.gated == "gate",
+                   "6 " .. step .. ": " .. show(row))
+            p:set_ritual(5, {3}, nil, nil)
+        end
+        assert(p:ritual_of(5).result == nil, "the change of 5 is not whole: " .. show(p:ritual_of(5)))
+    end
+    for number = 1, 300 do
+        local manifest = random_mod()
+        -- About half of the mods add 1 or 2 cards of their own more: a copy of a Ritual card (half the
+        -- time) or of any disc card, now and then with a "type" of its own.
+        if chance(50) then
+            manifest.id = manifest.id or "m"
+            for n = 1, rand(2) do
+                local entry = {copy = chance(50) and pick(RITUAL_IDS) or rand(COUNT), id = "ownr" .. n}
+                if chance(30) then entry.type = pick({RITUAL_TYPE, 0, "Ritual", "Dragon"}) end
+                manifest.cards[#manifest.cards + 1] = entry
+            end
+        end
+        -- The first two are made by hand: cases a run of 300 random ones may miss.
+        local fixed = FIXED[number]
+        if fixed then manifest = fixed end
+        -- The own cards as the equips part makes them (setup_own), and their texts: the right one,
+        -- "<mod>:<key>:1", and wrong ones, which name no card ("other:<key>:1", "<mod>:nokey:1",
+        -- "<mod>:<key>").
+        setup_own(manifest)
+        -- The added cards' rules for a mod with own cards, as the equips part sets them.
+        local had_added = Project.Added
+        Project.Added = ADDED > 0 and Added or had_added
+        local own_right, own_wrong = {}, {}
+        for id = COUNT + 1, COUNT + ADDED do
+            local key, mod = OWN[id].key, manifest.id or "x"
+            own_right[#own_right + 1] = mod .. ":" .. key .. ":1"
+            own_wrong[#own_wrong + 1] = "other:" .. key .. ":1"
+            own_wrong[#own_wrong + 1] = mod .. ":nokey:1"
+            own_wrong[#own_wrong + 1] = mod .. ":" .. key
+        end
+        -- A value an entry may name: one in four an own card's text, seldom a wrong one, else a disc card's.
+        local function card_value()
+            local roll = rand(20)
+            if #own_right > 0 and roll <= 5 then return pick(own_right) end
+            if #own_wrong > 0 and roll <= 6 then return pick(own_wrong) end
+            if roll <= 14 then return rand(COUNT) end
+            return DISC[rand(COUNT)].name
+        end
+        local by_hand = fixed and fixed.rituals
+        manifest.rituals = {}
+        for _ = 1, rand(6) do
+            local entry = {card = card_value()}
+            if chance(10) then
+                entry.result = false
+                setmetatable(entry, {__null = {result = true}})
+            else
+                entry.tributes = {}
+                for _ = 1, rand(5) do
+                    entry.tributes[#entry.tributes + 1] = chance(50) and card_value() or {card = card_value()}
+                end
+                entry.result = chance(85) and card_value() or nil
+            end
+            manifest.rituals[#manifest.rituals + 1] = entry
+        end
+        if by_hand then manifest.rituals = by_hand end
+        -- Entries that name an own card (a right text), and entries a wrong text leaves out.
+        local named_own, wrong_out = 0, 0
+        do
+            local right, wrong = {}, {}
+            for _, text in ipairs(own_right) do right[text] = true end
+            for _, text in ipairs(own_wrong) do wrong[text] = true end
+            for _, entry in ipairs(manifest.rituals) do
+                local own_named, wrong_named = false, false
+                local function look(value)
+                    if type(value) == "table" then value = value.card end
+                    if right[value] then own_named = true elseif wrong[value] then wrong_named = true end
+                end
+                look(entry.card)
+                for _, tribute in ipairs(type(entry.tributes) == "table" and entry.tributes or {}) do look(tribute) end
+                if entry.result ~= nil and not null_of(entry, "result") then look(entry.result) end
+                if own_named then named_own = named_own + 1 end
+                if wrong_named and read_entry(manifest, entry) == nil then wrong_out = wrong_out + 1 end
+            end
+        end
+        count("entries that name an own card", named_own, 0)
+        count("entries left out for a wrong text", wrong_out, 0)
+        local p = Project.new({count = COUNT, disc = disc_card, equips = function() return DISC_EQUIPS end,
+                               rituals = function() return DISC_RITUALS end},
+                              Names, "mods/x", manifest.id or "x", manifest)
+        -- The editor's own id of a reference id (723 on, added_cards.lua), and back, for a project.
+        local function id_maps(project)
+            local to_editor, to_reference = {}, {}
+            for id = 1, id_count() do
+                if id <= COUNT then
+                    to_editor[id], to_reference[id] = id, id
+                elseif OWN[id] then
+                    for _, item in ipairs(project:added_cards()) do
+                        if item.key == OWN[id].key then to_editor[id], to_reference[item.id] = item.id, id end
+                    end
+                end
+            end
+            return to_editor, to_reference
+        end
+        local function back_of(map)
+            return function(value)
+                if type(value) == "table" then value = value.card end
+                if math.type(value) ~= "integer" then return nil end
+                return map[value] or value
+            end
+        end
+        local editor_id, editor_of = id_maps(p)
+        local reference_id = back_of(editor_of)
+        -- Whether a row is the game's answer, the row's values as reference ids.
+        local function agrees(row, want, to_reference)
+            if want == nil then
+                return row == nil or (not row.removed and row.result == nil and #(row.tributes or {}) == 0)
+            end
+            if row == nil then return false end
+            if want.removed then return row.removed == true end
+            if row.removed or row.result == nil then return false end
+            if to_reference(row.result) ~= want.result or #(row.tributes or {}) ~= #want.tributes then return false end
+            for i = 1, #want.tributes do
+                if to_reference(row.tributes[i]) ~= want.tributes[i] then return false end
+            end
+            return true
+        end
+        local checked, skipped = 0, 0
+        for card = 1, id_count() do
+            local want = ritual_reference(manifest, card)
+            local e = editor_id[card]
+            local row = e and p:ritual_of(e) or nil
+            -- A row locked since its card plays as another's ritual shows that one's answer, and is compared. One
+            -- locked for an entry the editor cannot read is no answer it can show (nothing is written of it).
+            if not e or (row and row.locked and row.locked ~= "effect") then
+                skipped = skipped + 1
+            else
+                checked = checked + 1
+                if not agrees(row, want, reference_id) then
+                    error(string.format("mod %d: ritual %d -- the screen says %s, the game %s\n  the mod: %s",
+                        number, card, show(row), show(want), show(manifest)), 0)
+                end
+            end
+        end
+        count("the rituals the editor has", checked, skipped)
+
+        -- 1 to 3 edits of the screen, on the rows it shows unlocked (disc or own): a recipe, own cards
+        -- among its tributes and result, As on the disc, or a take-out.
+        local editable, names = {}, {}
+        for card = 1, id_count() do
+            if editor_id[card] then
+                names[#names + 1] = editor_id[card]
+                local row = p:ritual_of(editor_id[card])
+                if row and not row.locked then editable[#editable + 1] = {card = editor_id[card], reference = card} end
+            end
+        end
+        local edits, own_edits = {}, 0
+        for _ = 1, (#editable > 0 and #names > 0) and rand(3) or 0 do
+            local spot = pick(editable)
+            local e, kind = spot.card, rand(10)
+            local made
+            if kind <= 5 then
+                local tributes = {}
+                for _ = 1, rand(3) do tributes[#tributes + 1] = pick(names) end
+                local result, from = pick(names), pick({nil, nil, "hand", "both"})
+                made = p:set_ritual(e, tributes, from, result) ~= false
+                if made then edits[#edits + 1] = {card = e, reference = spot.reference, tributes = tributes,
+                                                 from = from, result = result} end
+            elseif kind <= 7 then
+                made = p:set_ritual(e, nil, nil, "disc") ~= false
+                if made then edits[#edits + 1] = {card = e, reference = spot.reference, disc = true} end
+            else
+                made = p:set_ritual(e, nil, nil, nil) ~= false
+                if made then edits[#edits + 1] = {card = e, reference = spot.reference, removed = true} end
+            end
+            if made and is_own(spot.reference) then own_edits = own_edits + 1 end
+        end
+        -- Before Save: the screen says what the edits say (the last edit of a card is the one shown): a
+        -- recipe, the disc's recipe (a card of the disc's table), or a take-out.
+        local last_edit = {}
+        for i, each in ipairs(edits) do last_edit[each.card] = i end
+        local edit_checked, edit_skipped = 0, 0
+        for i, each in ipairs(edits) do
+            if last_edit[each.card] == i then
+                local want
+                if each.disc then
+                    local disc = DISC_RITUAL_AT[each.reference]
+                    want = disc and {tributes = {disc[2], disc[3], disc[4]}, result = disc[5]} or nil
+                elseif each.removed then
+                    want = DISC_RITUAL_AT[each.reference] and {removed = true} or nil
+                else
+                    local tributes = {}
+                    for j, tribute in ipairs(each.tributes) do tributes[j] = reference_id(tribute) end
+                    want = {tributes = tributes, result = reference_id(each.result)}
+                end
+                if want == nil then
+                    edit_skipped = edit_skipped + 1
+                else
+                    edit_checked = edit_checked + 1
+                    local row = p:ritual_of(each.card)
+                    if not agrees(row, want, reference_id) then
+                        error(string.format("mod %d: before Save, the edit of %d shows %s, not %s\n  the mod: %s",
+                            number, each.card, show(row), show(want), show(manifest)), 0)
+                    end
+                end
+            end
+        end
+        count("the edits before Save", edit_checked, edit_skipped)
+
+        -- Save, through the stand-in writer: the rituals it writes, and `own`, an own id's text.
+        local written_cards, written_rituals, written_own
+        local ok, why = p:save(function(folder, name, cards, drops, fusions, entry_equips, rituals, duelists, about,
+                                        passwords, members, added, own)
+            written_cards, written_rituals, written_own = cards, rituals, own
+            return true
+        end)
+        if not ok then error("mod " .. number .. ": Save fails: " .. tostring(why), 0) end
+        -- The saved file as the C writer leaves it: the file's entries less the own ones the rules replaced
+        -- (own_at), then the rules' entries, an own id named by its text (`own`).
+        local function named(value)
+            if math.type(value) == "integer" and written_own and written_own[value] then return written_own[value] end
+            return value
+        end
+        local replaced = {}
+        for _, rule in ipairs(written_rituals or {}) do
+            if rule.own_at and rule.own_at > 0 then replaced[rule.own_at] = true end
+        end
+        local saved_rituals = {}
+        for i, entry in ipairs(manifest.rituals or {}) do
+            if not replaced[i] then saved_rituals[#saved_rituals + 1] = entry end
+        end
+        for _, rule in ipairs(written_rituals or {}) do
+            if rule.removed or rule.result ~= nil then
+                local entry = {card = named(rule.card)}
+                if rule.removed then
+                    entry.result = false
+                    setmetatable(entry, {__null = {result = true}})
+                else
+                    entry.result = named(rule.result)
+                    if rule.tributes then
+                        entry.tributes = {}
+                        for i, tribute in ipairs(rule.tributes) do
+                            if type(tribute) == "table" then
+                                local copy = {}
+                                for key, value in pairs(tribute) do
+                                    copy[key] = key == "card" and named(value) or value
+                                end
+                                entry.tributes[i] = copy
+                            else
+                                entry.tributes[i] = named(tribute)
+                            end
+                        end
+                    end
+                    local from = rule.tributes_from or rule.from
+                    if from ~= nil and from ~= "field" then entry.tributes_from = from end
+                end
+                saved_rituals[#saved_rituals + 1] = entry
+            end
+        end
+        local saved_manifest = {}
+        for key, value in pairs(manifest) do saved_manifest[key] = value end
+        saved_manifest.cards = saved_cards_of(manifest.cards, written_cards)
+        saved_manifest.rituals = saved_rituals
+        -- Opened again: the same id and name.
+        local fresh = Project.new({count = COUNT, disc = disc_card, equips = function() return DISC_EQUIPS end,
+                                   rituals = function() return DISC_RITUALS end},
+                                  Names, "mods/x", manifest.id or "x", saved_manifest)
+        local fresh_id, fresh_of = id_maps(fresh)
+        if fresh:unsaved() then
+            error("mod " .. number .. ": the saved ritual mod, opened again, is unsaved", 0)
+        end
+        -- After Save: the screen, the reference over the saved file and the reopened project agree.
+        local after_checked, after_skipped, own_compared = 0, 0, 0
+        for card = 1, id_count() do
+            local want = ritual_reference(saved_manifest, card)
+            local e = editor_id[card]
+            local row = e and p:ritual_of(e) or nil
+            local fe = fresh_id[card]
+            local frow = fe and fresh:ritual_of(fe) or nil
+            if not e or (row and row.locked) then
+                after_skipped = after_skipped + 1
+            else
+                after_checked = after_checked + 1
+                if is_own(card) then own_compared = own_compared + 1 end
+                if not agrees(row, want, reference_id) or not agrees(frow, want, back_of(fresh_of)) then
+                    error(string.format(
+                        "mod %d: after Save, ritual %d -- the screen says %s, the reopened %s, the game %s\n" ..
+                        "  the mod: %s\n  the saved: %s", number, card, show(row), show(frow), show(want),
+                        show(manifest), show(saved_rituals)), 0)
+                end
+            end
+        end
+        count("the rituals after Save", after_checked, after_skipped)
+        count("own rituals compared", own_compared, 0)
+        count("edits on own rituals", own_edits, 0)
+        Project.Added = had_added
+    end
+    -- Each of these must have happened, or the random mods stopped reaching it.
+    for _, name in ipairs({"own rituals compared", "entries that name an own card",
+                           "entries left out for a wrong text", "edits on own rituals"}) do
+        assert(counts[name] and counts[name].checked > 0, "no case of: " .. name)
+    end
+    for id = 4, 7 do DISC[id].type = disc_types[id] end
+    print("editor random: 300 ritual mods: the screen, the reference and the reopened file agree")
     print("editor random: 300 mods, every pair: the screen, the file and the game agree")
     print("editor random: edits exempted", exempted_edits, "in", exempted_mods, "mods")
     -- Every check, the pairs it checked and those it left out, over the 300 mods.

@@ -123,6 +123,11 @@ each opens what the other saved.
   picker, **Take out** takes the ritual away (`"result": null`), **As on the disc** puts the file's rules back to
   what the disc has. A tribute with conditions (`{"type": "Dragon"}`) is shown as it reads ("Dragon, max level
   4"), kept as it is, and left read-only: the line under the list says "edit conditions in mod.json".
+  The mod's own cards are there too, with a +: an own Ritual card first in the list, and any own card first in the
+  pickers, as a tribute or as the result; in mod.json it is "mod-id:key:1". An own Ritual card with no rule of its own
+  shows what the card it plays as makes, and the screen says so; a change gives it a rule of its own, and **As its
+  base** (the button's name there) deletes that rule. In the game a copy also counts as its base when it is a tribute,
+  but a rule that names the copy takes only the copy.
 - **Save** writes the mod. **Play it** saves, turns the mod on and restarts the game with it.
 - **The decks**, under the Decks button: the same screen as the drops, with the deck alone (the pool the game deals an
   opponent's 40 cards from). Its cards are shown by weight with their chance; a weight edit or **Add a card** writes
@@ -352,6 +357,11 @@ What it does, and what it writes:
   nothing and removes nothing for it: all its entries stay byte for byte, an old own entry included. The ritual
   keeps working in the game; it is edited in `mod.json`. (Over-locking is safe: an entry the editor cannot read
   may still be the game's answer.)
+- What a card that plays by another's ritual shows, one of the mod's own or a disc card with an `"effect"`, is what
+  `Duel_CheckRitual` does: with no entry and no disc recipe of its own it is the ritual of the card its effect names,
+  that card's last entry in the mod or else its recipe on the disc, and one step only (never what that card plays as).
+  A copy takes its base's effect (`cards.c`), so a copy of a Ritual card is not locked for it: it can have a rule of
+  its own.
 
 ## The Duelists tab
 
@@ -404,8 +414,7 @@ Each step ends with the FM Editor still working and able to open what this one s
    adds has its deck and drops there too. Of a duelist, its name is what the tab edits: its other keys (a portrait, an
    unlock, its AI) are kept as the file has them.
 5. **New cards and pictures**. A card's pictures are shown and chosen (Cards, **Picture**). New cards are made;
-   naming them in drops, decks and fusions is done; equips are done too, and rituals, packs, the starter deck and the
-   tower are next.
+   naming them in drops, decks, fusions, equips and rituals is done; packs, the starter deck and the tower are next.
 6. **The map**, edited on the map.
 7. **The desktop editor goes** once every screen of it has its place here. Its checks and its importer of modded discs
    stay as command line tools, and as the tests' second opinion on what this editor writes.

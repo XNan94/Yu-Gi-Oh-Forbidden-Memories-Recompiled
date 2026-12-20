@@ -2302,6 +2302,152 @@ int main(int argc, char **argv)
     if (luaL_dostring(L, script) != LUA_OK) fail("equips with the mod's own cards, two saves in one session", lua_tostring(L, -1));
     lua_close(L);
 
+    /* --- rituals with the mod's own cards, saves in one session ---------------- */
+    /* Card 10 is the stand-in's Ritual with a recipe. Each own card is an item, and the rules written
+     * name it by its text. The entries the file had stay first: n0 of them. */
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+             "(assert(yfm.project.read('test-mod'))), pools) end\n"
+             "local function rituals() return assert(yfm.project.read('test-mod')).rituals or {} end\n"
+             "local n0 = #rituals()\n"
+             "local p = open()\n"
+             "local function is(want, which)\n"
+             "    local list = rituals()\n"
+             "    assert(#list == n0 + #want, which .. ': ' .. #list .. ' entries, not ' .. (n0 + #want))\n"
+             "    for i, each in ipairs(want) do\n"
+             "        local got, tr = list[n0 + i], {}\n"
+             "        for _, t in ipairs(got.tributes or {}) do tr[#tr + 1] = type(t) == 'table' and "
+             "'{' .. tostring(t.card) .. ',min_attack=' .. tostring(t.min_attack) .. '}' or tostring(t) end\n"
+             "        assert(tostring(got.card) == each[1], which .. ': ' .. i .. ' card ' .. tostring(got.card) .. ', not ' .. each[1])\n"
+             "        assert(table.concat(tr, ',') == each[2], which .. ': ' .. i .. ' tributes ' .. table.concat(tr, ',') .. ', not ' .. each[2])\n"
+             "        if each[3] == 'null' then\n"
+             "            assert(got.result == nil or got.result == false, which .. ': ' .. i .. ' result ' .. tostring(got.result) .. ', not a null')\n"
+             "        else assert(tostring(got.result) == each[3], which .. ': ' .. i .. ' result ' .. tostring(got.result) .. ', not ' .. each[3]) end\n"
+             "    end\n"
+             "end\n"
+             "local function settled(which)\n"
+             "    assert(not p:unsaved(), which .. ': the project has nothing unsaved')\n"
+             "    assert(#p:ritual_edits() == 0, which .. ': no ritual edit left: ' .. #p:ritual_edits())\n"
+             "    assert(#(p.ritual_items or {}) == #rituals(), which .. ': the project has ' .. #(p.ritual_items or {}) .. ' entries, not ' .. #rituals())\n"
+             "    assert(not open():unsaved(), which .. ': opened again, nothing is unsaved')\n"
+             "end\n"
+             "local a = p:new_card(10, 'Ra')\n"
+             "local b = p:new_card(10, 'Rb')\n"
+             "local m = p:new_card(2, 'Rm')\n"
+             "assert(a and b and m, 'the own cards are made')\n"
+             "p:set_ritual(a.id, {m.id, 3, {card = m.id, min_attack = 100}}, 'field', 5)\n"
+             "p:set_ritual(b.id, {3, 5}, 'hand', m.id)\n"
+             "assert(p:save(yfm.project.save), 'the first save writes')\n"
+             "is({{'test-mod:ra:1', 'test-mod:rm:1,3,{test-mod:rm:1,min_attack=100}', '5'},\n"
+             "    {'test-mod:rb:1', '3,5', 'test-mod:rm:1'}}, 'the first save')\n"
+             "settled('the first save')\n"
+             "p:set_ritual(a.id, nil, nil, 'disc')\n"
+             "assert(p:remove_added(a), 'Ra is removed')\n"
+             "assert(p:save(yfm.project.save), 'the second save writes')\n"
+             "is({{'test-mod:rb:1', '3,5', 'test-mod:rm:1'}}, 'the second save')\n"
+             "settled('the second save')\n"
+             "p:set_ritual(b.id, nil, nil, 'disc')\n"
+             "assert(p:remove_added(b), 'Rb is removed')\n"
+             "assert(p:remove_added(m), 'Rm is removed')\n"
+             "local c = p:new_card(10, 'Rc')\n"
+             "assert(c, 'the fourth own card is made')\n"
+             "p:set_ritual(c.id, nil, nil, nil)\n"
+             "assert(p:save(yfm.project.save), 'the third save writes')\n"
+             "is({{'test-mod:rc:1', '', 'null'}}, 'the third save')\n"
+             "settled('the third save')\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK) fail("rituals with the mod's own cards, saves in one session", lua_tostring(L, -1));
+    lua_close(L);
+
+    /* A ritual's card that is no card: add_ritual_value writes a card's place as a text of the mod's own
+     * cards, and with none an id above the disc's is refused -- as a plain tribute, a condition's
+     * "card" and the result. A condition's other values are not cards: they go as they are. */
+    write_file(path, "{\n    \"id\": \"test-mod\",\n    \"name\": \"Test\"\n}\n");
+    {
+        char *before = whole(path), *after;
+        L = luaL_newstate();
+        {
+            static const luaL_Reg libraries[] = {
+                {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+                {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+            };
+            for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+                luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+                lua_pop(L, 1);
+            }
+        }
+        lua_getglobal(L, "yfm");
+        if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+        lua_pop(L, 1);
+        EditorData_Install(L);
+        if (luaL_dostring(L,
+                "local function attempt(rule)\n"
+                "    local ok, why = pcall(yfm.project.save, 'test-mod', 'Test', {}, {}, {}, {}, {rule}, {}, {}, {},\n"
+                "        nil, nil, nil)\n"
+                "    return ok, tostring(why)\n"
+                "end\n"
+                "local ok, why = attempt({card = 10, tributes = {900}, result = 5})\n"
+                "assert(not ok and why:find('not a card'), 'a tribute that is no card is refused: ' .. why)\n"
+                "local ok2, why2 = attempt({card = 10, tributes = {{card = 900}}, result = 5})\n"
+                "assert(not ok2 and why2:find('not a card'), 'a condition\\'s card that is no card is refused: ' .. why2)\n"
+                "local ok3, why3 = attempt({card = 10, tributes = {3}, result = 900})\n"
+                "assert(not ok3 and why3:find('not a card'), 'a result that is no card is refused: ' .. why3)\n") != LUA_OK)
+            fail("a ritual's card that is no card", lua_tostring(L, -1));
+        lua_close(L);
+        after = whole(path);
+        if (!before || !after || strcmp(before, after) != 0)
+            fail("a ritual's card that is no card", "the file changed though the Saves failed");
+        free(before);
+        free(after);
+    }
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L,
+            "local ok, why = yfm.project.save('test-mod', 'Test', {}, {}, {}, {},\n"
+            "    {{card = 10, tributes = {{min_attack = 900}}, result = 5}}, {}, {}, {}, nil, nil, nil)\n"
+            "assert(ok, 'a number in a condition is no card, and is taken: ' .. tostring(why))\n"
+            "local list = assert(yfm.project.read('test-mod')).rituals\n"
+            "assert(list and #list == 1 and list[1].tributes[1].min_attack == 900,\n"
+            "       'the condition is written as it was')") != LUA_OK)
+        fail("a ritual's condition that is no card", lua_tostring(L, -1));
+    lua_close(L);
+
     /* --- fusions with the mod's own card --------------------------------------- */
     /* A mod's own card is a "cards" entry with an "id": the editor numbers it from the disc's count up
      * (723 here), and mod.json writes it as "test-mod:ding:1". A fusion of it goes through the Lua

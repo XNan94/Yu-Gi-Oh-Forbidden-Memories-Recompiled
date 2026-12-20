@@ -203,7 +203,7 @@ return function(app)
                             app.colors.muted)
                 end
             else
-                w:label(right_x, ry, right_room, "Pick an entry below", app.colors.muted)
+                w:label(right_x, ry, right_room, "Pick an entry", app.colors.muted)
             end
         end
         if short then return draw_short() end
