@@ -25,8 +25,17 @@ return function(app, kind)
     end
 
     local function filter()
-        found = app.project:search(search)
+        found = app.project:pool_search(search)
         w:scroll_to("found", 1)
+    end
+
+    local LAST_DISC = 722   -- the disc's cards end here; the mod's own are numbered from 723
+
+    -- A card's row: its number, or a plus for one of the mod's own, then its name.
+    local function card_row(card)
+        local name = app.project:card_name(card)
+        if card > LAST_DISC then return "+  " .. name end
+        return string.format("%03d  %s", card, name)
     end
 
     local function weight_of(card) return app.project:pool(opponent, pool)[card] or 0 end
@@ -119,7 +128,7 @@ return function(app, kind)
             local list_height = math.max(height - y - gap, w.row)
             if adding then
                 w:list("found", x, y, room, list_height, #found, function(i)
-                    return string.format("%03d  %s", found[i], app.project:disc(found[i]).name)
+                    return card_row(found[i])
                 end, #found > 0 and 1 or nil)
             else
                 local cards, marks = app.project:pool_cards(opponent, pool)
@@ -130,8 +139,13 @@ return function(app, kind)
                     local weight = weight_of(card)
                     -- A fixed deck's counts are copies of the whole deck: no chance of a draw is weighed there.
                     local right = decks and app.project:fixed_used(opponent) and tostring(weight) or string.format("%d  %.1f%%", weight, weight * 100 / 2048)
+                    -- A card of the mod's own may be shared by others: they are counted with it.
+                    local sharers = app.project:pool_sharers(card, pool)
+                    if sharers > 0 and not (decks and app.project:fixed_used(opponent)) then
+                        right = right .. ", shared by " .. (sharers + 1)
+                    end
                     if marks[card] then right = weight > 0 and marks[card] .. "  " .. right or marks[card] end
-                    return string.format("%03d  %s", card, app.project:disc(card).name), right
+                    return card_row(card), right
                 end, chosen and at[chosen])
             end
         end)

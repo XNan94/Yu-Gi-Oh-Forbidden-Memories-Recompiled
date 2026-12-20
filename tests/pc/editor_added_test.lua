@@ -119,6 +119,53 @@ do
     ok(items[9].key == items[10].key, "read: the two have the same key")
 end
 
+-- --- id, text, by_id, by_text ------------------------------------------------
+do
+    local items = Added.read(list({
+        object({copy = 1, id = "first"}),
+        object({copy = 58, id = "many", count = 5}), -- locked: the game makes five
+        object({copy = 4, id = "second"}),
+    }))
+    ok(items[1].id == 723 and items[2].id == nil and items[3].id == 724,
+       "id: in order, a locked one none, the next takes the next number")
+    ok(items.next_id == 725, "id: the list keeps the next one")
+    ok(Added.by_text(items, "mymod:many:1", "mymod") == nil, "by_text: never a locked one")
+
+    local twins = Added.read(list({object({copy = 58, id = "twin"}), object({copy = 58, id = "twin"})}))
+    ok(twins[1].id == nil and twins[2].id == nil and twins.next_id == 723,
+       "id: the same key twice, both locked, none")
+
+    local work = Added.read(list({object({copy = 1, id = "keep"})}))
+    local made = Added.new(work, 4, "Fresh")
+    ok(made.id == 724 and work.next_id == 725, "id: a new card gets the next one")
+    Added.remove(work, made)
+    local made2 = Added.new(work, 4, "Fresh")
+    ok(made2.id == 725, "id: never twice, not even after a card was taken out")
+
+    local saved_list = Added.read(list({object({copy = 1, id = "keep"}), object({copy = 4, id = "gone"})}))
+    local first_id = saved_list[1].id
+    local new_one = Added.new(saved_list, 58, "Fresh")
+    local new_id = new_one.id
+    Added.remove(saved_list, saved_list[2])
+    Added.saved(saved_list)
+    ok(saved_list[1].id == first_id and saved_list[2] == new_one and new_one.id == new_id,
+       "id: unchanged by saved")
+    ok(saved_list.next_id == new_id + 1, "id: saved leaves the next one")
+
+    ok(Added.text(saved_list[1], "mymod") == "mymod:keep:1", "text: mod:key:1")
+    ok(Added.by_text(saved_list, "mymod:keep:1", "mymod") == saved_list[1], "by_text: the exact text")
+    ok(Added.by_text(saved_list, "mymod:keep", "mymod") == nil, "by_text: without n, no card")
+    ok(Added.by_text(saved_list, "mymod:keep:2", "mymod") == nil, "by_text: another n")
+    ok(Added.by_text(saved_list, "othermod:keep:1", "mymod") == nil, "by_text: another mod")
+    ok(Added.by_text(saved_list, "mymod:Keep:1", "mymod") == nil, "by_text: another case")
+    ok(Added.by_text(saved_list, "mymod:other:1", "mymod") == nil, "by_text: another key")
+
+    ok(Added.by_id(saved_list, first_id) == saved_list[1], "by_id: the item")
+    ok(Added.by_id(saved_list, 9999) == nil, "by_id: none")
+    Added.remove(saved_list, saved_list[1])
+    ok(Added.by_id(saved_list, first_id) == nil, "by_id: never a removed one")
+end
+
 -- --- card -------------------------------------------------------------------
 do
     local card = Added.card(Added.read(list({object({copy = 1})}))[1])

@@ -705,7 +705,11 @@ return function(app)
         elseif key == "remove_added" then
             if added then
                 local base = row_id.base
-                app.project:remove_added(row_id)
+                local removed, why = app.project:remove_added(row_id)
+                if not removed then
+                    app.message = why or "It could not be taken out"
+                    return screen -- the same row, the same page
+                end
                 filter()
                 for i, each in ipairs(rows) do if each == base then row = i end end
                 w:scroll_to("cards", row)

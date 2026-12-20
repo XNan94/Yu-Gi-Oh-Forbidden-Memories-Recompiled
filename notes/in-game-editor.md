@@ -48,9 +48,13 @@ each opens what the other saved.
   attribute, stars, type, frame, tags, text, notes and picture can be changed; what is not changed is its base's, as
   the mod has that. **Can be won** (`"drops"`) gives it in its base's place in a duel's rewards, **Opponents** deals
   it in theirs. **As its base** takes every change out but the name; **Take it out** removes it. Its key (the entry's
-  `"id"`) is made from the name once and never changes: a player's save knows the card by it. An entry with `"count"`,
-  `"count_setting"` or `"variant_permille"`, or whose copy is no disc card, is shown and kept, not edited. Left for
-  later: naming it in fusions, drops, decks and packs, and its effects and password.
+  `"id"`) is made from the name once and never changes: a player's save knows the card by it. It can now be put in an
+  opponent's drops and deck too (Drops, Decks, **Add a card**: the mod's own stand first, with a +). mod.json has it
+  as "mod-id:key:1", the identity the game knows it by; it takes its part of the 2048 and counts for the 14 cards a
+  deck needs. **Take it out** refuses while the mod still names the card, and says where. An entry that makes several
+  cards, and another mod's card, stay in the file as they are, outside the sums the screen shows. An entry with
+  `"count"`, `"count_setting"` or `"variant_permille"`, or whose copy is no disc card, is shown and kept, not edited.
+  Left for later: naming it in fusions and packs, and its effects and password.
 - **Effects**, in that pane: what the monster does on the field, up to eight, in the order they resolve. **Add** makes one and
   opens it; a row pressed twice, or **Change**, opens the one it says; **Up**, **Down** and **Remove** act on the row lit. An
   effect is a list of lines (when, what it does, to whom, how much, for each of which monsters), each opened by a press; only
@@ -92,8 +96,9 @@ each opens what the other saved.
 - The first mod you open starts on the card the game showed behind the editor, and the bar says so ("Kuriboh is on the
   screen: open or name a mod to change it.").
 - **The drops**, under the Drops button: the opponents on the left, changed ones marked; on the right one of their pools
-  (S/A-POW, B/C/D or S/A-TEC) as the mod makes it, its cards by weight with their chance in percent of 2048. A card's
-  weight is typed in the field, **Add a card** searches the disc's 722 for one (type, Enter takes
+  (S/A-POW, B/C/D or S/A-TEC) as the mod makes it, its cards by weight with their chance in percent of 2048, followed
+  by ", shared by N" when N cards take it: the mod's own cards won (or dealt) in that card's place have their even part
+  of it. A card's weight is typed in the field, **Add a card** searches the disc's 722 for one (type, Enter takes
   the first found, then type its weight and Enter again), **Take out** removes the chosen card and
   **As on the disc** puts the pool back as the disc has it.
   The cards the mod adds, changes or takes out come first and say so; a weight given to one taken out brings it back.
@@ -386,7 +391,7 @@ Each step ends with the FM Editor still working and able to open what this one s
    adds has its deck and drops there too. Of a duelist, its name is what the tab edits: its other keys (a portrait, an
    unlock, its AI) are kept as the file has them.
 5. **New cards and pictures**. A card's pictures are shown and chosen (Cards, **Picture**). New cards are made;
-   naming them elsewhere is next.
+   naming them in drops and decks is done; fusions, equips, rituals, packs, the starter deck and the tower are next.
 6. **The map**, edited on the map.
 7. **The desktop editor goes** once every screen of it has its place here. Its checks and its importer of modded discs
    stay as command line tools, and as the tests' second opinion on what this editor writes.
@@ -457,8 +462,8 @@ read or write another mod. They themselves can write one file, `mods/<folder>/mo
 - `pc_editor_added` tests `editor/added_cards.lua`'s rules on their own (`tests/pc/editor_added_test.lua`), with 300
   random rounds; the end to end case of a mod's own cards is in `pc_editor_save` (copied, changed, kept, removed).
 - `pc_editor_pools_save` is the same for random files of drops and decks: 150 mods, each edited and saved three
-  times. The test has its own reading of the file and of the game's rules, and the screen, the saved file opened
-  again and that reading must agree on every pool. To run others:
+  times. Its random files have the mod's own cards too. The test has its own reading of the file and of the game's rules,
+  and the screen, the saved file opened again and that reading must agree on every pool. To run others:
   `memories_editor_pools_save_test editor/ tests/pc/editor_pools_save_test.lua <mods> <first seed>`.
 - In the game, a script of input (`MEMORIES_SDL_SCRIPT`, where `+300:` is 300 ms after the event before it, since a
   paused game's frames stand still) opens the editor, makes a mod, changes a card, saves and restarts with it. The

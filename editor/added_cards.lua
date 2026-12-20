@@ -82,8 +82,18 @@ return function(helpers)
         if entry.variant_permille ~= nil then return "It is a variant of its base (\"variant_permille\")" end
     end
 
-    -- The file's added cards, in its order: {key, base, entry, given, locked}. The place of a key counts every
-    -- entry of the list, added or not, from 0.
+    -- The first id the editor gives: after the disc's own cards (1 to 722).
+    local FIRST_ID = 723
+
+    -- The next id of a list. It is kept on the list itself, so an id is never given twice while the mod is open,
+    -- even after its card left the list.
+    local function next_id_of(list)
+        return type(list) == "table" and list.next_id or FIRST_ID
+    end
+
+    -- The file's added cards, in its order: {key, base, entry, given, locked, id}. The place of a key counts every
+    -- entry of the list, added or not, from 0. Ids rise in the list's order, and only a card the game makes once
+    -- has one.
     function Added.read(entries)
         local out, seen = {}, {}
         for at, entry in ipairs(type(entries) == "table" and entries or {}) do
@@ -97,7 +107,33 @@ return function(helpers)
                 out[#out + 1] = item
             end
         end
+        local id = FIRST_ID
+        for _, item in ipairs(out) do
+            if not item.locked then
+                item.id, id = id, id + 1
+            end
+        end
+        out.next_id = id
         return out
+    end
+
+    -- What mod.json calls the card: "mod:key:n", n its place in the entry's count (cards.c).
+    function Added.text(item, mod)
+        return mod .. ":" .. item.key .. ":1"
+    end
+
+    -- The item of a list by id or by text, nil for none: never a removed one, and a locked one has neither.
+    function Added.by_id(list, id)
+        for _, item in ipairs(type(list) == "table" and list or {}) do
+            if not item.removed and not item.locked and item.id == id then return item end
+        end
+    end
+
+    function Added.by_text(list, text, mod)
+        if type(text) ~= "string" or type(mod) ~= "string" then return nil end
+        for _, item in ipairs(type(list) == "table" and list or {}) do
+            if not item.removed and not item.locked and Added.text(item, mod) == text then return item end
+        end
     end
 
     -- The card as the game makes it: the base's values, the given ones over them, drops true and opponents false
@@ -204,8 +240,10 @@ return function(helpers)
 
     -- A new card at the end of the list, a copy of disc card `base` with `name`: made and changed at once.
     function Added.new(list, base, name)
+        local id = next_id_of(list)
         local item = {key = Added.key_for(name, keys_of(list)), base = base, given = {name = name},
-                      new = true, touched = true}
+                      new = true, touched = true, id = id}
+        list.next_id = id + 1
         list[#list + 1] = item
         return item
     end

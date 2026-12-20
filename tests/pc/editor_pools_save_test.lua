@@ -8,6 +8,7 @@
 --     memories_editor_pools_save_test editor/ tests/pc/editor_pools_save_test.lua [mods] [seed]
 local folder, mods, first_seed = ...
 local Project = dofile(folder .. "project.lua")
+Project.Added = dofile(folder .. "added_cards.lua") -- the rules of the cards a mod adds (main.lua sets it too)
 local Names = dofile(folder .. "names.lua")
 local Pools = dofile(folder .. "pools.lua")
 local MODS, SEED = tonumber(mods) or 150, tonumber(first_seed) or 1
@@ -87,6 +88,52 @@ end
 local function is_true(value) return value ~= nil and (value[1] == "true" or (value[1] == "number" and value[2] ~= 0)) end
 
 -- --- the game's reading of a file ------------------------------------------
+
+-- The mod's id as the game knows it: mod.json's "id" when it is one (mods.c read_manifest), else the folder's name,
+-- which the harness's folder is.
+local function mod_id_of(file)
+    local id = member(file, "id")
+    id = id and id[1] == "text" and id[2] or nil
+    if id and id ~= "" and #id < 64 and id:match("^[%w_-]+$") then return id end
+    return "pools-mod"
+end
+
+-- A disc card a value names, as the harness's Cards_Named knows one: a number, or "Card N" (nil for none).
+local function disc_named(value)
+    if value[1] == "number" then
+        local id = math.tointeger(value[2])
+        return id and id >= 1 and id <= yfm.cards.count and id or nil
+    end
+    if value[1] ~= "text" then return nil end
+    local id = tonumber(value[2]:match("^%d+$") or value[2]:match("^Card (%d+)$"))
+    return id and id >= 1 and id <= yfm.cards.count and id or nil
+end
+
+-- The mod's own cards as cards.c add_entry makes them: each "cards" entry with a "copy" of a disc card and no
+-- "replace" makes its "count" cards (1 when it has none), the first at 723, in the entries' order and each entry's
+-- n's: so a text's id is the game's, whether the editor makes a card of it or not (a "count" of 2 is locked there).
+-- `own[text]` is its id, `own_order[id]` its text.
+local own, own_order, counted = {}, {}, {}
+local function own_cards(file)
+    local out, order, counted, id = {}, {}, {}, 722
+    local list = member(file, "cards")
+    for at, entry in ipairs(list and list[1] == "list" and list[2] or {}) do
+        local copy = entry[1] == "object" and member(entry, "copy")
+        if copy and not member(entry, "replace") and disc_named(copy) then
+            local key = member(entry, "id")
+            key = key and key[1] == "text" and key[2] ~= "" and key[2] or "entry-" .. (at - 1)
+            local count = member(entry, "count")
+            count = count and count[1] == "number" and math.tointeger(count[2]) or 1
+            for n = 1, math.max(count, 0) do
+                id = id + 1
+                local text = string.format("%s:%s:%d", mod_id_of(file), key, n)
+                out[text], order[id] = id, text
+                if count > 1 then counted[text] = true end
+            end
+        end
+    end
+    return out, order, counted
+end
 
 local function letters(text) return (text:lower():gsub("[^a-z0-9]", "")) end
 local function is_all(name) return letters(name) == "all" end
@@ -186,7 +233,8 @@ end
 local SPELLINGS = {pow = "pow", sapow = "pow", bcd = "bcd", tec = "tec", satec = "tec"}
 local function pool_named(name) return SPELLINGS[letters(name)] end
 
-local function card_named(name) -- the harness's Cards_Named: "Card N" or the number
+local function card_named(name) -- the harness's Cards_Named: "Card N", the number, or the mod's own card by its text
+    if name:find(":", 1, true) then return own[name] end
     local id = tonumber(name:match("^%d+$") or name:match("^Card (%d+)$"))
     return id and id >= 1 and id <= yfm.cards.count and id or nil
 end
@@ -253,6 +301,16 @@ local function read_fixed(entry) -- its copies by card, nil when it is not 40
     return total == 40 and cards or nil
 end
 
+-- A deck entry's "fixed", as tables.c read_deck_entry reads it: "reads" when the game goes on with the entry (a
+-- number, or true or false: is_true has it), "refused" when it is there but neither (a null, a text, a list: the
+-- whole entry is left out), "none" when it has no "fixed" at all.
+local function fixed_kind(body)
+    local flag = member(body, "fixed")
+    if not flag then return "none" end
+    if flag[1] == "true" or flag[1] == "false" or flag[1] == "number" then return "reads" end
+    return "refused"
+end
+
 -- The pool the game deals an opponent, and whether that is a fixed deck; `others` leaves the opponent's own entries out.
 local function game_pool(file, opponent, pool, others)
     local deck = pool == "deck"
@@ -268,9 +326,9 @@ local function game_pool(file, opponent, pool, others)
         local all = is_all(entry[1])
         if (all or (opponent_named(entry[1], duelists) == opponent and not others)) and entry[2][1] == "object" then
             if deck then
-                local flag = member(entry[2], "fixed")
-                if flag and flag[1] ~= "true" and flag[1] ~= "false" and flag[1] ~= "number" then -- left out
-                elseif is_true(flag) then fixed = read_fixed(entry[2]) or fixed
+                local kind = fixed_kind(entry[2])
+                if kind == "refused" then -- left out
+                elseif kind == "reads" and is_true(member(entry[2], "fixed")) then fixed = read_fixed(entry[2]) or fixed
                 else apply(entry[2]) end
             else
                 for _, each in ipairs(entry[2][2]) do if pool_named(each[1]) == pool then apply(each[2]) end end
@@ -289,7 +347,11 @@ local function own_alone(file, opponent, pool)
         local all = is_all(entry[1])
         if (all or opponent_named(entry[1], duelists) == opponent) and entry[2][1] == "object" then
             local bodies = {}
-            if deck then bodies[1] = entry[2]
+            if deck then
+                -- Only an entry the game reads as weights: a fixed deck of any kind is no weights (game_pool).
+                if fixed_kind(entry[2]) == "none" or (fixed_kind(entry[2]) == "reads" and not is_true(member(entry[2], "fixed"))) then
+                    bodies[1] = entry[2]
+                end
             else for _, each in ipairs(entry[2][2]) do if pool_named(each[1]) == pool then bodies[#bodies + 1] = each[2] end end end
             for _, body in ipairs(bodies) do
                 local edit = read_pool(body)
@@ -324,8 +386,11 @@ end
 local function chance(percent) return random(100) <= percent end
 local function pick(list) return list[random(#list)] end
 
+local own_texts = {} -- the random file's own cards, as its pools may name them (own_cards_text)
 local function card_text(opponent, pool)
     local id
+    if #own_texts > 0 and chance(20) then return pick(own_texts) end
+    if #own_texts > 0 and chance(8) then return pick({"pools-mod:k1", "other:k1:1", "pools-mod:none:1"}) end
     if chance(60) then
         local disc = {}
         for card in pairs(yfm.pools.disc(opponent, pool)) do disc[#disc + 1] = card end
@@ -371,6 +436,26 @@ local IDS = {"a", "b", "c"}
 local LONG = "A name of more than thirty-one letters"
 local NAMES = {"Dark Simon", "dark simon", "Zed", "Teana", "Seto", "Unused", "pools-mod:#1"}
 
+-- A random file's own cards: 1 to 3 entries {"copy": a disc card, "id": "k1"...}, one of them sometimes with
+-- "count": 2 (the game makes two cards of it, which the editor only shows). And the texts its pools may name them
+-- by: each card's, the count's ":1" and ":2", and now and then one that is no card.
+local function cards_text()
+    local list = {}
+    for i = 1, random(3) do
+        local entry = string.format('{"copy": %d, "id": "k%d"', random(722), i)
+        if i ~= 1 and chance(30) then entry = entry .. ', "count": 2' end
+        list[i] = entry .. "}"
+    end
+    return "[" .. table.concat(list, ", ") .. "]"
+end
+
+local function own_cards_text(file)
+    local texts, out = own_cards(file), {}
+    for text in pairs(texts) do out[#out + 1] = text end
+    table.sort(out)
+    return out
+end
+
 local function name_text(opponent)
     if chance(30) then return "pools-mod:" .. pick(IDS) end
     if chance(5) then return pick({"Dark Simon", "Zed", "40", "pools-mod:#1", "Unused", LONG, LONG:sub(1, 31)}) end
@@ -406,7 +491,10 @@ local function table_text(decks)
 end
 
 local function file_text()
-    local out = {'"id": "pools-mod"', '"name": "Pools"'}
+    local out = {}
+    if chance(50) then out[#out + 1] = '"id": "pools-mod"' end -- else the folder's name is the mod's id
+    out[#out + 1] = '"name": "Pools"'
+    if chance(33) then out[#out + 1] = '"cards": ' .. cards_text() end
     if chance(90) then table.insert(out, random(#out + 1), '"drops": ' .. table_text(false)) end
     if chance(80) then table.insert(out, random(#out + 1), '"decks": ' .. table_text(true)) end
     if chance(75) then
@@ -455,6 +543,7 @@ local function open()
 end
 
 local counts, order = {}, {}
+local skipped = 0 -- pools not compared, a counted own card named in them
 local function count(what)
     if not counts[what] then counts[what] = 0; order[#order + 1] = what end
     counts[what] = counts[what] + 1
@@ -476,6 +565,96 @@ local function check(good, what, more)
 end
 local function same_pool(a, b, what, where)
     check(Pools.same(a, b), what, where .. "\n  " .. say(a) .. "\n  " .. say(b))
+end
+
+-- --- the fixed cases, before the random ones --------------------------------
+--
+-- Each opens one small mod.json and checks the pool it shows against the game's reading (game_pool) and against
+-- plain numbers. The mod's one own card is "a", a copy of disc card 1, so it is card 723.
+local FIXED = {
+    {what = "an own card alone with 2048 is the whole pool", opponent = 1, pool = "pow", expected = {[723] = 2048},
+     text = '{"id": "pools-mod", "name": "Pools", "cards": [{"copy": 1, "id": "a"}], ' ..
+            '"drops": {"Simon Muran": {"pow": {"pools-mod:a:1": 2048}}}}'},
+    -- A tie of remainders: 1, 1 and 3 of 5, the extras to the largest remainders, then the lower id: card 1's over
+    -- the own card's, which has the same remainder.
+    {what = "a tie of remainders between a disc card and an own one goes to the disc's", opponent = 1, pool = "pow",
+     expected = {[1] = 410, [2] = 1229, [723] = 409},
+     text = '{"id": "pools-mod", "name": "Pools", "cards": [{"copy": 1, "id": "a"}], ' ..
+            '"drops": {"Simon Muran": {"pow": {"replace": true, "1": 1, "2": 3, "pools-mod:a:1": 1}}}}'},
+    -- 14 different cards, one of them the mod's own: the game takes it (a deck needs 14). 2048 of 14 is 146 each,
+    -- with 4 over, to the four lowest ids.
+    {what = "a deck of 13 disc cards and one own card is taken (14)", opponent = 1, pool = "deck",
+     expected = {[1] = 147, [2] = 147, [3] = 147, [4] = 147, [5] = 146, [6] = 146, [7] = 146, [8] = 146, [9] = 146,
+                 [10] = 146, [11] = 146, [12] = 146, [13] = 146, [723] = 146},
+     text = '{"id": "pools-mod", "name": "Pools", "cards": [{"copy": 1, "id": "a"}], "decks": {"Simon Muran": ' ..
+            '{"replace": true, "1": 1, "2": 1, "3": 1, "4": 1, "5": 1, "6": 1, "7": 1, "8": 1, "9": 1, "10": 1, ' ..
+            '"11": 1, "12": 1, "13": 1, "pools-mod:a:1": 1}}}'},
+}
+
+local function fixed_cases()
+    for at, case in ipairs(FIXED) do
+        mod, text, log = -at, case.text, {}
+        assert(mod_write(text))
+        local file, p = parse(text), open()
+        own, own_order, counted = own_cards(file)
+        same_pool(p:pool(case.opponent, case.pool), game_pool(file, case.opponent, case.pool),
+                  case.what .. ": the game's reading", "case " .. at)
+        same_pool(p:pool(case.opponent, case.pool), case.expected, case.what .. ": plain numbers", "case " .. at)
+    end
+end
+
+-- Whether a pool the file has names a card of an own entry with a "count": the editor leaves it out of its sums (it
+-- stays a text there), so what it shows is not compared with the game's reading.
+local function names_counted(file, opponent, pool)
+    local deck, duelists = pool == "deck", duelists_of(file)
+    local table_ = member(file, deck and "decks" or "drops")
+    local function read(body)
+        if body[1] ~= "object" then return false end
+        for _, each in ipairs(body[2]) do if counted[each[1]] then return true end end
+        return false
+    end
+    for _, entry in ipairs(table_ and table_[2] or {}) do
+        if (is_all(entry[1]) or opponent_named(entry[1], duelists) == opponent) and entry[2][1] == "object" then
+            if deck then
+                local flag = member(entry[2], "fixed")
+                if read(entry[2]) and (not flag or flag[1] == "false" or (flag[1] == "number" and flag[2] == 0)) then return true end
+            else
+                for _, each in ipairs(entry[2][2]) do if pool_named(each[1]) == pool and read(each[2]) then return true end end
+            end
+        end
+    end
+    return false
+end
+
+-- The editor's id of a card the game names: a disc card as it is, an own one by its text (own_order), nil when the
+-- editor has no card of it (one of a "count" entry is only shown).
+local function to_editor(p, card)
+    if math.type(card) ~= "integer" or card <= yfm.cards.count then return card end
+    local text = own_order[card]
+    local item = text and p.added_rules and p.added_rules.by_text(p.added, text, p:mod_id())
+    return item and item.id or nil
+end
+
+-- The editor's own id of a card, by its text.
+local function editor_text(p, card)
+    local item = p.added_rules and p.added_rules.by_id(p.added, card)
+    return item and p.added_rules.text(item, p:mod_id()) or nil
+end
+
+-- The editor's pool in the game's ids: every own card by its text, so that a "count" entry before another own card
+-- does not shift them (the editor gives no id to a locked one).
+local function shown_pool(p, opponent, pool)
+    local out = {}
+    for card, weight in pairs(p:pool(opponent, pool)) do
+        if card > yfm.cards.count then
+            local text = editor_text(p, card)
+            local id = text and own[text]
+            if id then out[id] = weight end
+        else
+            out[card] = weight
+        end
+    end
+    return out
 end
 
 local function label(opponent) return yfm.pools.names[opponent] or opponent end
@@ -649,9 +828,15 @@ local function run()
     text, log = hand or file_text(), {}
     assert(mod_write(text))
     local file, p = parse(text), open()
+    own, own_order, counted = own_cards(file)
+    own_texts = own_cards_text(file)
     for round = 1, 3 do
         every_pool(file, function(opponent, pool, where)
-            same_pool(p:pool(opponent, pool), (game_pool(file, opponent, pool)),
+            if names_counted(file, opponent, pool) then
+                skipped = skipped + 1 -- the editor's sums leave a counted card out: not compared
+                return
+            end
+            same_pool(shown_pool(p, opponent, pool), (game_pool(file, opponent, pool)),
                       round == 1 and "a file opened shows what the game deals" or "the next edits start from what the game deals", where)
         end)
         check(not p:unsaved(), "nothing is unsaved before an edit")
@@ -681,6 +866,7 @@ local function run()
             local base = game_pool(file, opponent, pool, true)
             local locked, number = unsure(file, opponent, pool)
             check((p:pool_lock(opponent, pool) ~= nil) == locked, "a pool under a name that is not sure is only shown", where)
+            if names_counted(file, opponent, pool) then goto next end -- neither compared nor edited, nor shown: an edit would not be done
             shown[key] = shown[key] or {from = now, set = {}, opponent = opponent, pool = pool,
                                         base = base, own = own_alone(file, opponent, pool)}
             local edit = shown[key]
@@ -695,12 +881,23 @@ local function run()
                     scale(edit.from, chosen, 2048)
                 end
             else
-                local card = card_named(card_text(base_of(opponent, duelists_of(file)), pool))
-                if chance(30) and next(p:pool(opponent, pool)) then card = p:cards_of(p:pool(opponent, pool))[1] or card end
-                local weight = pick({0, random(60), random(400), random(400), random(2047), 2048, 5000})
-                log[#log + 1] = where .. ": card " .. card .. " = " .. weight
-                if weight == 0 then p:take_out(opponent, pool, card) else p:set_weight(opponent, pool, card, weight) end
-                edit.set[card] = weight
+                local card
+                for _ = 1, 20 do -- one the editor has too: a counted card has no id there
+                    card = card_named(card_text(base_of(opponent, duelists_of(file)), pool))
+                    if card and to_editor(p, card) then break end
+                    card = nil
+                end
+                if chance(30) and next(p:pool(opponent, pool)) then
+                    local first = p:cards_of(p:pool(opponent, pool))[1]
+                    if first then card = first <= yfm.cards.count and first or own[editor_text(p, first) or ""] or card end
+                end
+                if card then
+                    local weight = pick({0, random(60), random(400), random(400), random(2047), 2048, 5000})
+                    log[#log + 1] = where .. ": card " .. card .. " = " .. weight
+                    local target = to_editor(p, card)
+                    if weight == 0 then p:take_out(opponent, pool, target) else p:set_weight(opponent, pool, target, weight) end
+                    edit.set[card] = weight
+                end
             end
             do
                 local want = edit.from
@@ -709,13 +906,14 @@ local function run()
                 elseif next(edit.set) then want = applied(edit.from, edit.set, false, pool == "deck") or edit.from end
                 if fixed or locked then want = now end -- only shown
                 edit.want, edit.locked = want, locked
-                if not number then same_pool(p:pool(opponent, pool), want, "an edit does what the game would", where) end
+                if not number then same_pool(shown_pool(p, opponent, pool), want, "an edit does what the game would", where) end
             end
             ::next::
         end
         local edited, differs = {drops = {}, decks = {}}, others
-        for _, edit in pairs(shown) do
-            if changes(edit) then
+        for key, edit in pairs(shown) do
+            -- A rename, an addition or a removal may give a pool a counted own card: it is then not the file's edit.
+            if changes(edit) and not names_counted(file, edit.opponent, edit.pool) then
                 differs = true
                 local table_ = edited[edit.pool == "deck" and "decks" or "drops"]
                 table_[edit.opponent] = table_[edit.opponent] or {}
@@ -727,7 +925,9 @@ local function run()
             check(p:unsaved() == differs, "unsaved when a pool is not the file's, and only then")
         end
         local before = {}
-        every_pool(file, function(opponent, pool) before[opponent .. pool] = p:pool(opponent, pool) end)
+        every_pool(file, function(opponent, pool)
+            if not names_counted(file, opponent, pool) then before[opponent .. pool] = shown_pool(p, opponent, pool) end
+        end)
         for key, edit in pairs(shown) do
             edit.written = changes(edit)
             if edit.written and before[key] then same_pool(before[key], edit.want, "an edit is still there at the Save", key) end
@@ -751,17 +951,32 @@ local function run()
         local again = open()
         every_pool(file, function(opponent, pool, where)
             local want = before[opponent .. pool]
+            if not want then return end -- a counted own card in it: not compared
             same_pool((game_pool(file, opponent, pool)), want, "the game deals from the saved file what was shown", where)
-            same_pool(p:pool(opponent, pool), want, "the Save changes nothing shown", where)
-            same_pool(again:pool(opponent, pool), want, "the saved file opened again shows the same", where)
+            same_pool(shown_pool(p, opponent, pool), want, "the Save changes nothing shown", where)
+            same_pool(shown_pool(again, opponent, pool), want, "the saved file opened again shows the same", where)
             check(p:fixed_why(opponent) == again:fixed_why(opponent) and p:deck_read_only(opponent) == again:deck_read_only(opponent),
                   "what is said of a fixed deck is the same", where)
             check(p:opponent_name(opponent) == again:opponent_name(opponent), "an opponent has the same name", where)
         end)
         for key, edit in pairs(shown) do -- what is written names the author's cards and no other
             local saved = edit.written and edit.both and own_alone(file, edit.opponent, edit.pool)
+            -- An edit that lists no card is none to the game (tables.c read_pool): when the pool wanted is the
+            -- others' alone, scaled, the editor writes the lowest card with the weight it has (pools.lua edit_for).
+            local scaled = Pools.same(edit.want, Pools.scaled(edit.base) or {})
+            local written = 0
+            for card in pairs(saved or {}) do written = written + 1 end
+            local lowest = nil
+            for card in pairs(edit.want or {}) do if not lowest or card < lowest then lowest = card end end
+            local allowed = scaled and written == 1 and saved[lowest] ~= nil and saved[lowest] == edit.want[lowest]
             for card in pairs(saved or {}) do
-                check(edit.both[card] ~= nil, "a card nobody edited is not written", key .. " card " .. card)
+                check(edit.both[card] ~= nil or (allowed and card == lowest),
+                      "a card nobody edited is not written", key .. " card " .. card)
+            end
+            if allowed then -- and no card edited is still in the pool
+                for card in pairs(edit.both) do
+                    check(edit.want[card] == nil, "a card edited is not still in the pool", key .. " card " .. card)
+                end
             end
         end
         check(not p:unsaved() and not again:unsaved(), "nothing is unsaved after a Save")
@@ -775,10 +990,12 @@ local function run()
     end
 end
 
+fixed_cases()
 for at = 1, MODS do
     mod = SEED + at - 1
     state = mod * 7919 + 1
     run()
 end
 for _, what in ipairs(order) do print(string.format("editor pools save: %6d checked: %s", counts[what], what)) end
+print(string.format("editor pools save: %6d pools not compared (a counted own card in them)", skipped))
 print(string.format("editor pools save: %d mods, 3 saves each: the screen, the file and the game agree", MODS))
