@@ -609,6 +609,12 @@ int main(void)
           "{\n"
           "    \"cards\": [{\"replace\": 1, \"name\": \"new\"}]\n"
           "}\n");
+    /* An entry the screen does not see is not its to change: the picture it names stays. */
+    check("a card's number in no digits", "{\"cards\": [{\"replace\": \"0x1\", \"art\": \"z\"}, "
+          "{\"replace\": \"1\", \"name\": \"a\"}]}", one, 1, NULL,
+          "{\n"
+          "    \"cards\": [{\"replace\": \"0x1\", \"art\": \"z\"}, {\"replace\": \"1\", \"name\": \"new\"}]\n"
+          "}\n");
     check("replace by name", "{\"cards\": [{\"replace\": \"Blue-Eyes\", \"name\": \"x\"}]}", three, 1, NULL,
           "{\n"
           "    \"cards\": [{\"replace\": \"Blue-Eyes\", \"attack\": 3000}]\n"

@@ -64,6 +64,15 @@ static long replace_number(const JsonValue *value, const ModProject *project)
     return -1;
 }
 
+/* The card of a "cards" entry, as the screen reads it (editor/project.lua number_of): a text is a number only when it is
+ * all digits. An entry the screen does not see ("0x4", which the game takes for 4) is left as it is, with its picture. */
+static long entry_number(const JsonValue *value, const ModProject *project)
+{
+    const char *text = Json_TypeOf(value) == JSON_STRING ? Json_String(value, "") : NULL;
+    if (text && strspn(text, "0123456789") != strlen(text)) return project->card_named ? project->card_named(text) : -1;
+    return replace_number(value, project);
+}
+
 /* A card a fusion rule names, as replace_number reads one, when it is a card: 1. */
 static int card_number(const JsonValue *value, const ModProject *project, int *card)
 {
@@ -1339,7 +1348,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         if (Json_TypeOf(value) != JSON_OBJECT) continue;
         replace = Json_Member(value, "replace");
         if (!replace) continue;
-        entries[j].replace = replace_number(replace, project);
+        entries[j].replace = entry_number(replace, project);
         if (entries[j].replace >= 0) entries[j].card = card_index(project, entries[j].replace);
     }
     for (j = 0; j < entry_count; j++) {
