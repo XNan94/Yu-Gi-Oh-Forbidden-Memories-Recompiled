@@ -647,6 +647,74 @@ check("8g7. a pair added on the screen is the only rule saved", function()
     assert(rules[1].with[1] == 4 and rules[1].with[2] == 5 and rules[1].result == 9, "the pair and its result")
 end)
 
+check("8g9. As on the disc of a pair the file changed is saved as the disc's rule", function()
+    for _, rule in ipairs({{with = {1, 2}, result = 5},
+                           setmetatable({with = {1, 2}, result = false}, {__null = {result = true}})}) do
+        start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+               manifests = {old = {name = "Old", fusions = {rule}}}})
+        press("Fusions")
+        press("001  Card 1 + Card 2")
+        press("As on the disc")
+        press("Save")
+        assert(#saved == 1, "saved once")
+        local rules = saved[1].fusions
+        assert(rules and #rules == 1, "one rule written")
+        assert(rules[1].with[1] == 1 and rules[1].with[2] == 2 and rules[1].result == 3, "the disc's result")
+        assert(not has_part("mod "), "the row is the disc's: no mod")
+        press("001  Card 1 + Card 2")
+        assert(button_of("As on the disc").color == dofile(folder .. "widgets.lua").colors.disabled,
+               "the row is the disc's: As on the disc is off")
+        press("Save")
+        assert(#saved == 1, "a second Save writes nothing")
+    end
+end)
+
+check("8g10. a pair a remove took away, added again, is the one rule saved", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{remove = 4}}}}})
+    press("Fusions")
+    pick("First card", 1)
+    pick("Second card", 3)
+    pick("Result card", 4)
+    press("Add fusion")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    local rules = saved[1].fusions
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].with[1] == 1 and rules[1].with[2] == 3 and rules[1].result == 4, "the pair and its result")
+end)
+
+check("8g11. a result the file sets, set to it again on the screen, writes nothing", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {1, 2}, result = 5}}}}})
+    press("Fusions")
+    press("001  Card 1 + Card 2")
+    pick("First card", 1)
+    pick("Second card", 2)
+    pick("Result card", 5)
+    press("Add fusion")
+    press("Save")
+    assert(not saved[1] or not saved[1].fusions or next(saved[1].fusions) == nil, "nothing written for the pair")
+end)
+
+check("8g12. a file rule that says what the disc says is no mod, until the screen changes it", function()
+    start({mods = {{name = "Old", folder = "old"}}, open = "Old",
+           manifests = {old = {name = "Old", fusions = {{with = {1, 2}, result = 3}}}}})
+    press("Fusions")
+    assert(has("001  Card 1 + Card 2") and not has_part("mod "), "the row is the disc's: no mod")
+    press("001  Card 1 + Card 2")
+    pick("First card", 1)
+    pick("Second card", 2)
+    pick("Result card", 5)
+    press("Add fusion")
+    assert(has_part("mod "), "changed on the screen: the row is the mod's")
+    press("Save")
+    assert(#saved == 1, "saved once")
+    local rules = saved[1].fusions
+    assert(rules and #rules == 1, "one rule written")
+    assert(rules[1].with[1] == 1 and rules[1].with[2] == 2 and rules[1].result == 5, "the pair and its result")
+end)
+
 check("8g8. both recipes of a result taken out are written as their pairs", function()
     start()
     create_mod("My Mod 2!")

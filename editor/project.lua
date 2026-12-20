@@ -1348,10 +1348,10 @@ end
 -- Something changed: what was worked out from the rules is worked out again.
 function Project:fusion_touched() self.fusion_cache, self.fusion_rows_cache, self.fusion_edit_cache = nil, nil, nil end
 
--- The table as the mod makes it: the disc's rows, the file's rules, then the screen's. Each is
--- {a, b, result (nil: forbidden), mod (a mod's rule), gone (a remove took it), all (a remove of all)}.
-function Project:fusion_table()
-    if self.fusion_cache then return self.fusion_cache end
+-- The table from the file's rules and a list of screen edits: the disc's rows, the file's rules,
+-- then the edits. Each is {a, b, result (nil: forbidden), mod (a mod's rule), gone (a remove took
+-- it), all (a remove of all)}.
+local function fusion_made(self, edits)
     local list, at, disc = {}, {}, {}
     for _, row in ipairs(self:disc_fusion_rows()) do disc[pair_key(row.a, row.b)] = row.result end
     local function entry(a, b)
@@ -1381,7 +1381,7 @@ function Project:fusion_table()
             put(rule.a, rule.b, rule.result, true)
         end
     end
-    for _, edit in ipairs(self.fusion_screen) do
+    for _, edit in ipairs(edits) do
         if edit.disc then
             -- As the disc has it: a pair it does not fuse is taken out of the table altogether.
             local e, result = entry(edit.a, edit.b), disc[pair_key(edit.a, edit.b)]
@@ -1390,8 +1390,14 @@ function Project:fusion_table()
             put(edit.a, edit.b, edit.result, true)
         end
     end
-    self.fusion_cache = list
     return list
+end
+
+-- The table as the mod makes it: the file's rules and the screen's edits.
+function Project:fusion_table()
+    if self.fusion_cache then return self.fusion_cache end
+    self.fusion_cache = fusion_made(self, self.fusion_screen)
+    return self.fusion_cache
 end
 
 -- The fusions shown: the mod's table, the disc's rows and the mod's, in its order. A pair the
@@ -1402,7 +1408,9 @@ function Project:fusion_rows()
     local rows = {}
     for _, e in ipairs(self:fusion_table()) do
         if not e.gone and not (e.result == nil and self:disc_result(e.a, e.b) == nil) then
-            rows[#rows + 1] = {a = e.a, b = e.b, result = e.result, mod = e.mod}
+            -- The mod's only when the pair is not as the disc has it now.
+            rows[#rows + 1] = {a = e.a, b = e.b, result = e.result,
+                               mod = e.mod and e.result ~= self:disc_result(e.a, e.b)}
         end
     end
     self.fusion_rows_cache = rows
@@ -1458,6 +1466,19 @@ function Project:fusion_edits()
     -- The pairs the screen edited: only those are written.
     local screen_at = {}
     for _, edit in ipairs(self.fusion_screen) do screen_at[pair_key(edit.a, edit.b)] = true end
+    -- What the file alone makes of a pair: an edit that leaves it as it was is not written. A pair
+    -- whose file rule the editor cannot read is not known, so its edit is.
+    local alone_at = {}
+    for _, f in ipairs(fusion_made(self, {})) do alone_at[pair_key(f.a, f.b)] = f end
+    local function file_says(k, e)
+        if self.fusion_unread[k] then return false end
+        local f = alone_at[k]
+        if not f then return false end
+        local f_shown = not f.gone and not (f.result == nil and self:disc_result(f.a, f.b) == nil)
+        local e_shown = not e.gone and not (e.result == nil and self:disc_result(e.a, e.b) == nil)
+        if not f_shown or not e_shown then return f_shown == e_shown end
+        return f.result == e.result
+    end
     -- The results whose every recipe is gone, and not by a "remove": "all", and one of whose
     -- recipes the screen edited.
     local removed, taken = {}, {}
@@ -1492,10 +1513,11 @@ function Project:fusion_edits()
     end
     for _, row in ipairs(disc) do
         local k, e = pair_key(row.a, row.b), eff[pair_key(row.a, row.b)]
-        if screen_at[k] then
+        if screen_at[k] and not file_says(k, e) then
             if e.gone then
                 if not e.all and not taken[row.result] then out[#out + 1] = {with = {row.a, row.b}} end
-            elseif e.result ~= row.result and not written(k, e.result) then
+            elseif not written(k, e.result) then
+                -- Back at the disc's answer too: the rule the file has is taken away by it.
                 out[#out + 1] = {with = {row.a, row.b}, result = e.result}
             end
         end
@@ -1507,7 +1529,7 @@ function Project:fusion_edits()
     end
     for _, k in ipairs(order) do
         local e = eff[k]
-        if screen_at[k] and not self:disc_result(e.a, e.b) then
+        if screen_at[k] and not file_says(k, e) and not self:disc_result(e.a, e.b) then
             if e.gone then
                 if named[k] and not e.all then out[#out + 1] = {with = {e.a, e.b}} end
             elseif e.result == nil then
