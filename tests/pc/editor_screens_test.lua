@@ -114,7 +114,7 @@ function project.read(name)
     if manifest then return manifest end
     return nil, "cannot read " .. name
 end
-function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info, passwords, members)
+function project.save(name, title, changed, drops, fusions, equips, rituals, duelists, info, passwords, members, added)
     if save_fails == "raises" then error("the writer broke") end
     if save_fails then return nil, "disk full" end
     -- The pool edits are a list (project.lua pool_edits); the checks here ask for one by its opponent and pool.
@@ -124,7 +124,8 @@ function project.save(name, title, changed, drops, fusions, equips, rituals, due
         by_opponent[edit.opponent][edit.pool] = edit.body
     end
     saved[#saved + 1] = {folder = name, name = title, cards = changed, drops = by_opponent, list = drops, fusions = fusions,
-                        equips = equips, rituals = rituals, duelists = duelists, passwords = passwords, info = info, members = members}
+                        equips = equips, rituals = rituals, duelists = duelists, passwords = passwords, info = info,
+                        members = members, added = added}
     return true
 end
 function project.play(name)
@@ -2407,7 +2408,423 @@ local function picture_tests()
         assert(#dropped == 1 and dropped[1].path == "images/one.png", "dropped: " .. table.concat(dropped_paths(), ", "))
     end)
 end
+-- The cards a mod adds (editor/added_cards.lua, editor/cards.lua): the list's "+  Name" rows, their pages, Save's
+-- `added` argument.
+local function added_tests()
+    local function list(items) return setmetatable(items or {}, {__list = true}) end
+    local function last() return saved[#saved] end
+    local function saved_added(at) local s = last() return s and s.added and s.added[at or 1] end
+    -- The search field or a field the focus is in, emptied.
+    local function clear() key("end") for _ = 1, 40 do key("backspace") end end
+    -- A mod with an added card of its own in its file, opened.
+    local function open_own(entry)
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", cards = {entry}}}})
+        press("Old")
+    end
+    -- A new mod, card 1's more page, and a card made from it.
+    local function new_from_card1()
+        start()
+        create_mod("Added")
+        press("001  Card 1")
+        press("Effects, frame, text")
+        press("New card from it")
+    end
+
+    check("51a. a new card from card 1 is listed, shown first, its name in focus, saved as card-1-ii", function()
+        new_from_card1()
+        assert(has("+  Card 1 II"), "the list has it")
+        assert(has("new"), "with the tag new")
+        assert(has("Name"), "its first page is shown")
+        press("Card 1 II")
+        clear()
+        type("Mine")
+        assert(has("Mine"), "the name typed goes in the name field, which has the focus")
+        press("Save")
+        local item = saved_added()
+        assert(item, "Save is given the added card")
+        assert(item.key == "card-1-ii", "its key: " .. tostring(item.key))
+        assert(item.copy == 1, "a copy of card 1")
+        assert(item.fields.name == "Mine", "its name")
+        assert(next(last().cards) == nil, "no changed disc card")
+    end)
+
+    check("51b. ATK, level, attribute, a star and the type reach Save in mod.json's words", function()
+        new_from_card1()
+        press("1000") type("2500")            -- ATK
+        press("4") type("7")                 -- Level
+        press("Dark") press("Fire")          -- Attribute
+        press("Mars") press("Moon")          -- Star 1
+        press("Warrior") press("Fiend")      -- Type
+        press("Save")
+        local f = saved_added().fields
+        assert(f.attack == 2500, "ATK: " .. tostring(f.attack))
+        assert(f.level == 7, "Level: " .. tostring(f.level))
+        assert(f.attribute == "Fire", "Attribute in words: " .. tostring(f.attribute))
+        assert(f.type == "Fiend", "Type in words: " .. tostring(f.type))
+        assert(f.stars and f.stars[1] == "Moon", "the star in words: " .. tostring(f.stars and f.stars[1]))
+        -- Emptied, a number is the base's again, and is not written.
+        new_from_card1()
+        press("1000")
+        type("2500")
+        clear()
+        key("enter") -- the field has the focus and shows nothing until it is done
+        assert(has("1000"), "the base's again")
+        press("Save")
+        assert(#saved == 1, "saved once: " .. #saved)
+        assert(saved_added().fields.attack == nil, "an emptied number is not written")
+    end)
+
+    check("51c. Can be won and Opponents turn over, and are written false and true", function()
+        new_from_card1()
+        press("Frame, text, drops")
+        press("Can be won: yes")
+        assert(has("Can be won: no"), "Can be won turned over")
+        press("Opponents: no")
+        assert(has("Opponents: yes"), "Opponents turned over")
+        press("Save")
+        local f = saved_added().fields
+        assert(f.drops == false, "drops false")
+        assert(f.opponents == true, "opponents true")
+    end)
+
+    check("51d. a file's added card is shown and keeps its other members when one changes", function()
+        local effects = list({{when = "summon", action = "boost"}})
+        -- 7 is Kuriboh: the stand-in disc has 20 cards
+        open_own({copy = 7, id = "ding", name = "Ding", monster_effects = effects})
+        assert(has("+  Ding"), "in the list")
+        assert(has("added"), "tagged added")
+        press("+  Ding")
+        press("1000") -- ATK
+        type("1500")
+        press("Save")
+        local item = saved_added()
+        assert(item.key == "ding", "its key: " .. tostring(item.key))
+        assert(item.copy == 0, "copy 0: the file's own")
+        assert(item.fields.attack == 1500, "the ATK: " .. tostring(item.fields.attack))
+        assert(item.fields.monster_effects == effects, "the monster_effects as they were")
+    end)
+
+    check("51e. Take it out: gone, saved removed; a new one taken out gives nothing", function()
+        open_own({copy = 7, id = "ding", name = "Ding"})
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Ding"), "gone from the list")
+        press("Save")
+        assert(saved_added().removed == true, "saved as removed")
+        new_from_card1()
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Card 1 II"), "the new one is gone too")
+        press("Save")
+        assert(#saved == 0 or saved_added() == nil, "nothing of it is saved")
+    end)
+
+    check("51f. an entry of count 5 is locked: the reason is said and no field changes it", function()
+        open_own({copy = 7, id = "many", count = 5, name = "Many"})
+        press("+  Many")
+        assert(has('It makes more than one card ("count")'), "the reason is said")
+        assert(not has("Name"), "no name field")
+        assert(has("Take it out"), "only Take it out")
+        press("Save")
+        assert(#saved == 0, "nothing changes")
+        -- A copy of no disc card, with no name: its key names it, and it opens without an error.
+        open_own({copy = 9999})
+        assert(has("+  entry-0"), "the row is named by the key")
+        press("+  entry-0")
+        assert(has("Its copy is no card of the disc"), "the reason is said")
+        assert(has("Take it out"), "and Take it out")
+    end)
+
+    check("51g. the search finds an added card by name and key, the disc's as before", function()
+        open_own({copy = 58, id = "ding", name = "Ding"})
+        press("Search a name or number")
+        type("din")
+        assert(has("+  Ding"), "by its name")
+        clear()
+        type("ding")
+        assert(has("+  Ding"), "by its key")
+        clear()
+        type("kuri")
+        assert(has("007  Kuriboh"), "the disc's card as before")
+    end)
+
+    check("51h. As its base leaves the name alone", function()
+        new_from_card1()
+        press("Card 1 II")
+        clear()
+        type("Mine")
+        press("1000") type("2500")
+        press("As its base")
+        assert(has("Mine"), "the name is kept")
+    end)
+
+    check("51i. an added card's pages fit at 640x480, 1280x720 and on a phone of 1600x720", function()
+        -- The phone's numbers are the A22's, as 40i has them. The pages are opened at unit 1, as a finger's key is not
+        -- there to cut the buttons' words, and drawn at each size.
+        for _, size in ipairs({{640, 480, 1, 0}, {640, 480, 1, 44}, {1280, 720, 1, 0}, {1280, 720, 1, 44}, {1600, 720, 2, 90}}) do
+            local width, height, unit, touch = size[1], size[2], size[3], size[4]
+            local where = width .. "x" .. height .. ", touch " .. touch .. ": "
+            ui.unit, ui.touch = 1, 0
+            new_from_card1()
+            -- The units go back whatever happens: a check that fails must not lay out the ones after it.
+            local ok, why = pcall(function()
+                -- The disc's card 1 first, the same kind as the added one: for each of its pages, the lowest box at the
+                -- right of the list. An added card's page may go as low as that, or the window, whichever is lower.
+                local disc_lowest = {}
+                ui.unit, ui.touch = 1, 0
+                press("001  Card 1")
+                for _, page in ipairs({"first", "more"}) do
+                    ui.unit, ui.touch = 1, 0
+                    show()
+                    if page == "more" then press("Effects, frame, text") end
+                    texts, fills = {}, {}
+                    ui.unit, ui.touch = unit, touch
+                    draw(width, height)
+                    local left, low = width * 2 // 5, 0
+                    for _, t in ipairs(texts) do
+                        if t.x >= left then low = math.max(low, t.middle + 8 * unit) end
+                    end
+                    for _, f in ipairs(fills) do
+                        if f.x >= left then low = math.max(low, f.y + f.h) end
+                    end
+                    disc_lowest[page] = low
+                end
+                -- Back to the first page (a row shows its card's first page), and to the added card.
+                ui.unit, ui.touch = 1, 0
+                show()
+                press("001  Card 1")
+                press("+  Card 1 II")
+                for _, page in ipairs({"first", "more"}) do
+                    ui.unit, ui.touch = 1, 0
+                    show()
+                    if page == "more" then press("Frame, text, drops") end
+                    texts, fills = {}, {}
+                    ui.unit, ui.touch = unit, touch
+                    draw(width, height)
+                    local left, boxes, seen = width * 2 // 5, {}, {}
+                    local top = has("Search a name or number")
+                    local top_y = top and top.middle or 0
+                    local lowest = math.max(disc_lowest[page] or 0, height)
+                    local function box(what, x, y, w, h)
+                        assert(x >= left and x + w <= width + 1, where .. what .. " is outside the pane")
+                        assert(y >= 0, where .. what .. " is above the window")
+                        assert(y + h <= lowest + 1,
+                               where .. what .. " goes lower than the disc's page: " .. (y + h) .. " past " .. lowest)
+                        for _, b in ipairs(boxes) do
+                            assert(x >= b.x + b.w or b.x >= x + w or y >= b.y + b.h or b.y >= y + h,
+                                   where .. what .. " is over " .. b.what)
+                        end
+                        boxes[#boxes + 1] = {what = what, x = x, y = y, w = w, h = h}
+                    end
+                    -- Every text of the pane, and every button as its whole box: none over another, none outside.
+                    for _, t in ipairs(texts) do
+                        if t.x >= left and t.middle >= top_y then
+                            local b
+                            for _, f in ipairs(fills) do
+                                if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then b = f end
+                            end
+                            if b and not seen[b] then
+                                seen[b] = true
+                                box(t.text .. "'s button", b.x, b.y, b.w, b.h)
+                            elseif not b then
+                                box(t.text, t.x, t.middle - 8 * unit, ui.text_width(t.text), 16 * unit)
+                            end
+                        end
+                    end
+                end
+            end)
+            ui.unit, ui.touch = 1, 0
+            if not ok then error(why, 0) end
+        end
+    end)
+
+    check("51j. the disc's card's pages know nothing of an added card", function()
+        open_own({copy = 7, id = "ding", name = "Ding"})
+        press("001  Card 1")
+        press("Effects, frame, text")
+        press("The disc's")
+        assert(pictures[1] and pictures[1].source == "1", "the disc's own picture")
+        press("Done") -- back to the page with Effects, Picture, Password
+        press("Done") -- and to the first page, where the name's reset is
+        assert(has("As on the disc"), "the disc card's reset")
+        assert(not has("As its base"), "not the added card's")
+    end)
+
+    -- The nth text `text`, pressed: two buttons may share a word (Choose...).
+    local function press_at(n, text)
+        local count, found = 0, nil
+        for _, t in ipairs(texts) do
+            if t.text == text then
+                count = count + 1
+                if count == n then found = t end
+            end
+        end
+        assert(found, "no " .. n .. "th text to press: " .. tostring(text))
+        event({type = "down", x = found.x, y = found.middle, button = 1})
+        event({type = "up", x = found.x, y = found.middle, button = 1})
+        show()
+    end
+
+    check("51k. a search that shows another row shuts the open pane", function()
+        open_own({copy = 7, id = "ding", name = "Ding"})
+        local search_now = ""
+        local function set_search(text)
+            press(search_now == "" and "Search a name or number" or search_now)
+            clear()
+            search_now = text
+            if text ~= "" then type(text) end
+        end
+        -- A disc card's Picture page open, and a search only the added card matches.
+        press("001  Card 1")
+        press("Effects, frame, text")
+        press("The disc's")
+        assert(has("Battle and Library"), "the disc card's picture page is open")
+        set_search("din")
+        assert(has("As its base"), "the added card's first page is shown")
+        assert(not has("Battle and Library"), "the pane is shut")
+        -- The same with the type's list open.
+        set_search("")
+        press("001  Card 1")
+        press(after("Type")) -- the type's own button, as check 4 presses it
+        assert(has("Cancel"), "the type's list is open")
+        set_search("din")
+        assert(has("As its base"), "the added card's first page is shown again")
+        assert(not has("Cancel"), "the list is shut")
+        -- A search that leaves the same row keeps the page open.
+        set_search("")
+        press("001  Card 1")
+        press("Effects, frame, text")
+        press("The disc's")
+        set_search("card")
+        assert(has("Battle and Library"), "the same row keeps the page open")
+    end)
+
+    check("51l. an added card's Picture page: its base's, then its own, and the file kept", function()
+        new_from_card1()
+        press("Frame, text, drops")
+        press("Picture: its base's")
+        assert(pictures[1] and pictures[1].source == "1" and not pictures[1].small,
+               "the base's big one: " .. tostring(pictures[1] and pictures[1].source))
+        assert(pictures[2] and pictures[2].source == "1" and pictures[2].small, "the base's small one")
+        local said = 0
+        for _, t in ipairs(texts) do said = said + (t.text == "Its base's" and 1 or 0) end
+        assert(said == 2, "said twice: " .. said)
+        assert(has("Its base's again"), "the button says it is its base's")
+        -- The chooser is asked for the card by its key, and its answer sets the art.
+        press("Choose...")
+        assert(chosen[1] and chosen[1].card == "card-1-ii", "the chooser with the key: " .. tostring(chosen[1] and chosen[1].card))
+        local path = "images/new-card-1-ii-1.png"
+        event({type = "picture", card = "card-1-ii", path = path})
+        show()
+        assert(pictures[1] and pictures[1].source == path, "the page shows the file: " .. tostring(pictures[1] and pictures[1].source))
+        -- An art alone serves the small picture too: both lines say its file.
+        local big, small_pic = pictures[#pictures - 1], pictures[#pictures]
+        assert(big and big.source == path and not big.small, "the big one is the art: " .. tostring(big and big.source))
+        assert(small_pic and small_pic.source == path and small_pic.small, "the small one too: " .. tostring(small_pic and small_pic.source))
+        local named_count = 0
+        for _, t in ipairs(texts) do named_count = named_count + (t.text:sub(1, 10) == path:sub(1, 10) and 1 or 0) end
+        assert(named_count == 2, "the file's name is on the page twice: " .. named_count)
+        press("Save")
+        assert(saved_added().fields.art == path, "saved as art: " .. tostring(saved_added().fields.art))
+        for _, d in ipairs(dropped) do assert(d.path ~= path, "the file is not dropped: " .. d.path) end
+        -- The small one, with the thumbnail.
+        press("Done") -- back to the second page, where the picture's button is
+        assert(has("Picture: the mod's"), "the button says the mod's now")
+        press("Picture: the mod's")
+        press_at(2, "Choose...")
+        assert(chosen[2] and chosen[2].card == "card-1-ii", "the chooser for the small one too")
+        local small_path = "images/new-card-1-ii-small.png"
+        event({type = "picture", card = "card-1-ii", path = small_path})
+        show()
+        press("Save")
+        assert(saved_added().fields.thumbnail == small_path,
+               "saved as thumbnail: " .. tostring(saved_added().fields.thumbnail))
+        for _, d in ipairs(dropped) do assert(d.path ~= small_path, "the small file is not dropped: " .. d.path) end
+        -- See-through, turned on.
+        press("See-through: no")
+        press("Save")
+        assert(saved_added().fields.art_transparent == true, "see-through saved as true")
+        -- Its base's again: all three go, and the files are dropped by the Save after.
+        press("Its base's again")
+        press("Save")
+        local names = {}
+        for _, d in ipairs(dropped) do names[d.path] = true end
+        assert(names[path] and names[small_path], "both files are dropped by the Save after")
+        local f = saved_added().fields
+        assert(f.art == nil and f.thumbnail == nil and f.art_transparent == nil, "all three are taken out")
+    end)
+
+    check("51m. a picture's answer after the card was taken out, or for an added card while another is shown", function()
+        new_from_card1()
+        press("Frame, text, drops")
+        press("Picture: its base's")
+        press("Choose...")
+        press("Done")
+        press("Take it out")
+        event({type = "picture", card = "card-1-ii", path = "images/gone.png"})
+        show()
+        local drop = dropped[#dropped]
+        assert(drop and drop.path == "images/gone.png", "the file is dropped")
+        assert(drop.folder == "added", "in the mod's folder: " .. tostring(drop.folder))
+        -- The answer for an added card goes to it, not to the disc card shown by now.
+        new_from_card1()
+        press("Frame, text, drops")
+        press("Picture: its base's")
+        press("Choose...")
+        press("001  Card 1")
+        event({type = "picture", card = 1, path = "images/other.png"})
+        show()
+        press("+  Card 1 II")
+        press("Frame, text, drops")
+        assert(has("Picture: the mod's"), "the added card has the picture")
+        press("001  Card 1")
+        press("Effects, frame, text")
+        assert(has("The disc's"), "the disc card has none of it")
+    end)
+
+    check("51n. a base the mod gives a picture: the added copy of it shows that one", function()
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", cards = {
+            {replace = 7, art = "a.png"}, {copy = 7, id = "ding", name = "Ding"}}}}})
+        press("Old")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Picture: its base's")
+        assert(pictures[1] and pictures[1].source == "a.png",
+               "the base's picture as the mod has it: " .. tostring(pictures[1] and pictures[1].source))
+    end)
+
+    check("51o. an added card's values are its base as the mod has it, not the disc's", function()
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = {name = "Old", cards = {
+            {replace = 7, attack = 999, frame = "Magic", tags = list({"god"})},
+            {copy = 7, id = "ding", name = "Ding"}}}}})
+        press("Old")
+        press("+  Ding")
+        assert(after("ATK") == "999", "the ATK is the mod's base's: " .. tostring(after("ATK")))
+        press("Frame, text, drops")
+        assert(after("Frame") == "Green (magic)", "the frame is the mod's base's: " .. tostring(after("Frame")))
+        assert(after("Tags") == "god", "and its tags: " .. tostring(after("Tags")))
+        press("Done")
+        press(after("DEF"))
+        clear()
+        type("800")
+        press("Save")
+        local f = saved_added().fields
+        assert(f.defense == 800, "the DEF saved: " .. tostring(f.defense))
+        assert(f.attack == nil, "and no ATK: " .. tostring(f.attack))
+        assert(f.frame == nil, "nor a frame: " .. tostring(f.frame))
+        assert(f.tags == nil, "nor tags: " .. tostring(f.tags))
+        press("007  Kuriboh")
+        press(after("ATK"))
+        clear()
+        type("1240")
+        press("+  Ding")
+        assert(after("ATK") == "1240", "the ATK follows the mod's card 7: " .. tostring(after("ATK")))
+    end)
+end
+
 picture_tests()
+added_tests()
 
 check("41. a trap that destroys an attacker has the highest ATK it stops", function()
     local names = dofile(folder .. "names.lua")

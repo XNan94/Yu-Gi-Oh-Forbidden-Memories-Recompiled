@@ -14,6 +14,12 @@ const char *const ModProject_Fields[] = {
     "trap_threshold", "monster_effects", "notes", "art", "thumbnail", "art_transparent", NULL
 };
 
+const char *const ModProject_AddedFields[] = {
+    "name", "description", "attack", "defense", "type", "attribute", "level", "stars", "frame", "tags", "effect",
+    "trap_threshold", "monster_effects", "notes", "art", "thumbnail", "art_transparent", "password", "drops",
+    "opponents", NULL
+};
+
 const char *const ModProject_Members[] = {
     "limits", "chest_overflow", "equip_bonus_default", "trap_thresholds", "starter", "starter_pools", "guardian_stars", "packs",
     "tower", "data", NULL
@@ -33,7 +39,9 @@ static int member_edit(const ModProject *project, const char *name)
 typedef struct Entry {
     const JsonValue *value;
     long replace; /* the card number its "replace" names, or -1 */
+    long copy;    /* the card number its "copy" names, or -1 */
     int card;     /* index in project->cards, or -1 */
+    int added;    /* index in project->added, or -1 */
     int with_fields;
 } Entry;
 
@@ -48,6 +56,15 @@ static int is_field(const char *name)
     int i;
     for (i = 0; ModProject_Fields[i]; i++) {
         if (strcmp(name, ModProject_Fields[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static int is_added_field(const char *name)
+{
+    int i;
+    for (i = 0; ModProject_AddedFields[i]; i++) {
+        if (strcmp(name, ModProject_AddedFields[i]) == 0) return 1;
     }
     return 0;
 }
@@ -71,6 +88,23 @@ static long entry_number(const JsonValue *value, const ModProject *project)
     const char *text = Json_TypeOf(value) == JSON_STRING ? Json_String(value, "") : NULL;
     if (text && strspn(text, "0123456789") != strlen(text)) return project->card_named ? project->card_named(text) : -1;
     return replace_number(value, project);
+}
+
+/* Whether a "cards" entry is one the mod adds: a "copy" and no "replace". */
+static int is_added(const JsonValue *entry)
+{
+    return Json_TypeOf(entry) == JSON_OBJECT && Json_Member(entry, "copy") && !Json_Member(entry, "replace");
+}
+
+/* The key cards.c knows such an entry by: its "id" when that is a text and not empty ("007" too), else
+ * "entry-<index>", its place in the list from 0 (in `fallback`). */
+static const char *added_key(const JsonValue *entry, int index, char *fallback, size_t size)
+{
+    const JsonValue *id = Json_Member(entry, "id");
+    const char *text = Json_TypeOf(id) == JSON_STRING ? Json_String(id, "") : NULL;
+    if (text && *text) return text;
+    snprintf(fallback, size, "entry-%d", index);
+    return fallback;
 }
 
 /* A card a fusion rule names, as replace_number reads one, when it is a card: 1. */
@@ -171,6 +205,26 @@ static void add_fields(JsonText *out, int *first, const JsonValue *fields)
     }
 }
 
+static void add_added_fields(JsonText *out, int *first, const JsonValue *fields)
+{
+    int i;
+    for (i = 0; ModProject_AddedFields[i]; i++) {
+        const JsonValue *value = Json_Member(fields, ModProject_AddedFields[i]);
+        if (value) add_member(out, first, ModProject_AddedFields[i], value);
+    }
+}
+
+/* Members of an added entry that are neither "copy", "id" nor an added field, in their order. */
+static void add_added_others(JsonText *out, int *first, const JsonValue *entry)
+{
+    const JsonValue *member;
+    for (member = Json_At(entry, 0); member; member = Json_Next(member)) {
+        const char *name = Json_Name(member);
+        if (!name || strcmp(name, "copy") == 0 || strcmp(name, "id") == 0 || is_added_field(name)) continue;
+        add_member(out, first, name, member);
+    }
+}
+
 /* Members of an entry that are neither "replace" nor the editor's fields. */
 static int other_count(const JsonValue *entry)
 {
@@ -248,8 +302,45 @@ static void add_entry_kept(JsonText *out, const Entry *entry, int old, int place
     if (!stamped) add_string_member(out, &first, "id", key);
     JsonText_Add(out, "}");
 }
-/* One thing written in the merged "cards": an old entry, or a changed card that had none. */
-typedef struct Item { int old; int card; long replace; } Item;
+
+/* An added card the file has: its "copy" (the edit's number when it is not 0 and is another), its "id" as it was,
+ * the edit's fields, then its other members. Its place is kept; when it moves and has no id, add_entry_kept's rule
+ * writes its old place as one. */
+static void add_added_kept(JsonText *out, const Entry *entry, int old, int place, const ModProject *project,
+                           JsonDocument *const *added_docs)
+{
+    const ModProjectAdded *edit = &project->added[entry->added];
+    const JsonValue *copy = Json_Member(entry->value, "copy"), *id = Json_Member(entry->value, "id");
+    int stamp = old != place && !*Json_String(id, "");
+    char key[32];
+    int first = 1;
+    JsonText_Add(out, "{");
+    if (copy && (edit->copy == 0 || edit->copy == entry->copy)) add_member(out, &first, "copy", copy);
+    else add_number_member(out, &first, "copy", edit->copy);
+    if (id && !(stamp && (Json_TypeOf(id) != JSON_STRING || !*Json_String(id, "")))) add_member(out, &first, "id", id);
+    if (stamp) {
+        snprintf(key, sizeof key, "entry-%d", old);
+        add_string_member(out, &first, "id", key);
+    }
+    add_added_fields(out, &first, Json_Root(added_docs[entry->added]));
+    add_added_others(out, &first, entry->value);
+    JsonText_Add(out, "}");
+}
+
+/* An added card the file has not: at the very end of "cards". */
+static void add_added_new(JsonText *out, int index, const ModProject *project, JsonDocument *const *added_docs)
+{
+    const ModProjectAdded *edit = &project->added[index];
+    int first = 1;
+    JsonText_Add(out, "{");
+    add_number_member(out, &first, "copy", edit->copy);
+    add_string_member(out, &first, "id", edit->key);
+    add_added_fields(out, &first, Json_Root(added_docs[index]));
+    JsonText_Add(out, "}");
+}
+
+/* One thing written in the merged "cards": an old entry, a changed card that had none, or an added one. */
+typedef struct Item { int old; int card; long replace; int added; } Item;
 
 static void add_new_entry(JsonText *out, int card, const ModProject *project, JsonDocument *const *docs)
 {
@@ -261,14 +352,17 @@ static void add_new_entry(JsonText *out, int card, const ModProject *project, Js
 }
 
 static void add_cards(JsonText *out, const Item *items, int item_count, const Entry *entries,
-                      const ModProject *project, JsonDocument *const *docs)
+                      const ModProject *project, JsonDocument *const *docs, JsonDocument *const *added_docs)
 {
     int i, first = 1;
     JsonText_Add(out, "[");
     for (i = 0; i < item_count; i++) {
         if (!first) JsonText_Add(out, ", ");
         first = 0;
-        if (items[i].old >= 0) add_entry_kept(out, &entries[items[i].old], items[i].old, i, docs);
+        if (items[i].added >= 0) add_added_new(out, items[i].added, project, added_docs);
+        else if (items[i].old >= 0 && entries[items[i].old].added >= 0)
+            add_added_kept(out, &entries[items[i].old], items[i].old, i, project, added_docs);
+        else if (items[i].old >= 0) add_entry_kept(out, &entries[items[i].old], items[i].old, i, docs);
         else add_new_entry(out, items[i].card, project, docs);
     }
     JsonText_Add(out, "]");
@@ -298,8 +392,10 @@ static int inserted(const Item *items, int item_count, const ModProject *project
     return 0;
 }
 
-/* Adds the changed cards that had no entry, each after the last entry whose "replace" is smaller. */
-static void insert_new(Item *items, int *item_count, const ModProject *project, JsonDocument *const *docs)
+/* Adds the changed cards that had no entry, each after the last entry whose "replace" is smaller -- but never
+ * after the first copy of that card: a copy is made from its base as the entries before it left it. */
+static void insert_new(Item *items, int *item_count, const ModProject *project, JsonDocument *const *docs,
+                       const Entry *entries)
 {
     for (;;) {
         int i, card = -1, pos = -1;
@@ -313,10 +409,23 @@ static void insert_new(Item *items, int *item_count, const ModProject *project, 
         for (i = 0; i < *item_count; i++) {
             if (items[i].replace >= 0 && items[i].replace < id) pos = i;
         }
+        for (i = 0; i <= pos; i++) {
+            const Entry *old;
+            long copy;
+            if (items[i].old < 0) continue;
+            old = &entries[items[i].old];
+            /* An edited one counts by the copy it will have. */
+            copy = old->copy;
+            if (old->added >= 0 && project->added[old->added].copy) copy = project->added[old->added].copy;
+            if (copy != id) continue;
+            pos = i - 1; /* just before the copy */
+            break;
+        }
         memmove(&items[pos + 2], &items[pos + 1], (size_t)(*item_count - pos - 1) * sizeof items[0]);
         items[pos + 1].old = -1;
         items[pos + 1].card = card;
         items[pos + 1].replace = id;
+        items[pos + 1].added = -1;
         (*item_count)++;
     }
 }
@@ -1163,7 +1272,7 @@ static void add_missing_tables(JsonText *out, int *first, const ModProject *proj
 
 int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, char *why, size_t why_size)
 {
-    JsonDocument *old_doc = NULL, *merged_doc = NULL, **docs = NULL, **bodies = NULL;
+    JsonDocument *old_doc = NULL, *merged_doc = NULL, **docs = NULL, **bodies = NULL, **added_docs = NULL;
     JsonDocument **equip_docs = NULL, **ritual_bodies = NULL, **duelist_entries = NULL, **member_docs = NULL;
     const JsonValue *root = NULL, *cards = NULL, *member;
     Entry *entries = NULL;
@@ -1177,6 +1286,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     int duelist_count = project && project->duelist_count > 0 ? project->duelist_count : 0;
     int password_count = project && project->password_count > 0 ? project->password_count : 0;
     int member_count = project && project->member_count > 0 ? project->member_count : 0;
+    int added_count = project && project->added_count > 0 ? project->added_count : 0;
     int entry_count = 0, item_count = 0, i, j, has_cards = 0, ok = 0, first, any_fields = 0;
     int fusions_present = 0, equips_present = 0, rituals_present = 0, duelists_present = 0, passwords_present = 0;
     int tables_present[TABLE_COUNT] = { 0, 0 }, tables_exist[TABLE_COUNT] = { 0, 0 };
@@ -1193,7 +1303,11 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     ritual_bodies = calloc((size_t)(ritual_count > 0 ? ritual_count : 1), sizeof *ritual_bodies);
     duelist_entries = calloc((size_t)(duelist_count > 0 ? duelist_count : 1), sizeof *duelist_entries);
     member_docs = calloc((size_t)(member_count > 0 ? member_count : 1), sizeof *member_docs);
-    if (!docs || !bodies || !equip_docs || !ritual_bodies || !duelist_entries || !member_docs) { fail(why, why_size, "out of memory"); goto done; }
+    added_docs = calloc((size_t)(added_count > 0 ? added_count : 1), sizeof *added_docs);
+    if (!docs || !bodies || !equip_docs || !ritual_bodies || !duelist_entries || !member_docs || !added_docs) {
+        fail(why, why_size, "out of memory");
+        goto done;
+    }
     for (i = 0; i < duelist_count; i++) {
         const ModProjectDuelist *edit = &project->duelists[i];
         if (edit->place < 0) {
@@ -1339,6 +1453,46 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
             }
         }
     }
+    /* The cards the mod adds: a key of the file's kind, once, and fields of the editor's. */
+    for (i = 0; i < added_count; i++) {
+        const ModProjectAdded *edit = &project->added[i];
+        const JsonValue *field_root, *key;
+        size_t length = edit->key ? strlen(edit->key) : 0;
+        if (!edit->key || !*edit->key || length > 80 ||
+            strspn(edit->key, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != length) {
+            snprintf(message, sizeof message, "added card \"%.80s\": its key is empty, over 80 letters, or has another",
+                     edit->key ? edit->key : "");
+            fail(why, why_size, message);
+            goto done;
+        }
+        for (j = 0; j < i; j++) {
+            if (strcmp(project->added[j].key, edit->key) == 0) {
+                snprintf(message, sizeof message, "added card \"%s\" is there twice", edit->key);
+                fail(why, why_size, message);
+                goto done;
+            }
+        }
+        added_docs[i] = Json_Parse(edit->fields ? edit->fields : "{}", error, sizeof error);
+        if (!added_docs[i]) {
+            snprintf(message, sizeof message, "added card \"%s\" fields: %s", edit->key, error);
+            fail(why, why_size, message);
+            goto done;
+        }
+        field_root = Json_Root(added_docs[i]);
+        if (Json_TypeOf(field_root) != JSON_OBJECT) {
+            snprintf(message, sizeof message, "added card \"%s\" fields are not an object", edit->key);
+            fail(why, why_size, message);
+            goto done;
+        }
+        for (key = Json_At(field_root, 0); key; key = Json_Next(key)) {
+            if (!is_added_field(Json_Name(key) ? Json_Name(key) : "")) {
+                snprintf(message, sizeof message, "added card \"%s\" has an unknown field \"%s\"", edit->key,
+                         Json_Name(key) ? Json_Name(key) : "");
+                fail(why, why_size, message);
+                goto done;
+            }
+        }
+    }
     if (old) {
         old_doc = Json_Parse(old, error, sizeof error);
         if (!old_doc) {
@@ -1367,18 +1521,59 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
     }
     if (cards) entry_count = Json_Count(cards);
     entries = calloc((size_t)(entry_count > 0 ? entry_count : 1), sizeof *entries);
-    items = calloc((size_t)(entry_count + count + 1), sizeof *items);
+    items = calloc((size_t)(entry_count + count + added_count + 1), sizeof *items);
     if (!entries || !items) { fail(why, why_size, "out of memory"); goto done; }
     for (j = 0; j < entry_count; j++) {
         const JsonValue *value = Json_At(cards, j), *replace;
         entries[j].value = value;
         entries[j].replace = -1;
+        entries[j].copy = -1;
         entries[j].card = -1;
+        entries[j].added = -1;
         if (Json_TypeOf(value) != JSON_OBJECT) continue;
         replace = Json_Member(value, "replace");
+        if (is_added(value)) {
+            char fallback[32];
+            const char *text = added_key(value, j, fallback, sizeof fallback);
+            int k;
+            entries[j].copy = entry_number(Json_Member(value, "copy"), project);
+            for (k = 0; k < added_count; k++) {
+                if (strcmp(project->added[k].key, text) == 0) entries[j].added = k;
+            }
+            /* One key once, for a key the editor edits: cards.c refuses the second entry of a key. Without an
+             * edit both are written as they are. */
+            for (k = 0; entries[j].added >= 0 && k < j; k++) {
+                char other[32];
+                if (!is_added(entries[k].value)) continue;
+                if (strcmp(added_key(entries[k].value, k, other, sizeof other), text) != 0) continue;
+                snprintf(message, sizeof message, "mod.json: two cards have the key \"%s\"", text);
+                fail(why, why_size, message);
+                goto done;
+            }
+            continue;
+        }
         if (!replace) continue;
         entries[j].replace = entry_number(replace, project);
         if (entries[j].replace >= 0) entries[j].card = card_index(project, entries[j].replace);
+    }
+    /* A card the mod adds is a copy of a card of the disc: a new one needs its number, an edit of the file's
+     * takes 0 for the file's own. */
+    for (j = 0; j < added_count; j++) {
+        int at = -1, k;
+        if (project->added[j].removed) continue;
+        for (k = 0; k < entry_count; k++) {
+            if (entries[k].added == j) at = k;
+        }
+        if (at < 0 ? (project->added[j].copy < 1 || project->added[j].copy > 722)
+                   : (project->added[j].copy != 0 && (project->added[j].copy < 1 || project->added[j].copy > 722))) {
+            if (at < 0)
+                snprintf(message, sizeof message, "added card \"%s\" is a copy of no card of the disc", project->added[j].key);
+            else
+                snprintf(message, sizeof message, "added card \"%s\" (cards[%d]) is a copy of no card of the disc",
+                         project->added[j].key, at);
+            fail(why, why_size, message);
+            goto done;
+        }
     }
     for (j = 0; j < entry_count; j++) {
         int k, last = 1, notes;
@@ -1399,12 +1594,30 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         if (entries[j].card >= 0 && !entries[j].with_fields &&
             (other_count(entries[j].value) == 0 || notes_only(entries[j].value)))
             continue;
+        if (entries[j].added >= 0 && project->added[entries[j].added].removed) continue; /* the entry goes */
+        if (entries[j].added >= 0) any_fields = 1; /* a file without "cards" gets the list for them */
         items[item_count].old = j;
         items[item_count].card = -1;
         items[item_count].replace = entries[j].replace;
+        items[item_count].added = -1;
         item_count++;
     }
-    insert_new(items, &item_count, project, docs);
+    insert_new(items, &item_count, project, docs, entries);
+    /* The added cards the file has not, at the very end, in the order given. */
+    for (j = 0; j < added_count; j++) {
+        int k, in_file = 0;
+        if (project->added[j].removed) continue;
+        for (k = 0; k < entry_count; k++) {
+            if (entries[k].added == j) in_file = 1;
+        }
+        if (in_file) continue;
+        items[item_count].old = -1;
+        items[item_count].card = -1;
+        items[item_count].replace = -1;
+        items[item_count].added = j;
+        item_count++;
+        any_fields = 1;
+    }
     JsonText_Add(&compact, "{");
     first = 1;
     if (root) {
@@ -1421,7 +1634,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
                 add_comma(&compact, &first);
                 JsonText_String(&compact, "cards");
                 JsonText_Add(&compact, ": ");
-                add_cards(&compact, items, item_count, entries, project, docs);
+                add_cards(&compact, items, item_count, entries, project, docs, added_docs);
                 add_missing_tables(&compact, &first, project, tables_exist, bodies);
             } else if (name && strcmp(name, "fusions") == 0 && !fusions_present && first_named(root, member)) {
                 /* The editor's fusion edits go here; a second "fusions" is kept as it is. */
@@ -1541,7 +1754,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
             add_comma(&compact, &first);
             JsonText_String(&compact, "cards");
             JsonText_Add(&compact, ": ");
-            add_cards(&compact, items, item_count, entries, project, docs);
+            add_cards(&compact, items, item_count, entries, project, docs, added_docs);
         }
         /* A table that was not there goes after "cards" when there is one, else at the end. */
         if (!has_cards) add_missing_tables(&compact, &first, project, tables_exist, bodies);
@@ -1564,7 +1777,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         add_comma(&compact, &first);
         JsonText_String(&compact, "cards");
         JsonText_Add(&compact, ": ");
-        add_cards(&compact, items, item_count, entries, project, docs);
+        add_cards(&compact, items, item_count, entries, project, docs, added_docs);
         for (i = 0; i < TABLE_COUNT; i++) {
             if (table_edited(project, i)) add_table(&compact, &first, table_names[i], NULL, i, project, bodies);
         }
@@ -1601,6 +1814,8 @@ done:
     }
     for (i = 0; member_docs && i < member_count; i++) Json_Free(member_docs[i]);
     free(member_docs);
+    for (i = 0; added_docs && i < added_count; i++) Json_Free(added_docs[i]);
+    free(added_docs);
     for (i = 0; i < equip_count; i++) {
         if (equip_docs && equip_docs[i]) Json_Free(equip_docs[i]);
     }

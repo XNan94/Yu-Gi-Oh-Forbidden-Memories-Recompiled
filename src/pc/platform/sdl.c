@@ -537,10 +537,10 @@ static int picked_picture(char *path, size_t size, char *why, size_t why_size)
     return 1;
 }
 /* The chosen PNG becomes the card's picture in the mod: its name inside it is given back. */
-static int fetch_picture(const char *mod_directory, int card, const char *path, char *relative,
+static int fetch_picture(const char *mod_directory, const char *stem, const char *path, char *relative,
                          size_t relative_size, char *why, size_t why_size)
 {
-    return PictureImport_CopyFile(mod_directory, card, path, relative, relative_size, why, why_size);
+    return PictureImport_CopyFile(mod_directory, stem, path, relative, relative_size, why, why_size);
 }
 #endif
 /* A picture this run copied, taken back when the choice changes or the edit is thrown

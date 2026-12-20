@@ -29,13 +29,15 @@ static int width, height, redraw;
 static struct {
     int (*pick)(char *why, size_t why_size);
     int (*picked)(char *path, size_t size, char *why, size_t why_size);
-    int (*fetch)(const char *mod_directory, int card, const char *path, char *relative,
+    int (*fetch)(const char *mod_directory, const char *stem, const char *path, char *relative,
                  size_t relative_size, char *why, size_t why_size);
     int (*drop)(const char *mod_directory, const char *relative);
 } picture;
+/* The one choice awaited, copied: the stem of its pictures, the card's number or its key (a card a mod
+ * adds), and the mod open when it was asked. */
 static struct {
     int open, card, opening;
-    char mod[sizeof(ui.mod)];
+    char stem[96], key[81], mod[sizeof(ui.mod)];
 } choice;
 static int openings; /* how many times the editor opened: an answer is only the last one's */
 
@@ -64,7 +66,7 @@ static void failed(void)
 /* yfm.ui.choose_picture (editor_ui.c): the chooser opens for this mod, and
  * its answer comes back in EditorWindow_Tick, on this thread. 1 when it was
  * opened, 0 with why. `context` is the EditorUi. */
-static int choose(void *context, int card, char *why, size_t why_size)
+static int choose(void *context, const char *stem, int card, const char *key, char *why, size_t why_size)
 {
     EditorUi *open = context;
     if (choice.open) {
@@ -76,6 +78,8 @@ static int choose(void *context, int card, char *why, size_t why_size)
         return 0;
     }
     choice.card = card;
+    snprintf(choice.stem, sizeof(choice.stem), "%s", stem ? stem : "");
+    snprintf(choice.key, sizeof(choice.key), "%s", key ? key : "");
     choice.opening = openings;
     snprintf(choice.mod, sizeof(choice.mod), "%s", open->mod);
     choice.open = 1;
@@ -304,8 +308,8 @@ int EditorWindow_Redraws(void) { return redraw; }
 
 void EditorWindow_SetPicturePicker(int (*pick)(char *why, size_t why_size),
                                    int (*picked)(char *path, size_t size, char *why, size_t why_size),
-                                   int (*fetch)(const char *mod_directory, int card, const char *path, char *relative,
-                                                size_t relative_size, char *why, size_t why_size),
+                                   int (*fetch)(const char *mod_directory, const char *stem, const char *path,
+                                                char *relative, size_t relative_size, char *why, size_t why_size),
                                    int (*drop)(const char *mod_directory, const char *relative))
 {
     picture.pick = pick;
@@ -314,16 +318,20 @@ void EditorWindow_SetPicturePicker(int (*pick)(char *why, size_t why_size),
     picture.drop = drop;
 }
 
-/* The choice's answer as the scripts read an event (editor/widgets.lua). */
+/* A choice's answer: the card as it was given (its number, or its key for a card a mod adds). */
+typedef struct {
+    int card, chosen;
+    char key[81], path[1024], why[256];
+} PictureAnswer;
+
+/* The choice's answer as the scripts read an event (editor/widgets.lua): `card` the number, or the key. */
 static int push_picture(lua_State *L, void *context)
 {
-    const struct {
-        int card, chosen;
-        char path[1024], why[256];
-    } *answer = context;
+    const PictureAnswer *answer = context;
     lua_newtable(L);
     set_string(L, "type", "picture");
-    set_integer(L, "card", answer->card);
+    if (answer->key[0]) set_string(L, "card", answer->key);
+    else set_integer(L, "card", answer->card);
     if (answer->chosen) set_string(L, "path", answer->path);
     else set_string(L, "why", answer->why);
     return 1;
@@ -331,10 +339,7 @@ static int push_picture(lua_State *L, void *context)
 
 int EditorWindow_Tick(void)
 {
-    static struct {
-        int card, chosen;
-        char path[1024], why[256];
-    } answer;
+    static PictureAnswer answer;
     static char chosen[2048]; /* a path, or on a phone a content:// URI */
     int state;
     if (!choice.open || !picture.picked) return 0;
@@ -349,8 +354,9 @@ int EditorWindow_Tick(void)
         return 0;
     }
     answer.card = choice.card;
+    snprintf(answer.key, sizeof(answer.key), "%s", choice.key);
     answer.chosen = state == 1 && picture.fetch &&
-                    picture.fetch(ui.folder, choice.card, chosen, answer.path, sizeof(answer.path), answer.why,
+                    picture.fetch(ui.folder, choice.stem, chosen, answer.path, sizeof(answer.path), answer.why,
                                   sizeof(answer.why));
     if (!answer.chosen && !answer.why[0]) snprintf(answer.why, sizeof(answer.why), "the picture was not taken");
     redraw = 1;

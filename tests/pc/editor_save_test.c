@@ -2473,6 +2473,101 @@ int main(int argc, char **argv)
         free(after);
     }
 
+    /* --- added cards: the cards a mod adds, through added_cards.lua and the real writer --- */
+    /* A file of two copied cards (the first with no id, so entry-1) and one of them by id, then a
+     * disc card changed, so that its entry goes in before them: the added cards' fields are
+     * written where they are, in their order. Then, in the same project, a rename, a removal and
+     * an added card taken away again. */
+    write_file(path, "{\n"
+                     "    \"id\": \"test-mod\",\n"
+                     "    \"name\": \"Test\",\n"
+                     "    \"cards\": [\n"
+                     "        {\"replace\": 4, \"attack\": 1300},\n"
+                     "        {\"copy\": 58, \"name\": \"Ding\", \"attack\": 900, \"monster_effects\": [{\"kind\": \"burn\", "
+                     "\"value\": 200}], \"trap_threshold\": null, \"drops\": false, \"count\": 1, \"finish\": \"royal\"},\n"
+                     "        {\"copy\": \"Card 58\", \"id\": \"two\", \"name\": \"Two\"}\n"
+                     "    ]\n"
+                     "}\n");
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "Project.Added = dofile(folder .. 'added_cards.lua')\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+             "(assert(yfm.project.read('test-mod'))), pools) end\n"
+             "local function entry(key)\n"
+             "    for _, each in ipairs(yfm.project.read('test-mod').cards or {}) do\n"
+             "        if (each.id or '') == key then return each end\n"
+             "    end\n"
+             "end\n"
+             "local p = open()\n"
+             "local cards = p:added_cards()\n"
+             "assert(#cards == 2 and cards[1].key == 'entry-1' and cards[2].key == 'two', 'two added cards, read')\n"
+             "assert(p:set_added(cards[1], 'attack', 1000), 'its ATK is set')\n"
+             "local three = p:new_card(1, 'Three')\n"
+             "assert(three and three.key == 'three', 'a new card, keyed by its name')\n"
+             "assert(p:set_added(three, 'opponents', true), 'its opponents are set')\n"
+             "p:set(1, 'attack', 777)\n"
+             "assert(p.touched[1], 'the disc card 1 is changed')\n"
+             "assert(p:save(yfm.project.save), 'the save writes')\n"
+             "local list = yfm.project.read('test-mod').cards\n"
+             "local there = {}\n"
+             "for i, each in ipairs(list) do\n"
+             "    there[#there + 1] = i .. ':' .. tostring(each.replace or each.copy) .. '/' .. tostring(each.id)\n"
+             "end\n"
+             "assert(#list == 5, 'five entries: ' .. table.concat(there, ' '))\n"
+             "assert(list[1].replace == 1 and list[2].replace == 4, 'the disc cards first, in their order')\n"
+             "assert(list[3].id == 'entry-1' and list[4].id == 'two' and list[5].id == 'three',\n"
+             "       'then the added ones, in the list\\'s order')\n"
+             "local one = list[3]\n"
+             "assert(one.attack == 1000, 'its ATK is the new one: ' .. tostring(one.attack))\n"
+             "assert(type(one.monster_effects) == 'table' and one.monster_effects[1].kind == 'burn' and\n"
+             "       one.monster_effects[1].value == 200, 'its effect is kept')\n"
+             "assert(one.trap_threshold == false and getmetatable(one).__null.trap_threshold, 'its null is still a null')\n"
+             "assert(one.drops == false and not getmetatable(one).__null.drops, 'drops is false, not a null')\n"
+             "assert(one.finish == 'royal' and one.count == 1, 'what the editor does not write is the file\\'s')\n"
+             "assert(list[4].name == 'Two' and list[4].copy == 'Card 58', 'two is untouched')\n"
+             "assert(list[5].copy == 1 and list[5].name == 'Three' and list[5].opponents == true, 'the new one last')\n"
+             "local kept = p:added_cards()\n"
+             "assert(p:set_added(kept[2], 'name', 'Renamed'), 'two is renamed')\n"
+             "assert(p:remove_added(kept[3]), 'the new one is taken out')\n"
+             "assert(p:save(yfm.project.save), 'the second save writes')\n"
+             "list = yfm.project.read('test-mod').cards\n"
+             "assert(#list == 4, 'four entries: ' .. #list)\n"
+             "assert(list[4].id == 'two' and list[4].name == 'Renamed', 'two is renamed')\n"
+             "for _, each in ipairs(list) do assert(each.id ~= 'three', 'three is gone') end\n"
+             "assert(list[3].attack == 1000 and list[3].finish == 'royal', 'the first one is as it was')\n"
+             "assert(list[3].drops == false and not getmetatable(list[3]).__null.drops, 'drops is false, not a null')\n"
+             "assert(list[3].trap_threshold == false and getmetatable(list[3]).__null.trap_threshold,\n"
+             "       'trap_threshold is a null')\n"
+             "local fresh = open()\n"
+             "local now = fresh:added_cards()\n"
+             "assert(#now == 2 and now[1].key == 'entry-1' and now[2].key == 'two', 'a fresh project has the same')\n"
+             "assert(now[1].given.attack == 1000 and now[1].given.finish == nil, 'its fields as the file has them')\n"
+             "assert(now[1].given.drops == false, 'drops reads back false')\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK) fail("the editor's Save of an added card", lua_tostring(L, -1));
+    lua_close(L);
+
     /* --- duelists: the Duelists tab end to end, through its own Lua and the real writer --- */
     /* Every case goes through Project's own functions, Project:save and the real yfm.project.save, then
      * opens the saved file again and compares the rows with what a fresh open gives, and the file with

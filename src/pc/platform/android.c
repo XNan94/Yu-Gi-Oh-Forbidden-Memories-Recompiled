@@ -967,8 +967,8 @@ static void picture_java(void *argument)
     (*env)->DeleteLocalRef(env, activity);
 }
 
-int Platform_FetchPicture(const char *mod_directory, int card, const char *path, char *relative, size_t relative_size,
-                          char *why, size_t why_size)
+int Platform_FetchPicture(const char *mod_directory, const char *stem, const char *path, char *relative,
+                          size_t relative_size, char *why, size_t why_size)
 {
     const char *cache = SDL_GetAndroidCachePath();
     char file[1100];
@@ -988,7 +988,7 @@ int Platform_FetchPicture(const char *mod_directory, int card, const char *path,
         remove(file);
         return 0;
     }
-    ok = PictureImport_CopyFile(mod_directory, card, file, relative, relative_size, why, why_size);
+    ok = PictureImport_CopyFile(mod_directory, stem, file, relative, relative_size, why, why_size);
     remove(file); /* in every case: the mod has its own copy */
     return ok;
 }

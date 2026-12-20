@@ -38,8 +38,8 @@
 #define EQUIP_EDITS_MAX CARD_COUNT
 #define DUELIST_EDITS_MAX 256
 /* The arguments project_save takes from the script: folder, name, cards, drops, fusions, equips,
- * rituals, duelists. */
-#define SAVE_ARGS 10 /* and the members, which may be left out */
+ * rituals, duelists, info, passwords. */
+#define SAVE_ARGS 10 /* and the members and the added cards, which may be left out */
 /* duelists.c's DUELIST_NAME_MAX: the bytes the game keeps of a name, its end included. */
 #define DUELIST_NAME_BYTES 32
 /* The ritual rules one Save writes: one per ritual card the editor changed. */
@@ -1224,6 +1224,77 @@ static int collect_members(lua_State *L)
     return known ? luaL_error(L, "a member of mod.json the editor does not write") : 0;
 }
 
+/* The cards the mod adds: {key =, copy =, fields =, removed =}, their fields as one JSON text each, made as a changed
+ * card's are. `texts` holds them, one per card, and the Save frees them whatever comes next. */
+#define ADDED_EDITS_MAX 4096
+typedef struct SaveAdded {
+    ModProjectAdded *edits;
+    JsonText *texts;
+    int count, room;
+} SaveAdded;
+
+/* A card's fields as JSON object text: a false of its own is written false (the game reads a null as the default),
+ * what is nested as add_value writes it. */
+static void added_fields(lua_State *L, JsonText *text)
+{
+    const int table = lua_gettop(L);
+    int first = 1;
+    JsonText_Add(text, "{");
+    for (lua_pushnil(L); lua_next(L, table); lua_pop(L, 1)) {
+        if (lua_type(L, -2) != LUA_TSTRING) luaL_error(L, "an added card's field has no name");
+        if (!first) JsonText_Add(text, ", ");
+        first = 0;
+        JsonText_String(text, lua_tostring(L, -2));
+        JsonText_Add(text, ": ");
+        if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
+            /* A false is false, but a null of the file is written null: its table says which names are. */
+            int marked = 0, nulls = luaL_getmetafield(L, table, "__null"); /* nothing is pushed for none */
+            if (nulls != LUA_TNIL) {
+                if (nulls == LUA_TTABLE) {
+                    lua_pushvalue(L, -3);
+                    marked = lua_rawget(L, -2) != LUA_TNIL;
+                    lua_pop(L, 1); /* the value got */
+                }
+                lua_pop(L, 1); /* __null */
+            }
+            JsonText_Add(text, marked ? "null" : "false");
+        } else add_member_value(L, text, table, lua_tostring(L, -2));
+    }
+    JsonText_Add(text, "}");
+}
+
+static int collect_added(lua_State *L)
+{
+    SaveAdded *list = lua_touserdata(L, 1);
+    if (!lua_istable(L, 2)) return luaL_error(L, "added is a list");
+    for (int at = 1; at <= (int)lua_rawlen(L, 2); at++) {
+        ModProjectAdded *edit = &list->edits[list->count];
+        JsonText *text = &list->texts[list->count];
+        if (list->count == list->room) return luaL_error(L, "more than %d added cards", ADDED_EDITS_MAX);
+        if (lua_rawgeti(L, 2, at) != LUA_TTABLE) return luaL_error(L, "an added card is a table");
+        if (lua_getfield(L, -1, "key") != LUA_TSTRING) return luaL_error(L, "an added card's key is a text");
+        edit->key = lua_tostring(L, -1);
+        lua_pop(L, 1);
+        if (lua_getfield(L, -1, "copy") != LUA_TNUMBER || !lua_isinteger(L, -1))
+            return luaL_error(L, "an added card's copy is a whole number");
+        edit->copy = (int)lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "removed");
+        edit->removed = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+        edit->fields = NULL;
+        if (lua_getfield(L, -1, "fields") != LUA_TNIL) {
+            if (!lua_istable(L, -1)) return luaL_error(L, "an added card's fields are a table");
+            added_fields(L, text);
+            if (text->failed) return luaL_error(L, "not enough memory");
+            edit->fields = text->text;
+        }
+        lua_pop(L, 2); /* the fields and the card */
+        list->count++;
+    }
+    return 0;
+}
+
 static int project_save(lua_State *L)
 {
     const char *folder = luaL_checkstring(L, 1), *name = luaL_optstring(L, 2, NULL);
@@ -1245,8 +1316,11 @@ static int project_save(lua_State *L)
     static JsonText duelist_texts[DUELIST_EDITS_MAX + 1];
     static ModProjectPassword password_edits[CARD_COUNT];
     static const char *password_keys[CARD_COUNT][PASSWORD_KEYS_MAX + 1];
+    static ModProjectAdded added_edits[ADDED_EDITS_MAX];
+    static JsonText added_texts[ADDED_EDITS_MAX + 1];
     SavePasswords passwords = {password_edits, password_keys, 0};
     SaveMembers members = {0};
+    SaveAdded added_cards = {added_edits, added_texts, 0, ADDED_EDITS_MAX};
     SaveRequest request = {cards, fields, 0, CARD_COUNT};
     SavePools drops = {edits, bodies, pool_keys, 0, POOL_EDITS_MAX};
     SaveFusions fusions = {fusion_edits, 0, FUSION_EDITS_MAX, fusion_removed, 0, FUSION_EDITS_MAX};
@@ -1264,11 +1338,12 @@ static int project_save(lua_State *L)
     int status, ok = 0;
     if (!manifest_path(L, path, folder)) return 2;
     /* The script's arguments, one by one: folder, name, cards, drops, fusions, equips, rituals,
-     * duelists, the mod's own texts. A count off by one is how the rituals were once cut, so it is refused outright. */
-    if (lua_gettop(L) != SAVE_ARGS && lua_gettop(L) != SAVE_ARGS + 1)
-        return luaL_error(L, "save takes %d arguments (folder, name, cards, drops, fusions, equips, rituals, duelists, info, passwords), not %d",
-                          SAVE_ARGS, lua_gettop(L));
-    lua_settop(L, SAVE_ARGS + 1);
+     * duelists, the mod's own texts, the members, the added cards. A count off by one is how the
+     * rituals were once cut, so it is refused outright. */
+    if (lua_gettop(L) < SAVE_ARGS || lua_gettop(L) > SAVE_ARGS + 2)
+        return luaL_error(L, "save takes %d arguments (folder, name, cards, drops, fusions, equips, rituals, "
+                          "duelists, info, passwords), not %d", SAVE_ARGS, lua_gettop(L));
+    lua_settop(L, SAVE_ARGS + 2);
     lua_pushcfunction(L, collect_cards);
     lua_pushlightuserdata(L, &request);
     lua_pushvalue(L, 3);
@@ -1319,6 +1394,12 @@ static int project_save(lua_State *L)
         project.passwords = password_edits;
         project.password_count = passwords.count;
     }
+    if (status == LUA_OK && !lua_isnoneornil(L, 12)) {
+        lua_pushcfunction(L, collect_added);
+        lua_pushlightuserdata(L, &added_cards);
+        lua_pushvalue(L, 12);
+        status = lua_pcall(L, 2, 0, 0);
+    }
     if (status == LUA_OK && lua_istable(L, 9)) { /* its strings stay: the table is an argument */
         lua_getfield(L, 9, "author");
         lua_getfield(L, 9, "version");
@@ -1345,6 +1426,8 @@ static int project_save(lua_State *L)
         project.ritual_count = rituals.count;
         project.duelists = duelist_edits;
         project.duelist_count = duelists_written.count;
+        project.added = added_cards.count ? added_edits : NULL;
+        project.added_count = added_cards.count;
         there = fopen(path, "rb");
         if (there) fclose(there);
         if (there && !(old = read_whole(path))) snprintf(why, sizeof(why), "mod.json cannot be read");
@@ -1363,6 +1446,7 @@ static int project_save(lua_State *L)
     for (int i = 0; i < members.count; i++) JsonText_Free(&members.texts[i]);
     for (int i = 0; i <= rituals.count; i++) JsonText_Free(&ritual_bodies[i]);
     for (int i = 0; i <= duelists_written.count; i++) JsonText_Free(&duelist_texts[i]);
+    for (int i = 0; i <= added_cards.count; i++) JsonText_Free(&added_texts[i]);
     JsonText_Free(&out);
     free(old);
     if (status != LUA_OK) return lua_error(L);
