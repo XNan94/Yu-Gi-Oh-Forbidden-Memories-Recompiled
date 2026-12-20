@@ -4281,7 +4281,9 @@ end
 function Project:added_helpers()
     return {names = self.names, is_text = is_text, is_true = is_true, index_of = index_of, named = named,
             star = star, read_frame = read_frame, letters = letters,
-            base = function(id) return self:disc(id) end,
+            -- The card with the mod's changes over it: an added card is made from its base as the mod's "replace"
+            -- of it left it, not from the disc's own.
+            base = function(id) return id and self:card(id) or nil end,
             number_of = function(value) return self:number_of(value) end}
 end
 

@@ -392,8 +392,10 @@ static int inserted(const Item *items, int item_count, const ModProject *project
     return 0;
 }
 
-/* Adds the changed cards that had no entry, each after the last entry whose "replace" is smaller. */
-static void insert_new(Item *items, int *item_count, const ModProject *project, JsonDocument *const *docs)
+/* Adds the changed cards that had no entry, each after the last entry whose "replace" is smaller -- but never
+ * after the first copy of that card: a copy is made from its base as the entries before it left it. */
+static void insert_new(Item *items, int *item_count, const ModProject *project, JsonDocument *const *docs,
+                       const Entry *entries)
 {
     for (;;) {
         int i, card = -1, pos = -1;
@@ -406,6 +408,18 @@ static void insert_new(Item *items, int *item_count, const ModProject *project, 
         id = project->cards[card].id;
         for (i = 0; i < *item_count; i++) {
             if (items[i].replace >= 0 && items[i].replace < id) pos = i;
+        }
+        for (i = 0; i <= pos; i++) {
+            const Entry *old;
+            long copy;
+            if (items[i].old < 0) continue;
+            old = &entries[items[i].old];
+            /* An edited one counts by the copy it will have. */
+            copy = old->copy;
+            if (old->added >= 0 && project->added[old->added].copy) copy = project->added[old->added].copy;
+            if (copy != id) continue;
+            pos = i - 1; /* just before the copy */
+            break;
         }
         memmove(&items[pos + 2], &items[pos + 1], (size_t)(*item_count - pos - 1) * sizeof items[0]);
         items[pos + 1].old = -1;
@@ -1588,7 +1602,7 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
         items[item_count].added = -1;
         item_count++;
     }
-    insert_new(items, &item_count, project, docs);
+    insert_new(items, &item_count, project, docs, entries);
     /* The added cards the file has not, at the very end, in the order given. */
     for (j = 0; j < added_count; j++) {
         int k, in_file = 0;

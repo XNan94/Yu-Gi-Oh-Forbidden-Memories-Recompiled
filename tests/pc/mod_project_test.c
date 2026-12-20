@@ -937,6 +937,42 @@ int main(void)
           "        {\"replace\": 9, \"y\": 2}\n"
           "    ]\n"
           "}\n");
+    /* A copy is made from its base as the entries before it left it: the new entry of card 5 goes before the
+     * copy of 5, though it is after the last entry of a smaller number. */
+    check("a new entry goes before a copy of its card",
+          "{\"cards\": [{\"replace\": 3}, {\"copy\": 5, \"id\": \"c\"}, {\"replace\": 4}]}", five, 1, NULL,
+          "{\n    \"cards\": [{\"replace\": 3}, {\"replace\": 5, \"name\": \"five\"}, {\"copy\": 5, \"id\": "
+          "\"c\"}, {\"replace\": 4}]\n}\n");
+    /* By name: the base is "Blue-Eyes", card 3. A smaller replace after the copy would put the new entry after it. */
+    check("a new entry goes before a copy of its card by name",
+          "{\"cards\": [{\"replace\": 1}, {\"copy\": \"Blue-Eyes\", \"id\": \"c\"}, {\"replace\": 2}, "
+          "{\"replace\": 9}]}", three, 1, NULL,
+          "{\n    \"cards\": [\n        {\"replace\": 1},\n        {\"replace\": 3, \"attack\": 3000},\n"
+          "        {\"copy\": \"Blue-Eyes\", \"id\": \"c\"},\n        {\"replace\": 2},\n        {\"replace\": 9}\n"
+          "    ]\n}\n");
+    /* The copy without an id moves by it, so its old place is written as its id. */
+    check("an id-less copy moved by the new entry keeps its place",
+          "{\"cards\": [{\"replace\": 3}, {\"copy\": 5}, {\"replace\": 4}]}", five, 1, NULL,
+          "{\n    \"cards\": [{\"replace\": 3}, {\"replace\": 5, \"name\": \"five\"}, {\"copy\": 5, \"id\": "
+          "\"entry-1\"}, {\"replace\": 4}]\n}\n");
+    /* An edited copy counts too, by the copy it will have. */
+    static const ModProjectAdded rename_c[] = { { "c", 0, "{\"name\": \"C2\"}", 0 } };
+    check_added_card("an edited copy counts as one",
+                     "{\"cards\": [{\"replace\": 3}, {\"copy\": 5, \"id\": \"c\"}, {\"replace\": 4}]}", five,
+                     rename_c, 1,
+                     "{\n    \"cards\": [{\"replace\": 3}, {\"replace\": 5, \"name\": \"five\"}, {\"copy\": 5, "
+                     "\"id\": \"c\", \"name\": \"C2\"}, {\"replace\": 4}]\n}\n");
+    static const ModProjectAdded copy_five[] = { { "c", 5, "{}", 0 } };
+    check_added_card("an edited copy of another card counts as its new one",
+                     "{\"cards\": [{\"replace\": 3}, {\"copy\": 4, \"id\": \"c\"}, {\"replace\": 4}]}", five,
+                     copy_five, 1,
+                     "{\n    \"cards\": [{\"replace\": 3}, {\"replace\": 5, \"name\": \"five\"}, {\"copy\": 5, "
+                     "\"id\": \"c\"}, {\"replace\": 4}]\n}\n");
+    /* A copy of another card changes nothing. */
+    check("a copy of another card changes nothing",
+          "{\"cards\": [{\"replace\": 3}, {\"copy\": 4, \"id\": \"c\"}, {\"replace\": 9, \"y\": 2}]}", five, 1, NULL,
+          "{\n    \"cards\": [{\"replace\": 3}, {\"replace\": 5, \"name\": \"five\"}, {\"copy\": 4, \"id\": \"c\"}, "
+          "{\"replace\": 9, \"y\": 2}]\n}\n");
     check("no cards member", "{\"id\": \"m\", \"name\": \"M\"}", five, 1, "New",
           "{\n"
           "    \"id\": \"m\",\n"
