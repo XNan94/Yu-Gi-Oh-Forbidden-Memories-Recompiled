@@ -88,10 +88,12 @@ return function(app)
         local x, room = gap, width - 2 * gap
         local y = top + gap // 2
         local tag = ui.text_width("Search") + 8 * u
+        -- While the picker is open it has the only search on the screen, where this one was (a row
+        -- more for its list): the text stays in `search` for when it closes.
+        if picking then return draw_picker(x, y, room, height, gap) end
         w:label(x, y, tag, "Search", app.colors.muted)
         w:field("search", x + tag, y, room - tag, search, {max = 30, keeps = true, placeholder = "Monster name or number"})
         y = y + w.row + gap // 2
-        if picking then return draw_picker(x, y, room, height, gap) end
         local left = width * 2 // 5
         -- The equips on the left, the monsters it fits on the right.
         w:list("equips", x, y, left - gap, math.max(height - y - gap, w.row), #app.project:equip_cards(),
@@ -106,13 +108,9 @@ return function(app)
         -- The chosen row may be gone since (a pair no longer fits): the buttons then act on nothing.
         if selected and not row_of(list, selected) then selected = nil end
         local at = row_of(list, selected)
-        w:list("monsters", right, y, right_room, math.max(height - y - 3 * (w.row + gap), w.row), #list, function(i)
-            local row = list[i]
-            return card_row(row.monster), row.changed and "mod" or nil
-        end, at)
-        -- A gated rule of the mod after the answer shown: the game applies it only while its setting is
-        -- set (mods.c entry_used), which the editor cannot read.
-        -- The hints on one line (no list is pushed down): the gate's note, and what an own equip's copy is.
+        -- The hints on one line (no list is pushed down): a gated rule of the mod after the answer shown (the
+        -- game applies it only while its setting is set, mods.c entry_used, which the editor cannot read), and
+        -- what an own equip's copy is.
         local hints = {}
         local note = equip and app.project:equip_note(equip)
         if note then hints[#hints + 1] = note end
@@ -120,15 +118,27 @@ return function(app)
             local base = app.project:equip_base(equip)
             if base then hints[#hints + 1] = "It also fits what " .. base .. " fits, as its copy" end
         end
-        if #hints > 0 then
-            w:label(right, height - 3 * (w.row + gap), right_room, table.concat(hints, "  "), app.colors.muted)
-        end
-        y = height - 2 * (w.row + gap)
-        local button = (right_room - gap) // 2
-        w:button("add_monster", right, y, button, "Add a monster", {disabled = equip == nil})
-        w:button("take_out", right + button + gap, y, button, "Take it out", {disabled = at == nil})
-        y = y + w.row + gap
-        w:button("reset", right, y, button, "As on the disc",
+        -- Short: three rows of the list do not fit above the three lines drawn below it, so the buttons go on
+        -- one line at the bottom, the hints above them only when there are any, and the list takes the rest.
+        local line = w.row + gap
+        local short = height - y - 3 * line < 3 * w.row
+        local columns = short and 3 or 2
+        local button = (right_room - (columns - 1) * gap) // columns
+        local buttons = height - (short and 1 or 2) * line
+        -- The hints take a whole line, or, short, no more than their letters need (a label is drawn in the
+        -- middle of a line).
+        local tall = short and math.min(24 * u, w.row) or line
+        local hint = buttons - tall
+        local bottom = (short and #hints == 0) and buttons or hint
+        w:list("monsters", right, y, right_room, math.max(bottom - y - (short and gap // 2 or 0), w.row), #list, function(i)
+            local row = list[i]
+            return card_row(row.monster), row.changed and "mod" or nil
+        end, at)
+        if #hints > 0 then w:label(right, short and hint - (w.row - tall) // 2 or hint, right_room, table.concat(hints, "  "), app.colors.muted) end
+        w:button("add_monster", right, buttons, button, "Add a monster", {disabled = equip == nil})
+        w:button("take_out", right + button + gap, buttons, button, "Take it out", {disabled = at == nil})
+        w:button("reset", short and right + 2 * (button + gap) or right, short and buttons or buttons + line, button,
+                 "As on the disc",
                  {disabled = not (selected and app.project:equip_changed(selected.equip, selected.monster))})
     end
 

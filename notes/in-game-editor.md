@@ -197,7 +197,7 @@ What it does, and what it writes:
   the equip cards (`yfm.cards.equips`, `src/pc/cards/disc_equips.c`, plus any card the mod's entries name), each with
   how many monsters it fits, and a search by monster name or number; on the right the monsters the chosen equip fits,
   each pair a mod entry decided marked "mod" (a disc pair the mod says nothing of is not). The mod's own cards come
-  too, after the disc's in the list with a +. **Add a monster** opens a picker (a search, the mod's own cards first
+  too, first in the list with a +. **Add a monster** opens a picker (a search, the mod's own cards first
   with a +, then the disc's cards it finds), **Take it out** stops the chosen equip fitting the chosen monster,
   and **As on the disc** takes the mod's change to that pair back.
 - The mod's own cards can be the equip and the monster that takes it: in mod.json they are "mod-id:key:1", in

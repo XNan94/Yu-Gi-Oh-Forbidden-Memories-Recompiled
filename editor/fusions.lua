@@ -211,10 +211,12 @@ return function(app)
             picked(right_x, ry, right)
             caption(right_x, ry + 24 * u, right, false)
         else
+            -- While the picker is open it has the only search on the screen, where this one was (a row
+            -- more for its list): the text stays in `search` for when it closes.
+            if picking then return draw_picker(x, y, room, height, gap) end
             w:label(x, y, tag, "Search", app.colors.muted)
             search_field(x + tag, y, room - tag)
             y = y + w.row + gap // 2
-            if picking then return draw_picker(x, y, room, height, gap) end
             local button = (room - 2 * gap) // 3
             for i, each in ipairs(TITLES) do
                 pick_button(each, x + (i - 1) * (button + gap), y, button)
