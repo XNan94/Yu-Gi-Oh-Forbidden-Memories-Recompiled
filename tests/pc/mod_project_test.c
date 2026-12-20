@@ -338,6 +338,10 @@ static void refuse_pools(const char *what, const char *old, const ModProjectPool
     JsonText_Free(&out);
 }
 
+/* The mod's own cards, for the fusion tests that have some (NULL: none), set by each of them. */
+static const ModProjectOwn *test_own;
+static int test_own_count;
+
 static void check_fusions(const char *what, const char *old, const ModProjectFusion *fusions, int fusion_count,
                           const int *removed, int removed_count, const char *name, const char *expected)
 {
@@ -355,6 +359,8 @@ static void check_fusions(const char *what, const char *old, const ModProjectFus
     project.fusion_count = fusion_count;
     project.fusion_removed = removed;
     project.fusion_removed_count = removed_count;
+    project.own = test_own;
+    project.own_count = test_own_count;
     if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
         printf("FAIL %s: refused (%s)\n", what, why);
         failures++;
@@ -388,11 +394,16 @@ static void refuse_fusions(const char *what, const char *old, const ModProjectFu
     project.fusion_count = fusion_count;
     project.fusion_removed = removed;
     project.fusion_removed_count = removed_count;
+    project.own = test_own;
+    project.own_count = test_own_count;
     if (ModProject_Merge(old, &project, &out, why, sizeof why)) {
         printf("FAIL %s: accepted\n", what);
         failures++;
     } else if (!why[0]) {
         printf("FAIL %s: no reason\n", what);
+        failures++;
+    } else if (out.text) {
+        printf("FAIL %s: wrote a text though it refused\n", what);
         failures++;
     }
     JsonText_Free(&out);
@@ -1197,7 +1208,7 @@ int main(void)
          * the editor does not know, a remove, {"remove": "all"}, a "setting" -- stays as
          * it was. A remove only takes the disc's answer away (Tables_Fusion is asked
          * before Tables_FilterFusion), so it does not take a rule of the file's away. */
-        static const ModProjectFusion set[] = { { 3, 12, 40 }, { 5, 4, 0 } };
+        static const ModProjectFusion set[] = { { 3, 12, 40, 0 }, { 5, 4, 0, 0 } };
         check_fusions("a pair changed, a pair forbidden",
                       "{\"id\": \"m\", \"fusions\": [{\"with\": [12, 3], \"result\": 8}, {\"with\": [1, 2], "
                       "\"result\": 9, \"setting\": \"x\"}, {\"remove\": \"all\"}]}", set, 2, NULL, 0, NULL,
@@ -1205,7 +1216,7 @@ int main(void)
                       "{\n    \"id\": \"m\",\n    \"fusions\": [\n        {\"with\": [1, 2], \"result\": 9, "
                       "\"setting\": \"x\"},\n        {\"remove\": \"all\"},\n        {\"with\": [3, 12], \"result\": 40},\n"
                       "        {\"with\": [4, 5], \"result\": null}\n    ]\n}\n");
-        static const ModProjectFusion take[] = { { 0, 0, 0 } };
+        static const ModProjectFusion take[] = { { 0, 0, 0, 0 } };
         static const int nine[] = { 9 };
         /* The remove is written, and the file's rules that make 9 stay: the game still
          * answers them before it looks at the disc's table. */
@@ -1214,7 +1225,7 @@ int main(void)
                       "{\"remove\": 3}, {\"with\": [2, 7], \"result\": 9}]}", take, 0, nine, 1, NULL,
                       "{\n    \"fusions\": [\n        {\"with\": [1, 2], \"result\": 9},\n        {\"with\": [2, 9], \"result\": 10},\n"
                       "        {\"remove\": 3},\n        {\"with\": [2, 7], \"result\": 9},\n        {\"remove\": 9}\n    ]\n}\n");
-        static const ModProjectFusion all[] = { { 0, 0, 0 } };
+        static const ModProjectFusion all[] = { { 0, 0, 0, 0 } };
         static const int every[] = { -1 };
         check_fusions("all removed", "{\"id\": \"m\", \"fusions\": [{\"with\": [1, 2], \"result\": 9}]}", all, 0,
                       every, 1, NULL,
@@ -1223,12 +1234,12 @@ int main(void)
         check_fusions("a new list", "{\"id\": \"m\"}", set, 2, NULL, 0, NULL,
                       "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [3, 12], \"result\": 40}, "
                       "{\"with\": [4, 5], \"result\": null}]\n}\n");
-        static const ModProjectFusion none[] = { { 0, 0, 0 } };
+        static const ModProjectFusion none[] = { { 0, 0, 0, 0 } };
         check_fusions("a list given as a file is kept untouched", "{\"fusions\": \"fusions.json\"}", none, 0, NULL, 0, NULL,
                       "{\n    \"fusions\": \"fusions.json\"\n}\n");
         /* An editor-made mod is {"id": .., "cards": []}: its "cards" member is there, its "fusions" is not, and
          * the fusion edits must still be written (after everything the file has). */
-        static const ModProjectFusion rule[] = { { 58, 336, 1 } };
+        static const ModProjectFusion rule[] = { { 58, 336, 1, 0 } };
         check_fusions("a fusion added to a mod that has cards", "{\"id\": \"m\", \"cards\": []}", rule, 1, NULL, 0, NULL,
                       "{\n    \"id\": \"m\",\n    \"cards\": [],\n    \"fusions\": [{\"with\": [58, 336], "
                       "\"result\": 1}]\n}\n");
@@ -1267,6 +1278,77 @@ int main(void)
                       "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [1, 2]}, {\"with\": [58, 336], "
                       "\"result\": 1}]\n}\n");
         refuse_fusions("a list given as a file, with an edit", "{\"fusions\": \"fusions.json\"}", set, 2, NULL, 0);
+        /* The mod's own cards: the editor numbers them 723 up, and mod.json writes each as its text
+         * ("<mod id>:<key>:1"). A rule of one is written as that text, and a rule the file has as a
+         * text is the same rule. */
+        static const ModProjectOwn ding[] = { { 723, "mod:ding:1" }, { 724, "mod:dong:1" } };
+        static const ModProjectFusion own_rule[] = { { 723, 5, 724, 0 } };
+        static const ModProjectFusion own_edit[] = { { 5, 723, 40, 0 } };
+        static const int own_removed[] = { 723 };
+        test_own = ding;
+        test_own_count = 2;
+        check_fusions("a rule with own cards, written as texts", "{\"id\": \"m\"}", own_rule, 1, NULL, 0, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [5, \"mod:ding:1\"], "
+                      "\"result\": \"mod:dong:1\"}]\n}\n");
+        check_fusions("an own card first in the file's rule is edited once",
+                      "{\"id\": \"m\", \"fusions\": [{\"with\": [\"mod:ding:1\", 5], \"result\": 9}]}",
+                      own_edit, 1, NULL, 0, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [5, \"mod:ding:1\"], \"result\": 40}]\n}\n");
+        check_fusions("an own card second in the file's rule is edited once",
+                      "{\"id\": \"m\", \"fusions\": [{\"with\": [5, \"mod:ding:1\"], \"result\": 9}]}",
+                      own_edit, 1, NULL, 0, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [5, \"mod:ding:1\"], \"result\": 40}]\n}\n");
+        check_fusions("a remove of an own card is written as its text", "{\"id\": \"m\"}",
+                      none, 0, own_removed, 1, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"remove\": \"mod:ding:1\"}]\n}\n");
+        check_fusions("a remove the file has of an own card is not written twice",
+                      "{\"id\": \"m\", \"fusions\": [{\"remove\": \"mod:ding:1\"}]}", none, 0, own_removed, 1, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"remove\": \"mod:ding:1\"}]\n}\n");
+        check_fusions("another mod's card and a text without \":1\" stay as they are",
+                      "{\"id\": \"m\", \"fusions\": [{\"with\": [\"other:ding:1\", 5], \"result\": 9}, "
+                      "{\"with\": [\"mod:ding\", 5], \"result\": 8}]}", own_edit, 1, NULL, 0, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [\n        {\"with\": [\"other:ding:1\", 5], \"result\": 9},\n"
+                      "        {\"with\": [\"mod:ding\", 5], \"result\": 8},\n"
+                      "        {\"with\": [5, \"mod:ding:1\"], \"result\": 40}\n    ]\n}\n");
+        static const ModProjectFusion unknown[] = { { 725, 5, 40, 0 } };
+        refuse_fusions("an own card the mod does not have", "{\"id\": \"m\"}", unknown, 1, NULL, 0);
+        /* A drop: the pair's rules leave the file and none is written in their place (a null would
+         * forbid the fusion a copy has from its base). */
+        static const ModProjectFusion drop_own[] = { { 5, 723, 0, 1 } };
+        static const ModProjectFusion drop_own_reverse[] = { { 723, 5, 0, 1 } };
+        check_fusions("a drop of an own pair, the rule given as a text",
+                      "{\"id\": \"m\", \"fusions\": [{\"with\": [\"mod:ding:1\", 5], \"result\": 9}, "
+                      "{\"with\": [1, 2], \"result\": 3}]}",
+                      drop_own, 1, NULL, 0, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [1, 2], \"result\": 3}]\n}\n");
+        check_fusions("a drop of an own pair, the other way round, among several",
+                      "{\"id\": \"m\", \"fusions\": [{\"with\": [1, 2], \"result\": 5}, "
+                      "{\"with\": [5, \"mod:ding:1\"], \"result\": 9}]}", drop_own_reverse, 1, NULL, 0, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [1, 2], \"result\": 5}]\n}\n");
+        check_fusions("a drop of a pair the file has twice",
+                      "{\"id\": \"m\", \"fusions\": [{\"with\": [5, \"mod:ding:1\"], \"result\": 9}, "
+                      "{\"with\": [1, 2], \"result\": 4}, "
+                      "{\"with\": [\"mod:ding:1\", 5], \"result\": 3}]}", drop_own, 1, NULL, 0, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [1, 2], \"result\": 4}]\n}\n");
+        static const ModProjectFusion drop_empty[] = { { 5, 723, 0, 1 } };
+        check_fusions("a drop that leaves the list empty writes an empty list",
+                      "{\"id\": \"m\", \"fusions\": [{\"with\": [5, \"mod:ding:1\"], \"result\": 9}, "
+                      "{\"with\": [1, 2], \"result\": 4}]}", drop_empty, 1, NULL, 0, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [1, 2], \"result\": 4}]\n}\n");
+        check_fusions("a drop of a pair the file has not leaves it as it is",
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [1, 2], \"result\": 5}]\n}\n",
+                      drop_own, 1, NULL, 0, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [1, 2], \"result\": 5}]\n}\n");
+        check_fusions("a drop and a remove of an own card only own still knows",
+                      "{\"id\": \"m\", \"fusions\": [{\"with\": [1, 2], \"result\": 5}]}",
+                      drop_own, 1, own_removed, 1, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [1, 2], \"result\": 5}, "
+                      "{\"remove\": \"mod:ding:1\"}]\n}\n");
+        test_own = NULL;
+        test_own_count = 0;
+        check_fusions("a file without own cards is kept as it is",
+                      "{\"id\": \"m\", \"fusions\": [{\"with\": [2, 4], \"result\": 5}]}", none, 0, NULL, 0, NULL,
+                      "{\n    \"id\": \"m\",\n    \"fusions\": [{\"with\": [2, 4], \"result\": 5}]\n}\n");
     }
     {
         /* Rituals: the file's entries stay as they are (a "setting" one too, and one the editor

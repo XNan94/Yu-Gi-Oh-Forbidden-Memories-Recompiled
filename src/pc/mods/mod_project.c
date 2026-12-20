@@ -81,6 +81,28 @@ static long replace_number(const JsonValue *value, const ModProject *project)
     return -1;
 }
 
+/* The number the editor gives the mod's own card `text` names, or 0. */
+static int own_card(const char *text, const ModProject *project)
+{
+    int i;
+    if (!project->own) return 0;
+    for (i = 0; i < project->own_count; i++) {
+        if (project->own[i].text && strcmp(project->own[i].text, text) == 0) return project->own[i].id;
+    }
+    return 0;
+}
+
+/* Whether `card` is one of the mod's own. */
+static int own_has(const ModProject *project, int card)
+{
+    int i;
+    if (!project->own) return 0;
+    for (i = 0; i < project->own_count; i++) {
+        if (project->own[i].id == card) return 1;
+    }
+    return 0;
+}
+
 /* The card of a "cards" entry, as the screen reads it (editor/project.lua number_of): a text is a number only when it is
  * all digits. An entry the screen does not see ("0x4", which the game takes for 4) is left as it is, with its picture. */
 static long entry_number(const JsonValue *value, const ModProject *project)
@@ -114,6 +136,16 @@ static int card_number(const JsonValue *value, const ModProject *project, int *c
     if (number < 1 || number > 722) return 0;
     *card = (int)number;
     return 1;
+}
+
+/* A fusion rule's card: card_number's, or one of the mod's own written as its text (723 up). The
+ * fusions have this reader of their own: the other callers of card_number take disc cards only. */
+static int fusion_card_number(const JsonValue *value, const ModProject *project, int *card)
+{
+    if (card_number(value, project, card)) return 1;
+    if (Json_TypeOf(value) != JSON_STRING) return 0;
+    *card = own_card(Json_String(value, ""), project);
+    return *card > 0;
 }
 
 static void add_comma(JsonText *out, int *first)
@@ -715,7 +747,23 @@ static int card_is(const JsonValue *value, int card, const ModProject *project)
     if (Json_TypeOf(value) != JSON_STRING) return 0;
     number = Json_Number(value, -1);
     if (number >= 0) return number == card;
-    return project->card_named && card > 0 && project->card_named(Json_String(value, "")) == card;
+    if (project->card_named && card > 0 && project->card_named(Json_String(value, "")) == card) return 1;
+    return card > 0 && own_card(Json_String(value, ""), project) == card;
+}
+
+/* A card as mod.json writes it: its number, or the text of one of the mod's own. */
+static void add_card_name(JsonText *out, int card, const ModProject *project)
+{
+    int i;
+    if (project->own) {
+        for (i = 0; i < project->own_count; i++) {
+            if (project->own[i].id == card && project->own[i].text) {
+                JsonText_String(out, project->own[i].text);
+                return;
+            }
+        }
+    }
+    JsonText_Number(out, card);
 }
 
 /* The two cards of a rule's "with", in ascending order: 0 when it names no pair
@@ -725,7 +773,7 @@ static int rule_pair(const JsonValue *rule, const ModProject *project, int *a, i
     const JsonValue *with = Json_Member(rule, "with");
     int first, second;
     if (Json_Count(with) != 2) return 0;
-    if (!card_number(Json_At(with, 0), project, &first) || !card_number(Json_At(with, 1), project, &second))
+    if (!fusion_card_number(Json_At(with, 0), project, &first) || !fusion_card_number(Json_At(with, 1), project, &second))
         return 0;
     *a = first < second ? first : second;
     *b = first < second ? second : first;
@@ -742,6 +790,13 @@ static const ModProjectFusion *fusion_edit(const ModProject *project, int a, int
         if (low == a && high == b) return edit;
     }
     return NULL;
+}
+
+/* Whether the pair's rules are dropped: they leave the file, and none is written in their place. */
+static int fusion_dropped(const ModProject *project, int a, int b)
+{
+    const ModProjectFusion *edit = fusion_edit(project, a, b);
+    return edit && edit->drop;
 }
 
 static int fusion_edited(const ModProject *project)
@@ -772,20 +827,21 @@ static int rule_stays(const JsonValue *rule, const ModProject *project)
     int a, b;
     if (Json_Member(rule, "remove")) return 1;
     if (!rule_pair(rule, project, &a, &b)) return 1;
+    if (fusion_dropped(project, a, b)) return 0;
     return !fusion_edit(project, a, b);
 }
 
 /* One rule the editor set, as the game reads it. */
-static void add_fusion_rule(JsonText *out, int *first, const ModProjectFusion *edit)
+static void add_fusion_rule(JsonText *out, int *first, const ModProjectFusion *edit, const ModProject *project)
 {
     int low = edit->a < edit->b ? edit->a : edit->b, high = edit->a < edit->b ? edit->b : edit->a;
     add_comma(out, first);
     JsonText_Add(out, "{\"with\": [");
-    JsonText_Number(out, low);
+    add_card_name(out, low, project);
     JsonText_Add(out, ", ");
-    JsonText_Number(out, high);
+    add_card_name(out, high, project);
     JsonText_Add(out, "], \"result\": ");
-    if (edit->result) JsonText_Number(out, edit->result);
+    if (edit->result) add_card_name(out, edit->result, project);
     else JsonText_Add(out, "null");
     JsonText_Add(out, "}");
 }
@@ -803,7 +859,9 @@ static int add_fusions(JsonText *out, int *first, const JsonValue *value, const 
     for (rule = Json_At(rules, 0); rule; rule = Json_Next(rule)) {
         if (rule_stays(rule, project) || !fusion_edited(project)) add_element(&text, &inner, rule);
     }
-    for (i = 0; i < project->fusion_count; i++) add_fusion_rule(&text, &inner, &project->fusions[i]);
+    for (i = 0; i < project->fusion_count; i++) {
+        if (!project->fusions[i].drop) add_fusion_rule(&text, &inner, &project->fusions[i], project);
+    }
     /* The results taken away, each as a remove the game reads (tables.c read_fusion).
      * A result the file already has a remove for is not written twice. */
     for (i = 0; i < project->fusion_removed_count; i++) {
@@ -816,7 +874,7 @@ static int add_fusions(JsonText *out, int *first, const JsonValue *value, const 
         if (card < 0) JsonText_Add(&text, "{\"remove\": \"all\"}");
         else {
             JsonText_Add(&text, "{\"remove\": ");
-            JsonText_Number(&text, card);
+            add_card_name(&text, card, project);
             JsonText_Add(&text, "}");
         }
     }
@@ -1488,6 +1546,21 @@ int ModProject_Merge(const char *old, const ModProject *project, JsonText *out, 
             if (!is_added_field(Json_Name(key) ? Json_Name(key) : "")) {
                 snprintf(message, sizeof message, "added card \"%s\" has an unknown field \"%s\"", edit->key,
                          Json_Name(key) ? Json_Name(key) : "");
+                fail(why, why_size, message);
+                goto done;
+            }
+        }
+    }
+    /* A fusion rule's cards: disc cards 1 to 722, or the mod's own (723 up). A number above 722
+     * the mod's own list has not is no card. */
+    for (i = 0; i < (project->fusions ? project->fusion_count : 0); i++) {
+        const ModProjectFusion *edit = &project->fusions[i];
+        const int named[3] = { edit->a, edit->b, edit->result };
+        int k;
+        for (k = 0; k < 3; k++) {
+            if (named[k] == 0) continue;
+            if (named[k] > 722 && !own_has(project, named[k])) {
+                snprintf(message, sizeof message, "fusion card %d is not 1 to 722 and no card of the mod's own", named[k]);
                 fail(why, why_size, message);
                 goto done;
             }

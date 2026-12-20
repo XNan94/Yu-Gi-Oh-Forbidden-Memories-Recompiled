@@ -39,7 +39,7 @@
 #define DUELIST_EDITS_MAX 256
 /* The arguments project_save takes from the script: folder, name, cards, drops, fusions, equips,
  * rituals, duelists, info, passwords. */
-#define SAVE_ARGS 10 /* and the members and the added cards, which may be left out */
+#define SAVE_ARGS 10 /* and the members, the added cards and the own cards, which may be left out */
 /* duelists.c's DUELIST_NAME_MAX: the bytes the game keeps of a name, its end included. */
 #define DUELIST_NAME_BYTES 32
 /* The ritual rules one Save writes: one per ritual card the editor changed. */
@@ -631,7 +631,36 @@ typedef struct SaveFusions {
     int count, room;
     int *removed; /* the results the screen took away, -1 for every rule */
     int removed_count, removed_room;
+    const ModProjectOwn *own; /* the mod's own cards, which a rule may name (collected before it) */
+    int own_count;
 } SaveFusions;
+
+/* The mod's own cards the script gave: {[id] = "mod-id:key:1"}, ids above the disc's cards. */
+#define OWN_EDITS_MAX 4096
+typedef struct SaveOwn {
+    ModProjectOwn *cards;
+    int count, room;
+} SaveOwn;
+
+/* The mod's own cards, as the editor numbers them: an id a whole number above CARD_COUNT, its text not empty.
+ * The texts stay Lua's: the table is an argument, and the Save ends before it does. */
+static int collect_own(lua_State *L)
+{
+    SaveOwn *own = lua_touserdata(L, 1);
+    if (!lua_istable(L, 2)) return luaL_error(L, "own is a table of the mod's own cards");
+    for (lua_pushnil(L); lua_next(L, 2); lua_pop(L, 1)) {
+        if (!lua_isinteger(L, -2) || lua_tointeger(L, -2) <= CARD_COUNT)
+            return luaL_error(L, "an own card's id is a whole number above %d: %s", CARD_COUNT,
+                              luaL_tolstring(L, -2, NULL));
+        if (lua_type(L, -1) != LUA_TSTRING || !*lua_tostring(L, -1))
+            return luaL_error(L, "own card %d's text is a text and not empty", (int)lua_tointeger(L, -2));
+        if (own->count == own->room) return luaL_error(L, "more than %d own cards", OWN_EDITS_MAX);
+        own->cards[own->count].id = (int)lua_tointeger(L, -2);
+        own->cards[own->count].text = lua_tostring(L, -1);
+        own->count++;
+    }
+    return 0;
+}
 
 /* One equip entry the script changed: its card, the place of its own entry in the file's list
  * (`own_at`, 0 for none), and the entry to write as JSON text ("{}" with `present` 0: no entry
@@ -800,10 +829,16 @@ static int collect_duelists(lua_State *L)
     return 0;
 }
 
-static int fusion_card(lua_State *L, int index, const char *what)
+static int fusion_card(lua_State *L, int index, const char *what, const SaveFusions *fusions)
 {
     lua_Integer id = lua_isinteger(L, index) ? lua_tointeger(L, index) : 0;
-    if (id < 1 || id > CARD_COUNT) return luaL_error(L, "%s is not a card: %s", what, luaL_tolstring(L, index, NULL));
+    int own = 0;
+    /* Above the disc's cards only one of the mod's own: the editor numbers them from CARD_COUNT + 1. */
+    for (int i = 0; fusions && id > CARD_COUNT && i < fusions->own_count; i++) {
+        if (fusions->own[i].id == id) own = 1;
+    }
+    if (id < 1 || (id > CARD_COUNT && !own))
+        return luaL_error(L, "%s is not a card: %s", what, luaL_tolstring(L, index, NULL));
     return (int)id;
 }
 
@@ -818,7 +853,7 @@ static int collect_fusions(lua_State *L)
         if (!lua_isnil(L, -1)) {
             /* Several removes: one per result the table no longer makes (project.lua). */
             if (fusions->removed_count == fusions->removed_room) return luaL_error(L, "too many fusion removes");
-            fusions->removed[fusions->removed_count++] = fusion_card(L, -1, "a fusion's remove");
+            fusions->removed[fusions->removed_count++] = fusion_card(L, -1, "a fusion's remove", fusions);
             lua_pop(L, 2);
             continue;
         }
@@ -828,11 +863,20 @@ static int collect_fusions(lua_State *L)
         lua_rawgeti(L, -1, 1);
         lua_rawgeti(L, -2, 2);
         if (fusions->count == fusions->room) return luaL_error(L, "too many fusions");
-        fusions->edits[fusions->count].a = fusion_card(L, -2, "a fusion's first card");
-        fusions->edits[fusions->count].b = fusion_card(L, -1, "a fusion's second card");
+        fusions->edits[fusions->count] = (ModProjectFusion){0};
+        fusions->edits[fusions->count].a = fusion_card(L, -2, "a fusion's first card", fusions);
+        fusions->edits[fusions->count].b = fusion_card(L, -1, "a fusion's second card", fusions);
         lua_pop(L, 3); /* the two cards and "with": the rule is what is left */
         lua_getfield(L, -1, "result");
-        fusions->edits[fusions->count].result = lua_isnil(L, -1) ? 0 : fusion_card(L, -1, "a fusion's result");
+        fusions->edits[fusions->count].result = lua_isnil(L, -1) ? 0 : fusion_card(L, -1, "a fusion's result", fusions);
+        lua_getfield(L, -2, "drop");
+        if (lua_toboolean(L, -1)) {
+            if (fusions->edits[fusions->count].result)
+                return luaL_error(L, "a fusion's drop has no result: %d",
+                                  fusions->edits[fusions->count].result);
+            fusions->edits[fusions->count].drop = 1;
+        }
+        lua_pop(L, 1);
         fusions->count++;
         lua_pop(L, 2);
     }
@@ -873,7 +917,7 @@ static int collect_equips(lua_State *L)
         lua_rawgeti(L, 2, i);
         if (!lua_istable(L, -1)) return luaL_error(L, "an equip entry is a table");
         lua_getfield(L, -1, "card");
-        entry->edit.card = fusion_card(L, -1, "an equip's card");
+        entry->edit.card = fusion_card(L, -1, "an equip's card", NULL);
         lua_pop(L, 1);
         /* The place of the editor's own entry in the file's list (the script's own: it alone
          * decides which entry is its own), 0 for none. */
@@ -973,7 +1017,7 @@ static int collect_rituals(lua_State *L)
         if (!lua_istable(L, -1)) return luaL_error(L, "a ritual rule is a table");
         if (rituals->count == rituals->room) return luaL_error(L, "too many rituals");
         lua_getfield(L, -1, "card");
-        rituals->edits[rituals->count].card = fusion_card(L, -1, "a ritual's card");
+        rituals->edits[rituals->count].card = fusion_card(L, -1, "a ritual's card", NULL);
         lua_pop(L, 1);
         /* Where the editor's own entry of the card was in the file, so it is not written again. */
         lua_getfield(L, -1, "own_at");
@@ -1318,12 +1362,14 @@ static int project_save(lua_State *L)
     static const char *password_keys[CARD_COUNT][PASSWORD_KEYS_MAX + 1];
     static ModProjectAdded added_edits[ADDED_EDITS_MAX];
     static JsonText added_texts[ADDED_EDITS_MAX + 1];
+    ModProjectOwn *own_cards = NULL; /* allocated once there are own cards, freed on every way out */
     SavePasswords passwords = {password_edits, password_keys, 0};
     SaveMembers members = {0};
     SaveAdded added_cards = {added_edits, added_texts, 0, ADDED_EDITS_MAX};
     SaveRequest request = {cards, fields, 0, CARD_COUNT};
     SavePools drops = {edits, bodies, pool_keys, 0, POOL_EDITS_MAX};
-    SaveFusions fusions = {fusion_edits, 0, FUSION_EDITS_MAX, fusion_removed, 0, FUSION_EDITS_MAX};
+    SaveFusions fusions = {fusion_edits, 0, FUSION_EDITS_MAX, fusion_removed, 0, FUSION_EDITS_MAX, NULL, 0};
+    SaveOwn own = {NULL, 0, OWN_EDITS_MAX};
     SaveEquips equips = {equip_entries, 0, EQUIP_EDITS_MAX, NULL, 0};
     SaveRituals rituals = {ritual_edits, ritual_bodies, 0, RITUAL_EDITS_MAX};
     SaveDuelists duelists_written = {duelist_edits, duelist_texts, 0, DUELIST_EDITS_MAX};
@@ -1340,10 +1386,10 @@ static int project_save(lua_State *L)
     /* The script's arguments, one by one: folder, name, cards, drops, fusions, equips, rituals,
      * duelists, the mod's own texts, the members, the added cards. A count off by one is how the
      * rituals were once cut, so it is refused outright. */
-    if (lua_gettop(L) < SAVE_ARGS || lua_gettop(L) > SAVE_ARGS + 2)
+    if (lua_gettop(L) < SAVE_ARGS || lua_gettop(L) > SAVE_ARGS + 3)
         return luaL_error(L, "save takes %d arguments (folder, name, cards, drops, fusions, equips, rituals, "
                           "duelists, info, passwords), not %d", SAVE_ARGS, lua_gettop(L));
-    lua_settop(L, SAVE_ARGS + 2);
+    lua_settop(L, SAVE_ARGS + 3);
     lua_pushcfunction(L, collect_cards);
     lua_pushlightuserdata(L, &request);
     lua_pushvalue(L, 3);
@@ -1353,6 +1399,18 @@ static int project_save(lua_State *L)
         lua_pushlightuserdata(L, &drops);
         lua_pushvalue(L, 4);
         status = lua_pcall(L, 2, 0, 0);
+    }
+    /* The mod's own cards come before the fusions, which may name them. */
+    /* Out of memory: no own cards, and a fusion naming one is refused by ModProject_Merge. */
+    if (status == LUA_OK && !lua_isnoneornil(L, 13) &&
+        (own_cards = malloc((size_t)OWN_EDITS_MAX * sizeof *own_cards)) != NULL) {
+        own.cards = own_cards;
+        lua_pushcfunction(L, collect_own);
+        lua_pushlightuserdata(L, &own);
+        lua_pushvalue(L, 13);
+        status = lua_pcall(L, 2, 0, 0);
+        fusions.own = own.cards;
+        fusions.own_count = own.count;
     }
     if (status == LUA_OK && !lua_isnil(L, 5)) {
         lua_pushcfunction(L, collect_fusions);
@@ -1428,6 +1486,8 @@ static int project_save(lua_State *L)
         project.duelist_count = duelists_written.count;
         project.added = added_cards.count ? added_edits : NULL;
         project.added_count = added_cards.count;
+        project.own = own.count ? own.cards : NULL;
+        project.own_count = own.count;
         there = fopen(path, "rb");
         if (there) fclose(there);
         if (there && !(old = read_whole(path))) snprintf(why, sizeof(why), "mod.json cannot be read");
@@ -1447,6 +1507,7 @@ static int project_save(lua_State *L)
     for (int i = 0; i <= rituals.count; i++) JsonText_Free(&ritual_bodies[i]);
     for (int i = 0; i <= duelists_written.count; i++) JsonText_Free(&duelist_texts[i]);
     for (int i = 0; i <= added_cards.count; i++) JsonText_Free(&added_texts[i]);
+    free(own_cards);
     JsonText_Free(&out);
     free(old);
     if (status != LUA_OK) return lua_error(L);

@@ -2036,6 +2036,283 @@ int main(int argc, char **argv)
     if (luaL_dostring(L, script) != LUA_OK) fail("the editor's Save of a fusion, opened again", lua_tostring(L, -1));
     lua_close(L);
 
+    /* --- fusions with the mod's own card --------------------------------------- */
+    /* A mod's own card is a "cards" entry with an "id": the editor numbers it from the disc's count up
+     * (723 here), and mod.json writes it as "test-mod:ding:1". A fusion of it goes through the Lua
+     * project, the C writer and the file, and comes back the same. */
+    write_file(path, "{\n"
+                     "    \"id\": \"test-mod\",\n"
+                     "    \"name\": \"Test\",\n"
+                     "    \"cards\": [\n"
+                     "        {\"copy\": 7, \"id\": \"ding\", \"name\": \"Ding\"}\n"
+                     "    ]\n"
+                     "}\n");
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+             "(assert(yfm.project.read('test-mod'))), pools) end\n"
+             "local own = yfm.cards.count + 1 -- the editor numbers the mod's own cards from the disc's up\n"
+             "local p = open()\n"
+             "p:set_fusion(own, 5, 9)\n"
+             "p:set_fusion(1, 2, own)\n"
+             "assert(p:save(yfm.project.save), 'the save writes')\n"
+             "local saved = yfm.project.read('test-mod').fusions\n"
+             "assert(#saved == 2, 'two rules: ' .. #saved)\n"
+             "assert(saved[1].with[1] == 5 and saved[1].with[2] == 'test-mod:ding:1' and saved[1].result == 9,\n"
+             "       'the own card as a material: ' .. tostring(saved[1].with[2]))\n"
+             "assert(saved[2].with[1] == 1 and saved[2].with[2] == 2 and saved[2].result == 'test-mod:ding:1',\n"
+             "       'the own card as a result: ' .. tostring(saved[2].result))\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK) fail("a fusion with the mod's own card", lua_tostring(L, -1));
+    lua_close(L);
+
+    /* Opened again, the rules are the file's, and a Save with nothing changed leaves the file as it was. */
+    {
+        char *before = whole(path), *after;
+        snprintf(script, sizeof script,
+                 "local folder = '%s'" "\n"
+                 "local Project = dofile(folder .. 'project.lua')" "\n"
+                 "local Names = dofile(folder .. 'names.lua')" "\n"
+                 "local Pools = dofile(folder .. 'pools.lua')" "\n"
+                 "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+                 "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+                 "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+                 "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+                 "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+                 "(assert(yfm.project.read('test-mod'))), pools) end\n"
+                 "local q = open()\n"
+                 "assert(#q:fusion_edits() == 0, 'the saved rules are the file\\'s')\n"
+                 "assert(q:save(yfm.project.save), 'a save with nothing changed writes')\n",
+                 argv[1]);
+        L = luaL_newstate();
+        {
+            static const luaL_Reg libraries[] = {
+                {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+                {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+            };
+            for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+                luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+                lua_pop(L, 1);
+            }
+        }
+        lua_getglobal(L, "yfm");
+        if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+        lua_pop(L, 1);
+        EditorData_Install(L);
+        if (luaL_dostring(L, script) != LUA_OK) fail("a fusion with the mod's own card, opened again", lua_tostring(L, -1));
+        lua_close(L);
+        after = whole(path);
+        if (!before || !after || strcmp(before, after) != 0) fail("a fusion with the mod's own card", "the file changed with nothing changed");
+        free(before);
+        free(after);
+    }
+
+    /* A rule of the own card set to another result: the file has it once. */
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+             "(assert(yfm.project.read('test-mod'))), pools) end\n"
+             "local own = yfm.cards.count + 1\n"
+             "local p = open()\n"
+             "p:set_fusion(5, own, 12)\n"
+             "assert(p:save(yfm.project.save), 'the save writes')\n"
+             "local count = 0\n"
+             "for _, rule in ipairs(yfm.project.read('test-mod').fusions) do\n"
+             "    if rule.with and rule.with[1] == 5 and rule.with[2] == 'test-mod:ding:1' then count = count + 1 end\n"
+             "end\n"
+             "assert(count == 1, 'the rule is in the file once: ' .. count)\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK) fail("a fusion with the mod's own card, changed", lua_tostring(L, -1));
+    lua_close(L);
+
+    /* A new card made in the same Save, used as a material: the second own card, written as its text. */
+    snprintf(script, sizeof script,
+             "local folder = '%s'" "\n"
+             "local Project = dofile(folder .. 'project.lua')" "\n"
+             "local Names = dofile(folder .. 'names.lua')" "\n"
+             "local Pools = dofile(folder .. 'pools.lua')" "\n"
+             "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+             "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+             "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+             "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+             "(assert(yfm.project.read('test-mod'))), pools) end\n"
+             "local own = yfm.cards.count + 1\n"
+             "Project.Added = dofile(folder .. 'added_cards.lua')\n"
+             "local p = open()\n"
+             "local dong = p:new_card(1, 'Dong')\n"
+             "assert(dong, 'a new card is made')\n"
+             "p:set_fusion(6, own + 1, 7)\n"
+             "assert(p:save(yfm.project.save), 'the save writes')\n"
+             "local found = false\n"
+             "for _, rule in ipairs(yfm.project.read('test-mod').fusions) do\n"
+             "    if rule.with and rule.with[1] == 6 and rule.with[2] == 'test-mod:dong:1' then found = true end\n"
+             "end\n"
+             "assert(found, 'the new card is a material')\n",
+             argv[1]);
+    L = luaL_newstate();
+    {
+        static const luaL_Reg libraries[] = {
+            {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+            {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+        };
+        for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+            luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_getglobal(L, "yfm");
+    if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+    lua_pop(L, 1);
+    EditorData_Install(L);
+    if (luaL_dostring(L, script) != LUA_OK) fail("a fusion with a new own card", lua_tostring(L, -1));
+    lua_close(L);
+
+    /* --- fusions with the mod's own card: taking one out ---------------------- */
+    /* Each of these is one Save, from a file that has the own card and a rule of it, then the file read.
+     * The screen's "Take out" is set_fusion(a, b, nil) (editor/fusions.lua). */
+    {
+        static const struct {
+            const char *what, *manifest, *body, *check;
+        } cases[] = {
+            { "a rule with the own card taken away",
+              "{\n    \"id\": \"test-mod\",\n    \"cards\": [{\"copy\": 7, \"id\": \"ding\"}],\n"
+              "    \"fusions\": [{\"with\": [\"test-mod:ding:1\", 5], \"result\": 9}]\n}\n",
+              "p:set_fusion(own, 5, 'disc')\n",
+              "local left = false\n"
+              "for _, rule in ipairs(assert(yfm.project.read('test-mod')).fusions or {}) do\n"
+              "    if rule.with and rule.result == 9 and (rule.with[1] == 'test-mod:ding:1' or rule.with[2] == 'test-mod:ding:1')\n"
+              "       and (rule.with[1] == 5 or rule.with[2] == 5) then left = true end\n"
+              "end\n"
+              "assert(not left, 'no rule of the file makes 9 of them any more')\n" },
+            { "a rule taken away and its card removed",
+              "{\n    \"id\": \"test-mod\",\n    \"cards\": [{\"copy\": 7, \"id\": \"ding\"}],\n"
+              "    \"fusions\": [{\"with\": [\"test-mod:ding:1\", 5], \"result\": 9}]\n}\n",
+              "p:set_fusion(own, 5, 'disc')\n"
+              "local card = nil\n"
+              "for _, each in ipairs(p:added_cards()) do if each.key == 'ding' then card = each end end\n"
+              "assert(card and p:remove_added(card), 'the own card is removed')\n",
+              "local text = assert(yfm.project.read('test-mod'))\n"
+              "assert(not text.cards or #text.cards == 0 or text.cards[1].id ~= 'ding', '\"ding\" is no card any more')\n"
+              "local left = false\n"
+              "for _, rule in ipairs(text.fusions or {}) do\n"
+              "    if rule.with and (rule.with[1] == 'test-mod:ding:1' or rule.with[2] == 'test-mod:ding:1') then left = true end\n"
+              "    if rule.remove == 'test-mod:ding:1' then left = true end\n"
+              "end\n"
+              "assert(not left, '\"ding\" is nowhere in the file')\n" },
+            { "a rule with the own card as its result taken away",
+              "{\n    \"id\": \"test-mod\",\n    \"cards\": [{\"copy\": 7, \"id\": \"ding\"}],\n"
+              "    \"fusions\": [{\"with\": [1, 5], \"result\": \"test-mod:ding:1\"}]\n}\n",
+              "p:set_fusion(1, 5, 'disc')\n",
+              "local left = false\n"
+              "for _, rule in ipairs(assert(yfm.project.read('test-mod')).fusions or {}) do\n"
+              "    if rule.with and rule.with[1] == 1 and rule.with[2] == 5 and rule.result == 'test-mod:ding:1' then left = true end\n"
+              "end\n"
+              "assert(not left, 'the rule of [1, 5] making the own card is gone')\n" },
+            { "a rule with the own card forbidden",
+              "{\n    \"id\": \"test-mod\",\n    \"cards\": [{\"copy\": 7, \"id\": \"ding\"}],\n"
+              "    \"fusions\": [{\"with\": [\"test-mod:ding:1\", 5], \"result\": 9}]\n}\n",
+              "p:set_fusion(own, 5, nil)\n",
+              "local n = 0\n"
+              "for _, rule in ipairs(assert(yfm.project.read('test-mod')).fusions or {}) do\n"
+              "    if rule.with then n = n + 1 end\n"
+              "end\n"
+              "assert(n == 1, 'one rule with a pair: ' .. n)\n" }
+        };
+        for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++) {
+            char *before;
+            write_file(path, cases[c].manifest);
+            before = whole(path);
+            snprintf(script, sizeof script,
+                     "local folder = '%s'" "\n"
+                     "local Project = dofile(folder .. 'project.lua')" "\n"
+                     "local Names = dofile(folder .. 'names.lua')" "\n"
+                     "local Pools = dofile(folder .. 'pools.lua')" "\n"
+                     "Project.Added = dofile(folder .. 'added_cards.lua')" "\n"
+                     "local pools = {count = 2, names = {[1] = \"Simon Muran\", [2] = \"Teana\"},\n"
+                     "               apply = Pools.apply, edit_for = Pools.edit_for, same = Pools.same, scaled = Pools.scaled,\n"
+                     "               disc = function(opponent, pool) return yfm.pools.disc(opponent, pool) end}\n"
+                     "local function open() return Project.new(yfm.cards, Names, 'test-mod', 'Test', "
+                     "(assert(yfm.project.read('test-mod'))), pools) end\n"
+                     "local own = yfm.cards.count + 1\n"
+                     "local p = open()\n"
+                     "%s"
+                     "assert(p:save(yfm.project.save), 'the save writes')\n"
+                     "%s",
+                     argv[1], cases[c].body, cases[c].check);
+            L = luaL_newstate();
+            {
+                static const luaL_Reg libraries[] = {
+                    {LUA_GNAME, luaopen_base},          {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+                    {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+                };
+                for (size_t i = 0; i < sizeof libraries / sizeof libraries[0]; i++) {
+                    luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+                    lua_pop(L, 1);
+                }
+            }
+            lua_getglobal(L, "yfm");
+            if (!lua_istable(L, -1)) { lua_newtable(L); lua_setglobal(L, "yfm"); }
+            lua_pop(L, 1);
+            EditorData_Install(L);
+            if (luaL_dostring(L, script) != LUA_OK) fail(cases[c].what, lua_tostring(L, -1));
+            lua_close(L);
+            free(before);
+        }
+        /* The forbidden pair's text, as the file's other checks of a text do: exactly once. */
+        {
+            const char *wanted = "{\"with\": [5, \"test-mod:ding:1\"], \"result\": null}";
+            char *text = whole(path), *at;
+            int count = 0;
+            for (at = text; text && (at = strstr(at, wanted)) != NULL; at++) count++;
+            if (!text || count != 1) fail("a rule with the own card forbidden", text ? text : "the file cannot be read");
+            free(text);
+        }
+    }
+
     /* --- decks: the editor's decks through the real writer --------------------- */
     snprintf(script, sizeof script,
              "local folder = '%s'" "\n"
