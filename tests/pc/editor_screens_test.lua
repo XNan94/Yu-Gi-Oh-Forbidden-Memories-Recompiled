@@ -2297,6 +2297,18 @@ local function picture_tests()
         assert(#dropped == 0, "and neither dropped: " .. table.concat(dropped_paths(), ", "))
     end)
 
+    check("40u3. a picture that gets the name of a dropped one is read anew", function()
+        start()
+        create_mod("Pics")
+        press("001  Card 1")
+        open_picture()
+        press_choose(false)
+        order = {}
+        event({type = "picture", card = 1, path = "images/one.png"})
+        assert(order[1] == "none" and order[2] == "folder" and folders[#folders] == "pics",
+               "what was kept to draw is let go, and the folder said again: " .. table.concat(order, " "))
+    end)
+
     check("40v. chosen, saved, Back: nothing dropped", function()
         start()
         create_mod("Pics")

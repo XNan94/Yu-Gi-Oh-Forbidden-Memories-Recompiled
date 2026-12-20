@@ -61,6 +61,9 @@ return function(app)
         asked = {}
         if e.path then
             app.copies[#app.copies + 1] = {path = e.path} -- in the mod's folder already: main.lua settle_copies
+            -- The name may be one a dropped picture had: what was kept of it to draw is let go.
+            ui.folder()
+            ui.folder(app.project.folder)
             if part then app.project:set_art(e.card, part, e.path) end
             app.message = ""
         elseif e.why then app.message = e.why end
