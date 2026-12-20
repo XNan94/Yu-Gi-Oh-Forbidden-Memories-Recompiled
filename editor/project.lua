@@ -110,7 +110,7 @@ local INFO = {"author", "version", "description"} -- a mod's own texts, beside i
 
 function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is the folder's, or mod.json's "id"
     local self = setmetatable({game = game, names = names, folder = folder, name = name, file_name = name, touched = {}, written = {}, entries = {},
-                               changed = {}, disc_cards = {}, by_name = nil, is_new = manifest == nil,
+                               changed = {}, disc_cards = {}, by_name = nil, is_new = manifest == nil, manifest = manifest,
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
                                pool_states = {}, pool_reach = {}, fixed_states = {},
                                fusion_file = {}, fusion_screen = {}, fusion_written = {}, fusion_unread = {},
@@ -178,6 +178,21 @@ function Project:number_of(value)
         for i = self.game.count, 1, -1 do self.by_name[letters(self:disc(i).name)] = i end
     end
     return self.by_name[letters(value)]
+end
+
+-- A card a pool or a fixed deck names: a number as it is, a text the mod's own cards know as its id (added_cards), else
+-- what number_of makes of it.
+function Project:pool_card(value)
+    if math.type(value) == "integer" then return value end
+    local item = self.added_rules and self.added_rules.by_text(self.added, value, self:mod_id())
+    return item and item.id or self:number_of(value)
+end
+
+-- Whether a card of a pool is one the game knows: a disc card, or one the mod adds.
+function Project:pool_has(card)
+    if math.type(card) ~= "integer" then return false end
+    if card >= 1 and card <= self.game.count then return true end
+    return self.added_rules ~= nil and self.added_rules.by_id(self.added, card) ~= nil
 end
 
 -- Whether `table_[name]` was a JSON null in the file: it reaches Lua as false, as JSON false does, and the file's
@@ -931,7 +946,7 @@ function Project:fixed_copies(entry)
     for _, member in ipairs(members) do
         local card, copies = member[1], member[2]
         if card ~= "fixed" and card ~= "replace" and math.type(copies) == "integer" and copies >= 0 and copies <= 40 then
-            out[#out + 1] = {math.type(card) == "integer" and card or self:number_of(card) or card, copies}
+            out[#out + 1] = {self:pool_card(card) or card, copies}
         end
     end
     return out
@@ -1176,6 +1191,51 @@ end
 -- The disc's cards a search finds.
 function Project:search(wanted)
     return self:ranked(self.game.count, function(id) return self:disc(id).name end, wanted)
+end
+
+-- A card's name: the disc's, or one the mod adds, or "?" for an id neither has.
+function Project:card_name(id)
+    if math.type(id) == "integer" then
+        if id >= 1 and id <= self.game.count then return self:disc(id).name end
+        local item = self.added_rules and self.added_rules.by_id(self.added, id)
+        if item then return self.added_rules.card(item).name end
+    end
+    return "?"
+end
+
+-- How many of the mod's own cards are copies of disc card `id` and may be won or dealt in a pool's place: those that
+-- drop (pow, bcd, tec) or are dealt ("deck"). None for an id that is no disc card.
+function Project:pool_sharers(id, pool)
+    if math.type(id) ~= "integer" or id < 1 or id > self.game.count then return 0 end
+    local out = 0
+    for _, item in ipairs(self:added_cards()) do
+        if not item.locked and item.base == id then
+            local card = self.added_rules.card(item)
+            if pool == "deck" and card.opponents or pool ~= "deck" and card.drops then out = out + 1 end
+        end
+    end
+    return out
+end
+
+-- The cards a search finds: the mod's own first, by id, then the disc's (search). An empty search is every own card,
+-- and a number finds no own card, as ranked has it.
+function Project:pool_search(wanted)
+    local out, text = {}, wanted:lower()
+    local groups = {{}, {}, {}, {}}
+    if not text:match("^0*(%d+)$") then
+        for _, item in ipairs(self:added_cards()) do
+            if item.id then
+                local near = text == "" and 1 or rank(self.added_rules.card(item).name:lower(), text)
+                if near then groups[near][#groups[near] + 1] = item.id end
+            end
+        end
+    end
+    for _, group in ipairs(groups) do
+        table.sort(group)
+        for _, id in ipairs(group) do out[#out + 1] = id end
+    end
+    for _, id in ipairs(self:search(wanted)) do out[#out + 1] = id end
+    return out
 end
 
 -- --- fusions --------------------------------------------------------------
@@ -3960,7 +4020,7 @@ function Project:read_pool(body)
     for _, member in ipairs(members) do
         local card, weight = member[1], member[2]
         if card ~= "replace" and card ~= "fixed" and math.type(weight) == "integer" and weight >= 0 then
-            local id = math.type(card) == "integer" and card or self:number_of(card)
+            local id = self:pool_card(card)
             if id or is_text(card) then edit[id or card] = capped(weight) end
         end
     end
@@ -4110,7 +4170,7 @@ function Project:fixed_deck(entry)
     local out = {}
     for _, each in ipairs(self:fixed_copies(entry)) do
         local card, copies = each[1], each[2]
-        if copies > 0 and math.type(card) == "integer" and card >= 1 and card <= self.game.count then
+        if copies > 0 and self:pool_has(card) then
             out[card] = (out[card] or 0) + copies
         end
     end
@@ -4313,10 +4373,89 @@ function Project:set_added(item, field, value)
     return self.added_rules.set(item, field, value)
 end
 
--- An added card taken out: true when it was.
+-- An added card taken out: true when it was. A card the pools or the manifest still name is not.
 function Project:remove_added(item)
     if not self.added_rules then return false end
+    local uses = self:card_uses(item)
+    if #uses > 0 then
+        local more = ""
+        if #uses > 1 then
+            local n = #uses - 1
+            more = n == 1 and " and 1 more place" or string.format(" and %d more places", n)
+        end
+        return false, "It is in " .. uses[1] .. more .. ": take it out there first"
+    end
     return self.added_rules.remove(self.added, item)
+end
+
+-- Where a card of the mod's is used: the pools and fixed decks that have it, then the mod's own entries ("cards") that
+-- name it, then the manifest's other members in which its text stands as a key or a value, at any depth: "mod.json's
+-- \"fusions\"". The sections the screen edits are walked as it has them now, not as the file was opened.
+function Project:card_uses(item)
+    local text, out = self.added_rules.text(item, self:mod_id()), {}
+    local short = text:match("^(.*):1$")
+    local POOL_TITLES = {pow = "S/A-POW", bcd = "B/C/D", tec = "S/A-TEC", deck = "deck"}
+    for _, opponent in ipairs(self:opponent_list()) do
+        for _, pool in ipairs({"pow", "bcd", "tec", "deck"}) do
+            if self:pool(opponent, pool)[item.id] then
+                out[#out + 1] = string.format("the %s of %s", POOL_TITLES[pool], self:opponent_name(opponent))
+            end
+        end
+    end
+    local manifest = self.manifest
+    -- Whether a key or a value names the card. Only a "copy" may leave the ":1" off (cards.c).
+    local function names(value, copy)
+        if value == text then return true end
+        return copy and short ~= nil and value == short
+    end
+    -- Whether a table has it, at any depth, each table once.
+    local function walk(value, seen, copy_ok)
+        if type(value) ~= "table" then return false end
+        if seen[value] then return false end
+        seen[value] = true
+        for key, each in pairs(value) do
+            if names(key) then return true end
+            if type(each) == "table" then
+                if walk(each, seen, copy_ok) then return true end
+            elseif names(each, copy_ok and key == "copy") then return true end
+        end
+        return false
+    end
+    -- The entries that may name it: the file's "replace" ones, and those of the added cards still there but this one.
+    -- A removed card's is not looked in: the manifest is the file as it was opened.
+    local entries = {}
+    for _, member in ipairs(self:members_in_order(manifest)) do
+        if member[1] == "cards" then
+            for _, entry in ipairs(type(member[2]) == "table" and member[2] or {}) do
+                if is_object(entry) and entry.copy == nil then
+                    local base = self:number_of(entry.replace)
+                    local name = base and self:card_name(base) or "another entry of \"cards\""
+                    entries[#entries + 1] = {entry = entry, name = name ~= "?" and "the mod's change of " .. name or
+                        "another entry of \"cards\""}
+                end
+            end
+        end
+    end
+    for _, other in ipairs(self:added_cards()) do
+        if other ~= item and other.entry then
+            entries[#entries + 1] = {entry = other.entry, name = self.added_rules.card(other).name}
+        end
+    end
+    for _, each in ipairs(entries) do
+        if walk(each.entry, {}, true) then out[#out + 1] = "the card " .. each.name end
+    end
+    local members = {}
+    for _, name in ipairs(Project.MEMBERS) do members[name] = true end
+    for _, name in ipairs(Project.MEMBERS) do
+        if walk(self:member(name), {}, false) then out[#out + 1] = string.format("mod.json's \"%s\"", name) end
+    end
+    for _, member in ipairs(self:members_in_order(manifest)) do
+        local name, value = member[1], member[2]
+        if name ~= "cards" and name ~= "drops" and name ~= "decks" and not members[name] then
+            if walk(value, {}, false) then out[#out + 1] = string.format("mod.json's \"%s\"", tostring(name)) end
+        end
+    end
+    return out
 end
 
 -- Whether an added card was touched since the mod was opened or saved.
@@ -4329,6 +4468,27 @@ end
 -- or saved: true, or nil and why.
 function Project:save(write)
     local cards, drops = {}, self:pool_edits()
+    -- What drops are written as: the mod's own cards by text, as mod.json has them. An own id whose card is gone is left
+    -- out, and the edits kept inside (pools_saved) keep the integers.
+    local function named_cards(self, edits)
+        local out = {}
+        for at, edit in ipairs(edits) do
+            local copy = {}
+            for key, value in pairs(edit) do copy[key] = value end
+            copy.body = {}
+            for card, weight in pairs(edit.body) do
+                if math.type(card) == "integer" and card > self.game.count then
+                    local item = self.added_rules and self.added_rules.by_id(self.added, card)
+                    if item then copy.body[self.added_rules.text(item, self:mod_id())] = weight end
+                else
+                    copy.body[card] = weight
+                end
+            end
+            out[at] = copy
+        end
+        return out
+    end
+    local written_drops = named_cards(self, drops)
     for id in pairs(self.touched) do cards[id] = self:fields(id) end
     local fusions = self:fusion_edits()
     local edits, why_equips = self:equip_edits()
@@ -4344,7 +4504,7 @@ function Project:save(write)
     local passwords = self:password_edits()
     local added = self.added_rules and self.added_rules.edits(self.added) or nil
     if added and #added == 0 then added = nil end
-    local ok, why = write(self.folder, (self.is_new or about.name) and self.name or nil, cards, drops, fusions, equips, rituals,
+    local ok, why = write(self.folder, (self.is_new or about.name) and self.name or nil, cards, written_drops, fusions, equips, rituals,
                         self:duelist_value(), next(about) ~= nil and about or nil, passwords,
                         next(self.member_edits) ~= nil and self.member_edits or nil, added)
     if not ok then return nil, why end

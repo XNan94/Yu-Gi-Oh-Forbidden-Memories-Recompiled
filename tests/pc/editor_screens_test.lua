@@ -2823,8 +2823,268 @@ local function added_tests()
     end)
 end
 
+-- The mod's own cards in an opponent's drops and deck (editor/drops.lua, editor/project.lua): their rows, the
+-- file's names for them, and what shares them.
+local function naming_tests()
+    -- A mod (id "mod") with one own card, a copy of Kuriboh (7), opened.
+    local function open_own(extra)
+        local entry = {copy = 7, id = "ding", name = "Ding"}
+        for key, value in pairs(extra or {}) do entry[key] = value end
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {entry}}}})
+        press("Old")
+    end
+    local function clear()
+        key("end")
+        for _ = 1, 40 do key("backspace") end
+    end
+    -- The drops edit of Simon Muran's S/A-POW that the nth Save wrote.
+    local function saved_body(at)
+        local s = saved[at or #saved]
+        return s and s.drops[1] and s.drops[1].pow
+    end
+
+    check("52a. Add a card lists the own card first, finds it by its name, and not by 723", function()
+        open_own()
+        press("Drops")
+        press("Add a card")
+        local ding, disc = has("+  Ding"), has("001  Card 1")
+        assert(ding, "the own card is listed with nothing typed")
+        assert(disc and ding.middle < disc.middle, "and above the disc's cards")
+        press("A name or number")
+        type("din")
+        assert(has("+  Ding"), "part of its name finds it")
+        clear()
+        type("723")
+        assert(not has("+  Ding"), "its number does not find it")
+    end)
+
+    check("52b. an own card's weight is saved under its file name, and a second Save writes nothing", function()
+        open_own()
+        press("Drops")
+        press("Add a card")
+        press("+  Ding")
+        type("40")
+        key("enter")
+        assert(has_part("40  2.0%"), "the pool shows it with its chance")
+        press("Save")
+        local body = saved_body()
+        assert(body and body["mod:ding:1"] == 40, "written as mod:ding:1: " .. tostring(body and body["mod:ding:1"]))
+        for card in pairs(body) do
+            assert(math.type(card) ~= "integer" or card <= 722, "no disc number above 722: " .. tostring(card))
+        end
+        press("Save")
+        assert(#saved == 1, "a second Save with nothing changed writes nothing")
+    end)
+
+    check("52f. an entry of count 2 is never offered by Add a card", function()
+        open_own({count = 2})
+        press("Drops")
+        press("Add a card")
+        assert(not has("+  Ding"), "not with nothing typed")
+        press("A name or number")
+        type("din")
+        assert(not has("+  Ding"), "nor by its name")
+    end)
+
+    check("52c. a drops entry naming mod:ding:1 opens with it in the pool, and the rest stay unknown", function()
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}},
+                                   drops = {["Simon Muran"] = {pow = {["mod:ding:1"] = 500, ["mod:ding"] = 100,
+                                                                   ["other:card:1"] = 100, ["mod:ding:2"] = 100,
+                                                                   ["1"] = 100}}}}}})
+        press("Old")
+        press("Drops")
+        assert(has("+  Ding"), "the own card is in the pool")
+        assert(has_part("500  24.4%"), "its weight's chance is shown: " .. tostring(after("+  Ding")))
+        assert(not has_part("unknown"), "not as an unknown card")
+        press("001  Card 1")
+        press("100") -- the weight field's text: a row chosen is not the field entered
+        clear()
+        type("300")
+        key("enter")
+        press("Save")
+        local body = saved_body()
+        for _, name in ipairs({"mod:ding", "other:card:1", "mod:ding:2"}) do
+            assert(body and body[name] ~= nil, "still written: " .. name)
+        end
+    end)
+
+    check("52d. Take it out is refused while a pool names it, and goes after it is taken out of the pool", function()
+        open_own()
+        press("Drops")
+        press("Add a card")
+        press("+  Ding")
+        type("40")
+        key("enter")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(starts("It is in the S/A-POW of"), "the message: " .. tostring(texts[#texts] and texts[#texts].text))
+        press("Drops")
+        press("+  Ding")
+        press("Take out")
+        assert(not has("+  Ding"), "gone from the pool")
+        press("Save")
+        local body = saved_body()
+        assert(body == nil or body["mod:ding:1"] == nil, "and not written")
+    end)
+
+    check("52e. shared by 2 is on the base's row of the drops, not of the decks unless Opponents is yes", function()
+        -- The own card copies card 1, which Simon Muran's S/A-POW and deck both hold.
+        open_own({copy = 1})
+        press("Drops")
+        assert(has("001  Card 1"), "the base's row is in the drops")
+        assert(has_part(", shared by 2"), "and says it")
+        press("Decks")
+        assert(has("001  Card 1"), "the deck has the base")
+        assert(not has_part(", shared by 2"), "not shared there while it has no opponents")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Opponents: no")
+        assert(has("Opponents: yes"), "turned over")
+        press("Decks")
+        assert(has_part(", shared by 2"), "now a deck names it too")
+        press("Cards")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Can be won: yes")
+        assert(has("Can be won: no"), "Can be won turned off")
+        press("Drops")
+        assert(not has_part(", shared by 2"), "and with Can be won no, nothing shares it")
+        assert(has("001  Card 1"), "the base's row is still there")
+    end)
+
+    check("52g. a deck of 13 disc cards and the own card is taken, with no warning about 14 cards", function()
+        open_own({opponents = true})
+        press("Decks")
+        press("Teana")
+        assert(has("The game keeps the old deck under 14 cards."), "10 cards: the warning")
+        give(20, 100)
+        give(21, 100)
+        give(22, 100)
+        assert(has("The game keeps the old deck under 14 cards."), "13: still")
+        press("Add a card")
+        press("+  Ding")
+        type("100")
+        key("enter")
+        assert(not has("The game keeps the old deck under 14 cards."), "with the own card, 14: no warning")
+        assert(has("+  Ding"), "and the own card is in the deck's list")
+    end)
+
+    check("52h. the Drops tab's own-card row fits at 640x480, 1280x720 and 1600x720 with touch 90", function()
+        -- The longest name a card can have (the name field's 40), a base row marked changed with its weight, its
+        -- chance and ", shared by 3" (two other own cards copy the same base).
+        local long = string.rep("W", 40)
+        for _, size in ipairs({{640, 480, 1, 90}, {1280, 720, 1, 90}, {1600, 720, 2, 90}}) do
+            local width, height, unit, touch = size[1], size[2], size[3], size[4]
+            local where = width .. "x" .. height .. ", touch " .. touch .. ": "
+            ui.unit, ui.touch = 1, 0
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {id = "mod", name = "Old",
+                                       cards = {{copy = 7, id = "ding", name = long}, {copy = 7, id = "b", name = "B"},
+                                                {copy = 7, id = "c", name = "C"}},
+                                       drops = {["Simon Muran"] = {pow = {["mod:ding:1"] = 500, ["7"] = 300}}}}}})
+            press("Old")
+            press("Drops")
+            press("+  " .. long)
+            press("500") -- the weight field's text
+            clear()
+            type("600")
+            key("enter")
+            press("007  Kuriboh")
+            press("300")
+            clear()
+            type("400")
+            key("enter")
+            assert(has_part("shared by 4"), "the base's row says it: it and three copies")
+            assert(has_part("changed"), "and that it is changed")
+            local ok, why = pcall(function()
+                texts, fills = {}, {}
+                ui.unit, ui.touch = unit, touch
+                draw(width, height)
+                for _, t in ipairs(texts) do
+                    local room = width - t.x
+                    for _, f in ipairs(fills) do
+                        if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
+                            room = f.x + f.w - t.x
+                        end
+                    end
+                    assert(t.x >= 0, where .. "a text starts left of the window")
+                    assert(ui.text_width(t.text) <= room + 1,
+                           where .. '"' .. t.text .. '" is wider than its room: ' .. ui.text_width(t.text) .. " past " .. room)
+                end
+            end)
+            ui.unit, ui.touch = 1, 0
+            if not ok then error(why, 0) end
+        end
+    end)
+
+    -- A mod with "ding" (a copy of 7) and other entries around it, opened on the Cards tab with "ding" shown.
+    local function open_used(manifest)
+        local old = {id = "mod", name = "Old", cards = {{copy = 7, id = "ding", name = "Ding"}}}
+        for key, value in pairs(manifest or {}) do old[key] = value end
+        start({mods = {{name = "Old", folder = "old"}}, manifests = {old = old}})
+        press("Old")
+        press("+  Ding")
+        press("Frame, text, drops")
+    end
+
+    check("52i. Take it out is refused with the place, and the card stays, while another card or section names it", function()
+        -- (1) another entry is its variant
+        open_used({cards = {{copy = 7, id = "ding", name = "Ding"},
+                            {copy = "mod:ding", id = "shiny", name = "Shiny", variant_permille = 500}}})
+        press("Take it out")
+        assert(starts("It is in the card Shiny"), "the variant's name: " .. tostring(starts("It is")))
+        assert(has("+  Ding"), "and the card is still listed")
+        -- (2) a section the editor only keeps names it
+        open_used({fusions = {{with = {"mod:ding:1", 5}, result = 9}}})
+        press("Take it out")
+        assert(has_part("fusions"), "the fusions are named: " .. tostring(starts("It is")))
+        assert(has("+  Ding"), "and the card is still listed")
+        -- (3) a fixed deck names it
+        local fixed = {fixed = true}
+        for i = 1, 39 do fixed[i] = 1 end
+        fixed["mod:ding:1"] = 1
+        open_used({decks = {["Simon Muran"] = fixed}})
+        press("Take it out")
+        assert(starts("It is in the deck of Simon Muran"), "the fixed deck: " .. tostring(starts("It is")))
+        assert(has("+  Ding"), "and the card is still listed")
+        -- Allowed: no one names this one, while another own card is named
+        open_used({cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 7, id = "other", name = "Other"}},
+                   fusions = {{with = {"mod:other:1", 5}, result = 9}}})
+        press("Take it out")
+        assert(not has("+  Ding"), "a card no one names goes")
+        -- Allowed: only mod:ding-2:1 is named, not mod:ding:1
+        open_used({cards = {{copy = 7, id = "ding", name = "Ding"}, {copy = 7, id = "ding-2", name = "Other"}},
+                   fusions = {{with = {"mod:ding-2:1", 5}, result = 9}}})
+        press("Take it out")
+        assert(not has("+  Ding"), "another key that begins alike is not it")
+    end)
+
+    check("52j. once its variant is taken out and saved, the card can be taken out", function()
+        open_used({cards = {{copy = 7, id = "ding", name = "Ding"},
+                            {copy = "mod:ding", id = "shiny", name = "Shiny", variant_permille = 500}}})
+        press("Take it out")
+        assert(starts("It is in the card Shiny"), "refused first: " .. tostring(starts("It is")))
+        press("+  Shiny")
+        press("Take it out")
+        press("Save")
+        press("+  Ding")
+        press("Frame, text, drops")
+        press("Take it out")
+        assert(not has("+  Ding"), "now it goes")
+        press("Save")
+        local s = saved[#saved]
+        assert(s.added and s.added[1] and s.added[1].removed == true, "saved as removed")
+    end)
+end
+
 picture_tests()
 added_tests()
+naming_tests()
 
 check("41. a trap that destroys an attacker has the highest ATK it stops", function()
     local names = dofile(folder .. "names.lua")
