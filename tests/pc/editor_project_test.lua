@@ -1305,6 +1305,16 @@ local function search_tests()
     -- Every occurrence counts: the first is inside a word, a later one begins a word.
     assert(near(numbers, "Bewitch Witch", "witch") == 2, "a later occurrence begins a word")
     local whole = {"Fortress Whale's Oath", "Old Fortress Whale", "Fortress Whale"}
+    -- A number as the lists write it ("004  Baby Dragon") finds its card too, and a name that begins with a 0 is still found.
+    do
+        local shown = {"Alpha", "Beta", "Gamma", "Delta", "Echo", "Fox", "Golf", "Hotel", "India", "007 Agent"}
+        local function first(wanted) return project(nil):ranked(10, function(i) return shown[i] end, wanted)[1] end
+        assert(first("4") == 4 and first("004") == 4 and first("04") == 4, "4, 004 and 04 are card 4")
+        assert(first("010") == 10 and first("10") == 10, "a 0 at the end counts")
+        assert(first("007") == 7, "card 7 first")
+        assert(project(nil):ranked(10, function(i) return shown[i] end, "007")[2] == 10, "then the name that begins so")
+        assert(first("0") == 10 and first("000") == nil, "no card is 0")
+    end
     local found = numbers:ranked(3, function(i) return whole[i] end, "Fortress Whale")
     assert(found[1] == 3 and found[2] == 1 and found[3] == 2, "a whole name comes before a longer one of a lower number")
 end
