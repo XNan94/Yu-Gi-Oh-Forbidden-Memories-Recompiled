@@ -4634,6 +4634,521 @@ local function naming_tests()
         assert(said and said.text:sub(1, 6) == "Ding: ", "the warning: " .. tostring(said and said.text))
     end)
 
+    -- The Values tab's "Duel screen" group, for "ui": {"duel": {...}} of mod.json.
+    ;(function()
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        -- A row below the window: the wheel brings it in sight, then it is pressed. The wheel goes on the numbers
+        -- list itself (the right part of the window; the bar's texts are drawn after it, so texts[#texts] may be
+        -- outside the list), three rows a turn, forty turns for the whole list.
+        local function reach(name)
+            for _ = 1, 40 do
+                if has(name) then return press(name) end
+                event({type = "wheel", x = 700, y = 400, wheel = -1})
+                show()
+            end
+            error("not to be reached: " .. name)
+        end
+        -- `type` is the test's own (it types into a field), so a table is told by next.
+        local function table_like(value) return pcall(next, value) end
+        local function same(want, got, where)
+            where = where or "ui"
+            if want == got then return end
+            if not table_like(want) then
+                assert(false, where .. ": want " .. tostring(want) .. ", got " .. tostring(got))
+            end
+            assert(table_like(got), where .. ": want a table, got " .. tostring(got))
+            for k, v in pairs(want) do same(v, got[k], where .. "." .. tostring(k)) end
+            for k, v in pairs(got) do assert(want[k] ~= nil, where .. ": not wanted " .. tostring(k) .. " = " .. tostring(v)) end
+        end
+        local function open_group()
+            tab("Values")
+            reach("Duel screen")
+        end
+
+        check("58a. Values: a number, a yes or no, a colour and a word of the duel's screen, saved under ui", function()
+            start()
+            create_mod("My Mod 2!")
+            open_group()
+            reach("Your LP: up or down")
+            type("12")
+            key("enter")
+            press("Done")
+            reach("Your LP: hidden")
+            press("No")
+            assert(has("Yes"), "the yes turned on: " .. tostring(has("Yes") and has("Yes").text))
+            key("escape")
+            reach("Your LP: tint")
+            type("FF8000")
+            press("Done")
+            reach("Your LP: its word")
+            type("ME")
+            press("Done")
+            press("Save")
+            assert(#saved == 1, "Save happens: " .. #saved)
+            same({duel = {lp_player = {y = 12, hide = true, tint = "#FF8000", label = "ME"}}}, saved[1].members.ui)
+        end)
+
+        check("58e. Values: the duel's sizes stop where the game's do (161, 130, 400), as tests/pc/ui_config_test.c has them", function()
+            -- tests/pc/ui_config_test.c sliding_ones_leave_the_screen pins UiConfig_ScaleMax: 161 for the LP
+            -- halves (their reach at 161 is 64, the screen's), 130 for the FIELD box, 400 for the cursors (they
+            -- do not slide). These are the editor's fields' highs: changing one side alone fails a test.
+            -- The bounds line is cut to the field's width (the hint is long), so the high is asked of the
+            -- field itself: one past it is not taken, it itself is.
+            start()
+            create_mod("My Mod 2!")
+            open_group()
+            for _, each in ipairs({{"The opponent's LP: size, percent", "lp_opponent", 161},
+                                   {"Your LP: size, percent", "lp_player", 161},
+                                   {"The field's name: size, percent", "field", 130},
+                                   {"The hand's arrow: size, percent", "hand_cursor", 400},
+                                   {"The hand pointing at a zone: size, percent", "field_cursor", 400}}) do
+                for _, number in ipairs({each[3] + 1, each[3]}) do
+                    local before = #saved
+                    press("Duel screen") -- the list back from the top: reach's wheel turns from where it left it
+                    reach(each[1])
+                    local line
+                    for _, t in ipairs(texts) do
+                        if t.text:find("Percent of its size", 1, true) then line = t.text end
+                    end
+                    assert(line, each[1] .. ": the bounds line is drawn: " .. tostring(line))
+                    type(tostring(number))
+                    -- Not just "nothing was saved": the field took what was typed, while it is still open (Enter
+                    -- and Done close the page). A number past the high is not taken, so the Save has nothing.
+                    assert(has(tostring(number)), each[1] .. ": " .. number .. " reached the field")
+                    key("enter")
+                    press("Done")
+                    press("Save")
+                    if number > each[3] then
+                        assert(#saved == before, each[1] .. ": " .. number .. " is past " .. each[3] .. " and not taken")
+                    else
+                        assert(#saved == before + 1, each[1] .. ": " .. number .. " is taken")
+                        assert(saved[#saved].members.ui.duel[each[2]].scale == number,
+                               each[1] .. " saved: " .. tostring(saved[#saved].members.ui.duel[each[2]].scale))
+                    end
+                    start() -- a fresh editor: the field is put back, and the next number is read from nothing
+                    create_mod("My Mod 2!")
+                    open_group()
+                end
+            end
+        end)
+
+        check("58f. Values: the LP's word keeps 15 bytes at most, cut on a letter's boundary", function()
+            start()
+            create_mod("My Mod 2!")
+            open_group()
+            reach("Your LP: its word")
+            type("ABCDEFGHIJKLMNOP") -- 16 letters: 15 are kept
+            press("Done")
+            press("Save")
+            assert(#saved == 1, "Save happens: " .. #saved)
+            assert(saved[1].members.ui.duel.lp_player.label == "ABCDEFGHIJKLMNO",
+                   "15 letters: " .. tostring(saved[1].members.ui.duel.lp_player.label))
+            -- A two-byte letter: 16 of them are 32 bytes, and a cut must not split one.
+            start()
+            create_mod("My Mod 2!")
+            open_group()
+            reach("Your LP: its word")
+            local word = string.rep("é", 16)
+            type(word)
+            press("Done")
+            press("Save")
+            local label = saved[1].members.ui.duel.lp_player.label
+            assert(#label <= 15, "15 bytes at most: " .. #label)
+            assert(utf8.len(label), "not cut inside a letter: " .. tostring(label))
+            assert(word:sub(1, #label) == label, "a prefix of the word")
+            -- numbers.lua's own cut (Numbers.label). A text of 15 bytes at most is kept byte for byte, even
+            -- one that is no UTF-8: the game copies the bytes as they are (a lone \xE9 too).
+            local Numbers = dofile(folder .. "numbers.lua")
+            assert(Numbers.label("Mago\xE9") == "Mago\xE9", "a short broken text is kept")
+            assert(Numbers.label("\xE9ABC") == "\xE9ABC", "a short broken text is kept, from its first byte")
+            assert(Numbers.label("") == nil, "nothing is nil")
+            assert(Numbers.label(nil) == nil and Numbers.label(5) == nil, "no string is nil")
+            assert(Numbers.label("123456789012345") == "123456789012345", "15 bytes: whole")
+            -- Too long: "abcdefghijklmn" is 14 bytes, then a two-byte letter's lead byte (\xC3) and a byte that
+            -- is no continuation (\xFF), 16 in all. Cut at 15 bytes it must not end on \xC3.
+            local broken = Numbers.label("abcdefghijklmn\xC3\xFF")
+            assert(broken == "abcdefghijklmn", "the broken letter is not kept: " .. tostring(broken))
+            assert(utf8.len(broken) and #broken <= 15, "a whole text, 15 bytes at most: " .. tostring(#broken))
+            assert(Numbers.label(string.rep("é", 8)) == string.rep("é", 7), "8 two-byte letters: 7 kept")
+            -- No valid prefix at all: the bytes cut to 15, never nil (nil would take the key away).
+            local spanish = "\xE9ste es un nombre"
+            assert(Numbers.label(spanish) == spanish:sub(1, 15), "no valid prefix: the bytes cut to 15")
+        end)
+
+        check("58g. Values: a \"hide\" of false or null turned on is saved true, off is false, reset takes it out", function()
+            -- The yes's value and its write are numbers.lua's get/set (yes_change): a false or a null is No, and
+            -- the mod's own; turning it on writes true, turning it off writes false (never a null), and
+            -- "As the game has it" takes the key out. Every other key of the entry stays.
+            local cases = {
+                {name = "false", value = setmetatable({hide = false, y = 5, tint = "FF8000"}, {__order = {"hide", "y", "tint"}})},
+                -- A null is a false marked in the table's metatable (editor_data.c push_json).
+                {name = "null", value = setmetatable({hide = false, y = 5, tint = "FF8000"},
+                                                     {__order = {"hide", "y", "tint"}, __null = {hide = true}})},
+            }
+            for _, case in ipairs(cases) do
+                start({mods = {{name = "Old", folder = "old"}},
+                       manifests = {old = {id = "mod", name = "Old", ui = {duel = {lp_player = case.value}, title = 1}}}})
+                press("Old")
+                open_group()
+                local function entry() return saved[#saved].members.ui.duel.lp_player end
+                reach("Your LP: hidden")
+                press("No") -- on
+                assert(has("Yes"), case.name .. ": turned on")
+                key("escape")
+                press("Save")
+                -- `type` is this file's typing helper, not Lua's: rawequal proves the boolean.
+                assert(rawequal(entry().hide, true), case.name .. ": true, a boolean")
+                assert(entry().y == 5 and entry().tint == "FF8000" and saved[#saved].members.ui.title == 1, case.name .. ": the rest kept")
+                reach("Your LP: hidden")
+                press("Yes") -- off
+                assert(has("No"), case.name .. ": turned off")
+                key("escape")
+                press("Save")
+                assert(rawequal(entry().hide, false), case.name .. ": false, a boolean")
+                local meta = getmetatable(entry())
+                assert(not (meta and meta.__null and meta.__null.hide), case.name .. ": false, not a null")
+                reach("Your LP: hidden")
+                press("As the game has it") -- reset
+                key("escape")
+                press("Save")
+                assert(entry().hide == nil and entry().y == 5 and entry().tint == "FF8000", case.name .. ": taken out, the rest kept")
+            end
+        end)
+
+        check("58h. Values: a wrong-typed ui, duel, lp_player or tint opens, shows the game's, and is written over", function()
+            -- What the editor reads of a wrong-typed value (numbers.lua value_at) is nothing: the rows show the
+            -- game's defaults, but a tint that is a number is that colour (Numbers.color: 16744448 is "#FF8000"),
+            -- and one that is a table is no colour at all. Written over (numbers.lua change): a value on the path
+            -- that is no object is replaced by one, and what the object has beside the written key is kept as the
+            -- file has it (a tint table stays).
+            -- Whether a row is in sight, the wheel scrolling the list to it: the list is drawn a row at a time.
+            local function see(name)
+                for _ = 1, 40 do
+                    if has(name) then return end
+                    event({type = "wheel", x = 700, y = 400, wheel = -1})
+                    show()
+                end
+                error("not in sight: " .. name)
+            end
+            -- The value a row shows: the text on the row's line (same middle) that is not its label (values.lua
+            -- draws the label, then the value at the right of the same line).
+            local function value_of(label)
+                local row = has(label)
+                assert(row, "no row: " .. label)
+                local found
+                for _, t in ipairs(texts) do
+                    if t.middle == row.middle and t ~= row then found = t.text end
+                end
+                return found
+            end
+            local cases = {
+                {name = "ui is a number", ui = 5, saved = {duel = {lp_player = {y = 12}}}},
+                {name = "duel is a text", ui = {duel = "x"}, saved = {duel = {lp_player = {y = 12}}}},
+                {name = "lp_player is a number", ui = {duel = {lp_player = 7}}, saved = {duel = {lp_player = {y = 12}}}},
+                -- A tint that is a number is its colour; one that is a table is no colour (the game's white).
+                {name = "a tint that is a number", ui = {duel = {lp_player = {tint = 16744448}}}, tint = "#FF8000",
+                 saved = {duel = {lp_player = {tint = 16744448, y = 12}}}},
+                {name = "a tint that is a table", ui = {duel = {lp_player = {tint = {}}}}, tint = "#FFFFFF",
+                 saved = {duel = {lp_player = {tint = {}, y = 12}}}},
+            }
+            for _, case in ipairs(cases) do
+                start({mods = {{name = "Old", folder = "old"}},
+                       manifests = {old = {id = "mod", name = "Old", ui = case.ui}}})
+                press("Old")
+                open_group() -- no error, whatever "ui" is
+                see("Your LP: up or down")
+                local y_value = value_of("Your LP: up or down")
+                assert(y_value and y_value:find("0", 1, true) and y_value:find("(not the mod's)", 1, true),
+                       case.name .. ": y is the game's: " .. tostring(y_value))
+                if case.tint then
+                    see("Your LP: tint")
+                    local tint_value = value_of("Your LP: tint")
+                    assert(tint_value and tint_value:find(case.tint, 1, true), case.name .. ": the tint row says " ..
+                           case.tint .. ": " .. tostring(tint_value))
+                end
+                press("Duel screen") -- the list from the top again
+                reach("Your LP: up or down")
+                type("12")
+                key("enter")
+                press("Done")
+                press("Save")
+                assert(#saved == 1, case.name .. ": Save happens: " .. #saved)
+                same(case.saved, saved[1].members.ui, case.name .. ": ui")
+            end
+        end)
+
+        check("58i. Values: a colour or a word the file has is retyped over, as a number is", function()
+            -- The field opens with the file's value in it: what is typed replaces it (the number fields select
+            -- their number whole), it is not put after it and cut at the field's max.
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {id = "mod", name = "Old",
+                                       ui = {duel = {lp_player = {tint = "FF8000", label = "ABCDEFGHIJKLMNO"}}}}}})
+            press("Old")
+            open_group()
+            reach("Your LP: tint")
+            type("00FF00")
+            key("enter")
+            press("Done")
+            press("Save")
+            assert(#saved == 1, "Save happens: " .. #saved)
+            assert(saved[#saved].members.ui.duel.lp_player.tint == "#00FF00",
+                   "the tint retyped: " .. tostring(saved[#saved].members.ui.duel.lp_player.tint))
+            reach("Your LP: its word")
+            type("XY")
+            press("Done")
+            press("Save")
+            assert(saved[#saved].members.ui.duel.lp_player.label == "XY",
+                   "the word retyped: " .. tostring(saved[#saved].members.ui.duel.lp_player.label))
+        end)
+
+        check("58j. Values: a colour or a word is retyped after a press of its field, as it is after the first focus", function()
+            -- Escape leaves the field (main.lua's escape: the focused field is done), and a press on it gives
+            -- it the focus back with its text selected (widgets.lua enter), so what is typed replaces it.
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {id = "mod", name = "Old",
+                                       ui = {duel = {lp_player = {tint = "FF8000", label = "ABCDEFGHIJKLMNO"}}}}}})
+            press("Old")
+            open_group()
+            reach("Your LP: tint")
+            key("escape")
+            -- The field itself, on its row (the value's text is at the right of the label's line).
+            local row = has("#FF8000")
+            assert(row, "the tint is shown")
+            event({type = "down", x = row.x, y = row.middle, button = 1})
+            event({type = "up", x = row.x, y = row.middle, button = 1})
+            show()
+            type("00FF00")
+            key("enter")
+            press("Done")
+            press("Save")
+            assert(#saved == 1 and saved[1].members.ui.duel.lp_player.tint == "#00FF00",
+                   "the tint retyped after a press: " .. tostring(#saved == 1 and saved[1].members.ui.duel.lp_player.tint))
+            reach("Your LP: its word")
+            key("escape")
+            row = has("ABCDEFGHIJKLMNO")
+            assert(row, "the word is shown")
+            event({type = "down", x = row.x, y = row.middle, button = 1})
+            event({type = "up", x = row.x, y = row.middle, button = 1})
+            show()
+            type("XY")
+            press("Done")
+            press("Save")
+            assert(saved[#saved].members.ui.duel.lp_player.label == "XY",
+                   "the word retyped after a press: " .. tostring(saved[#saved].members.ui.duel.lp_player.label))
+        end)
+
+        check("58k. Values: opening a field and closing it without typing writes nothing", function()
+            -- What a file has but the screen does not set as it is (a picture's scale, a tint as a number or an odd
+            -- text, a word too long) is kept as it is while nothing is typed: Done and Escape both write nothing.
+            local cases = {
+                {name = "a scale with a picture", row = "Your LP: size, percent", value = {scale = 180, image = "x.png"},
+                 shown = {scale = "180"}},
+                {name = "a tint as a number", row = "Your LP: tint", value = {tint = 16744448}, shown = {tint = "#FF8000"}},
+                {name = "a tint as a text", row = "Your LP: tint", value = {tint = " 12345"}, shown = {tint = "#FFFFFF"}},
+                -- The row's value may be fitted to its width: the first letters are enough.
+                {name = "a word of 20 letters", row = "Your LP: its word", value = {label = string.rep("W", 20)},
+                 shown = {label = "WWWWW"}},
+                -- x past the game's range: the game keeps the default (ui_config.c int_member), so the row shows
+                -- the game's 0, not the file's 500 -- and opening and closing it writes nothing.
+                {name = "an x past its range", row = "The hand's arrow: across", element = "hand_cursor", value = {x = 500},
+                 shown = {x = "0"}, game = true},
+            }
+            for _, case in ipairs(cases) do
+                for _, done in ipairs({"Done", "escape"}) do
+                    local entry = {[case.element or "lp_player"] = case.value}
+                    start({mods = {{name = "Old", folder = "old"}},
+                           manifests = {old = {id = "mod", name = "Old", ui = {duel = entry}}}})
+                    press("Old")
+                    open_group()
+                    press("Duel screen")
+                    -- First what the row shows of the file's value, without opening it: the wheel scrolls to it
+                    -- (as 58h's see does, it presses nothing).
+                    for _ = 1, 40 do
+                        if has(case.row) then break end
+                        event({type = "wheel", x = 700, y = 400, wheel = -1})
+                        show()
+                    end
+                    assert(has(case.row), case.name .. ": the row is in view")
+                    for key, shown in pairs(case.shown) do
+                        local row = has(case.row)
+                        local value
+                        for _, t in ipairs(texts) do
+                            if t.middle == row.middle and t ~= row then value = t.text end
+                        end
+                        assert(value and value:find(shown, 1, true),
+                               case.name .. ": " .. key .. " shows " .. shown .. ": " .. tostring(value))
+                        -- A value the game refuses (out of its range): shown as the game's, not the mod's.
+                        if case.game then
+                            assert(value:find("(not the mod's)", 1, true),
+                                   case.name .. ": " .. key .. " is the game's: " .. tostring(value))
+                        end
+                    end
+                    -- Then opened and closed with nothing typed: nothing is written, so nothing changed.
+                    -- A row drawn last may be cut by the list's bottom (widgets.lua's W:list clips it), and a
+                    -- press on the cut part lands outside: the wheel turns once more and the row is pressed
+                    -- again, until the page opens.
+                    for _ = 1, 40 do
+                        reach(case.row)
+                        if has("Done") then break end
+                        event({type = "wheel", x = 700, y = 400, wheel = -1})
+                        show()
+                    end
+                    assert(has("Done"), case.name .. ", " .. done .. ": the number's page is open")
+                    if done == "Done" then press("Done")
+                    else
+                        -- The field first, then the page (values.lua's back) -- and no further: another Escape
+                        -- would leave the mod screen altogether.
+                        key("escape")
+                        if has("Done") then key("escape") end
+                    end
+                    assert(not has("Done"), case.name .. ", " .. done .. ": the page is closed")
+                    assert(not project_unsaved(), case.name .. ", " .. done .. ": nothing is saved")
+                    assert(#saved == 0, case.name .. ", " .. done .. ": nothing is saved: " .. #saved)
+                end
+            end
+        end)
+
+        check("58l. Values: a yes row opens no text field (no keyboard), a colour row does", function()
+            -- The keyboard follows main.lua's text_focus() (app.w:focused() ~= nil), and the C asks it right
+            -- after each event (sdl.c panel_after), before the next draw -- where W:finish would clear a
+            -- focus no widget took. So it is read here before any show(), after raw down/up events on the row.
+            start()
+            create_mod("My Mod 2!")
+            open_group()
+            local function tap_row(name)
+                local row = has(name)
+                assert(row, "no row: " .. name)
+                event({type = "down", x = row.x, y = row.middle, button = 1})
+                event({type = "up", x = row.x, y = row.middle, button = 1})
+            end
+            for _ = 1, 40 do
+                if has("Your LP: hidden") then break end
+                event({type = "wheel", x = 700, y = 400, wheel = -1})
+                show()
+            end
+            tap_row("Your LP: hidden")
+            assert(text_focus() == false, "a yes page has no field: " .. tostring(text_focus()))
+            key("escape")
+            show()
+            for _ = 1, 40 do
+                if has("Your LP: tint") then break end
+                event({type = "wheel", x = 700, y = 400, wheel = -1})
+                show()
+            end
+            tap_row("Your LP: tint")
+            assert(text_focus() == true, "a colour page has a field: " .. tostring(text_focus()))
+        end)
+
+        check("58b. Values: a file's other keys stay, whole, as a number changes, a yes is turned on and reset", function()
+            start({mods = {{name = "Old", folder = "old"}},
+                   manifests = {old = {id = "mod", name = "Old",
+                                       ui = {title = "kept", duel = {lp_player = {y = 5, tint = "ff8000", image = "a.png", odd = 1},
+                                                                    other = {1}}}}}})
+            press("Old")
+            open_group()
+            reach("Your LP: up or down")
+            type("7")
+            key("enter")
+            press("Done")
+            press("Save")
+            same({title = "kept", duel = {lp_player = {y = 7, tint = "ff8000", image = "a.png", odd = 1}, other = {1}}},
+                 saved[#saved].members.ui)
+            reach("Your LP: hidden")
+            press("No")
+            key("escape")
+            press("Save")
+            same({title = "kept", duel = {lp_player = {y = 7, hide = true, tint = "ff8000", image = "a.png", odd = 1}, other = {1}}},
+                 saved[#saved].members.ui)
+            reach("Your LP: hidden")
+            press("As the game has it")
+            key("escape")
+            press("Save")
+            same({title = "kept", duel = {lp_player = {y = 7, tint = "ff8000", image = "a.png", odd = 1}, other = {1}}},
+                 saved[#saved].members.ui)
+        end)
+
+        check("58c. Values: what is no colour, or a number out of its bounds, writes nothing, and the hint says why", function()
+            start()
+            create_mod("My Mod 2!")
+            open_group()
+            for _, text in ipairs({"12", "GGGGGG", "#12345"}) do
+                reach("Your LP: tint")
+                type(text)
+                local said = has_part("Six of 0-9 and A-F")
+                assert(said, text .. " is no colour: " .. tostring(said and said.text))
+                press("Done")
+            end
+            reach("Your LP: up or down")
+            type("500")
+            key("enter")
+            local said = has_part("-300 to 300")
+            assert(said, "the bounds are said: " .. tostring(said and said.text))
+            press("Done")
+            press("Save")
+            assert(#saved == 0, "nothing is written: " .. #saved)
+        end)
+
+        check("58d. Values: at 1600x720 with touch 90 and at 640x480, the duel's rows and each field are inside", function()
+            local function inside(width, height, where)
+                texts = {}
+                draw(width, height)
+                for _, t in ipairs(texts) do
+                    -- A row cut by its list's edge is drawn clipped (widgets.lua's W:list): only rows in the window count.
+                    if t.middle >= 0 and t.middle <= height then
+                        assert(t.x >= 0, where .. ": a text starts left of the window: " .. t.text)
+                        assert(t.x + ui.text_width(t.text) <= width + 1,
+                               where .. ': "' .. t.text .. '" is past the window: ' .. (t.x + ui.text_width(t.text)) .. " past " .. width)
+                    end
+                    -- Below the bottom too: a list draws its last row partly when its top is inside
+                    -- (widgets.lua's W:list), clipped at the list's bottom -- that is fine -- but a row whose
+                    -- top is at or past the window's bottom is not in it at all. The row's height as
+                    -- widgets.lua has it (row_height), at the size drawn.
+                    local row = math.max(28 * ui.unit, ui.touch)
+                    if t.middle - row // 2 >= height then
+                        assert(false, where .. ': "' .. t.text .. '" starts below the window: ' .. (t.middle - row // 2) ..
+                               " past " .. height)
+                    end
+                end
+            end
+            for _, size in ipairs({{1600, 720, 2, 90}, {640, 480, 1, 0}}) do
+                local width, height, unit, touch = size[1], size[2], size[3], size[4]
+                local where = width .. "x" .. height .. ", touch " .. touch .. ": "
+                -- Pressed at the usual size, as 54g's phone(): the widgets are laid out where the press is
+                -- drawn (960x720, unit 1), and only the look is at this size.
+                ui.unit, ui.touch = 1, 0
+                start()
+                create_mod("My Mod 2!")
+                tab("Values")
+                -- The groups are the left list: the wheel goes on its first row, inside it.
+                local groups = has("Duel")
+                for _ = 1, 40 do
+                    if has("Duel screen") then break end
+                    event({type = "wheel", x = groups.x + 20 * ui.unit, y = groups.middle, wheel = -1})
+                    show()
+                end
+                press("Duel screen")
+                -- Draws at this size, then back to the usual one, for the next press.
+                local function look(what)
+                    ui.unit, ui.touch = unit, touch
+                    local ok, why = pcall(inside, width, height, where .. what)
+                    ui.unit, ui.touch = 1, 0
+                    show()
+                    if not ok then error(why, 0) end
+                end
+                look("the rows")
+                -- The group is pressed again before each row: it brings its numbers back from the top. Escape
+                -- would not: with a number's field focused it only takes the focus (main.lua's escape), and the
+                -- page stays drawn (values.lua's open), so the wheel would land on the page and not the list.
+                for _, row in ipairs({"Your LP: up or down", "Your LP: hidden", "Your LP: tint", "Your LP: its word"}) do
+                    press("Duel screen")
+                    reach(row)
+                    look(row)
+                end
+            end
+            ui.unit, ui.touch = 1, 0
+        end)
+    end)()
+
     check("53e. the Fusions picker's row of the longest own name fits at 640x480 and 1600x720 with touch 90", function()
         -- The longest name a card can have (the name field's 40), in the picker's row and in a table row with it.
         local long = string.rep("W", 40)

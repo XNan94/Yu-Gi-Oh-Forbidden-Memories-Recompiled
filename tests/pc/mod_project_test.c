@@ -576,6 +576,33 @@ static void refuse_equips(const char *what, const char *old, const ModProjectEqu
     JsonText_Free(&out);
 }
 
+/* Merges `old` with some member edits (the tables written whole, ModProject_Members) and compares the text
+ * with `expected`, then merges again. */
+static void check_members(const char *what, const char *old, const ModProjectMember *edits, int edit_count,
+                          const char *expected)
+{
+    ModProject project = {0};
+    JsonText out = {0}, again = {0};
+    char why[256] = "";
+    project.id = "mod";
+    project.name = NULL;
+    project.card_named = named;
+    project.members = edits;
+    project.member_count = edit_count;
+    if (!ModProject_Merge(old, &project, &out, why, sizeof why)) {
+        printf("FAIL %s: refused (%s)\n", what, why);
+        failures++;
+    } else if (!out.text || strcmp(out.text, expected) != 0) {
+        printf("FAIL %s:\n--- got ---\n%s\n--- want ---\n%s\n", what, out.text ? out.text : "(null)", expected);
+        failures++;
+    } else if (!ModProject_Merge(out.text, &project, &again, why, sizeof why) || strcmp(again.text, out.text) != 0) {
+        printf("FAIL %s: merging again changed the text\n", what);
+        failures++;
+    }
+    JsonText_Free(&again);
+    JsonText_Free(&out);
+}
+
 /* Merges `old` with some duelist edits and compares the text with `expected`. */
 static void check_duelists(const char *what, const char *old, const ModProjectDuelist *edits, int edit_count,
                            const char *expected)
@@ -940,6 +967,27 @@ int main(void)
             if (ModProject_Merge(NULL, &project, &out, why, sizeof why)) { printf("FAIL member %d is taken\n", (int)i); failures++; }
             JsonText_Free(&out);
         }
+    }
+    {
+        /* A member written whole ("ui"): the writer puts the edit's ui in place of the old one, whole, in
+         * the old one's place, and keeps the other members. The edit is the whole edited ui, as
+         * editor/project.lua hands it (the file's ui with the change), so a key of the old ui that the edit
+         * does not have goes -- here hand_cursor, which the edit dropped -- and one it has is its own --
+         * title's name, not the old value. "hide": true is a boolean, not a text. The ui object is past a
+         * line (json_write.c ONE_LINE_MAX, 110), so it is written a member a line; its values are short
+         * enough to stay on theirs, at indent 8. */
+        static const ModProjectMember ui_edit[] = {
+            { "ui", "{\"title\": {\"name\": \"x\"}, \"duel\": {\"lp_player\": {\"image\": \"a.png\", \"y\": 7, "
+                    "\"hide\": true}, \"field\": {\"tint\": \"#FFFFFF\"}}}" },
+        };
+        check_members("the edited member written whole in place, the other members kept",
+                      "{\"id\": \"m\", \"ui\": {\"title\": {\"name\": \"old\"}, \"duel\": {\"lp_player\": "
+                      "{\"image\": \"a.png\", \"y\": 3}, \"field\": {\"tint\": \"#FFFFFF\"}, \"hand_cursor\": "
+                      "{\"x\": 4}}}, \"name\": \"M\"}",
+                      ui_edit, 1,
+                      "{\n    \"id\": \"m\",\n    \"ui\": {\n        \"title\": {\"name\": \"x\"},\n"
+                      "        \"duel\": {\"lp_player\": {\"image\": \"a.png\", \"y\": 7, \"hide\": true}, "
+                      "\"field\": {\"tint\": \"#FFFFFF\"}}\n    },\n    \"name\": \"M\"\n}\n");
     }
     check("replace by number text", "{\"cards\": [{\"replace\": \"7\", \"name\": \"x\"}]}", seven, 1, NULL,
           "{\n"
