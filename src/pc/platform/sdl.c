@@ -850,11 +850,30 @@ static int panel_overlay(void)
  * safe area; down, the whole height, since the system bars it also leaves
  * out are hidden over the game (a fullscreen, immersive window) and a
  * landscape phone's cutout is at a side. */
+/* While its keyboard is up, a phone may show its side keys over the window (a
+ * Samsung in landscape), and the safe area leaves their strip out; once the
+ * keyboard goes, Android does not give the strip back (the area stays narrow).
+ * So the area seen with no keyboard is kept (panel_rest, taken again when the
+ * window changes size), and the narrower one is used only while typing. When
+ * the keyboard is already up as the panel first opens, or the window turns
+ * while typing, the area kept can be the narrow one until the next resize
+ * (Android does not say otherwise); that only leaves wider margins. */
+#ifdef SDL_PLATFORM_ANDROID
+static SDL_Rect panel_rest;
+static int panel_rest_known;
+#endif
 static void layout_panel(void)
 {
     SDL_Rect safe;
     static SDL_Rect logged;
     if (window && SDL_GetWindowSafeArea(window, &safe)) {
+#ifdef SDL_PLATFORM_ANDROID
+        if (!panel_typing && !panel_rest_known) {
+            panel_rest = safe;
+            panel_rest_known = 1;
+        }
+        if (!panel_typing) safe = panel_rest;
+#endif
         if (memcmp(&safe, &logged, sizeof(safe))) {
             logged = safe;
             LOG(LOG_WINDOW, "panel: safe area %d,%d %dx%d of %dx%d", safe.x, safe.y, safe.w, safe.h, layout.win_w,
@@ -918,6 +937,11 @@ static void panel_after(int tapped)
     else if (!typing && panel_typing) {
         if (text_taken) SDL_StartTextInput(window);   /* a mod's field still has the keyboard: back to it */
         else SDL_StopTextInput(window);
+    }
+    if (typing != panel_typing && Panel_Shown()) {
+        panel_typing = typing;
+        layout_panel(); /* the side keys' strip: left out while typing, back after */
+        menu_dirty = 1;
     }
     panel_typing = typing;
     if (Panel_Shown()) return;
@@ -2875,7 +2899,12 @@ static void pump(void)
         case SDL_EVENT_RENDER_DEVICE_RESET:
             if (renderer && !strcmp(SDL_GetRendererName(renderer), "opengles2")) reset_renderer();
             break;
-        case SDL_EVENT_WINDOW_RESIZED: case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        /* The safe area moves too: a phone that shows its side keys while its keyboard is up
+         * (a Samsung in landscape) takes that strip out of it, so the panel's buttons leave it. */
+        case SDL_EVENT_WINDOW_RESIZED: case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
+#ifdef SDL_PLATFORM_ANDROID
+            if (event.type != SDL_EVENT_WINDOW_SAFE_AREA_CHANGED) panel_rest_known = 0; /* turned or resized */
+#endif
             relayout();
             menu_dirty = 1;
             break;
