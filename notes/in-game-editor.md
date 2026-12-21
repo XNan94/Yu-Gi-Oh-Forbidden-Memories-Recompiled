@@ -56,6 +56,14 @@ each opens what the other saved.
   that makes several cards, and another mod's card, stay in the file as they are, outside the sums the screen shows.
   An entry with `"count"`, `"count_setting"` or `"variant_permille"`, or whose copy is no disc card, is shown and
   kept, not edited. Left for later: its effects and password.
+- An own card made by `"copy"`: the game builds it from its base as the entries before it in the file left it
+  (cards.c, entries in file order); a `"replace"` of the base that comes after the copy does not reach it. The
+  editor shows the copy that way: for each copy (not a variant, `"variant_permille"`, which the game makes after
+  every entry) whose base has a replace later in the file, it keeps the fields the game copies (ATK, DEF, level,
+  type, attribute, the two stars, frame, tags, effect, trap threshold, monster effects) as of the copy's place.
+  They come only from a list really in a file: read when the mod opens, and again after every Save from the list
+  the writer wrote (editor_data.c hands it back); between an edit and its Save the copy keeps them. The name and
+  description are not among them (the game names an unnamed copy after its disc card).
 - **Effects**, in that pane: what the monster does on the field, up to eight, in the order they resolve. **Add** makes one and
   opens it; a row pressed twice, or **Change**, opens the one it says; **Up**, **Down** and **Remove** act on the row lit. An
   effect is a list of lines (when, what it does, to whom, how much, for each of which monsters), each opened by a press; only

@@ -1476,8 +1476,14 @@ int main(int argc, char **argv)
              "assert(p:equip_changed(%d, 2) and p:equip_changed(%d, 1), \"the pairs are changed\")\n"
              "local edits = p:equip_edits()\n"
              "assert(#edits == 1 and edits[1].card == %d, \"one entry, of the equip card\")\n"
-             "local ok, why = p:save(yfm.project.save)\n"
-             "assert(ok, \"the save writes: \" .. tostring(why))\n"
+             /* The C writer hands the written manifest back as its second value (editor_data.h): kept here. */
+             "local handed\n"
+             "local written, why = p:save(function(...) local ok, m = yfm.project.save(...) handed = m return ok, m end)\n"
+             "assert(written, \"the save writes: \" .. tostring(why))\n"
+             "assert(type(handed) == 'table' and type(handed.equips) == 'table', 'the written manifest is handed back')\n"
+             "local own_entry = 0\n"
+             "for _, entry in ipairs(handed.equips) do if entry.card == %d and entry.add then own_entry = own_entry + 1 end end\n"
+             "assert(own_entry == 1, 'its \"equips\" is the written list, with the equip entry: ' .. own_entry)\n"
              "assert(#p:equip_edits() == 0, \"nothing of the equips is written again\")\n"
              "assert(not p:unsaved(), \"nothing is unsaved after the equips are saved\")\n"
              "local again = Project.new(yfm.cards, Names, \"test-mod\", \"Test\", yfm.project.read('test-mod'), pools)\n"
@@ -1488,7 +1494,7 @@ int main(int argc, char **argv)
              "for _, e in ipairs(edits_again) do said[#said + 1] = dump_entry(e) end\n"
              "assert(#edits_again == 0, \"the saved mod, opened again, has nothing of the equips to write: \" .. table.concat(said, ' '))\n"
              "assert(not again:unsaved(), \"and nothing unsaved\")\n",
-             argv[1], EQUIP_CARD, EQUIP_CARD, EQUIP_CARD, EQUIP_CARD, EQUIP_CARD);
+             argv[1], EQUIP_CARD, EQUIP_CARD, EQUIP_CARD, EQUIP_CARD, EQUIP_CARD, EQUIP_CARD);
     L = luaL_newstate();
     {
         static const luaL_Reg libraries[] = {
