@@ -26,6 +26,9 @@
 extern unsigned char gMain_bActiveModeState, gMain_bModeRunnerStep, gDuel_bSceneSubStep;
 /* The card types a terrain bonus can be for: retail's and a mod's (tables.c). */
 #define FUSION_HELPER_TYPES 256
+/* The glow breathes over GLOW_STEPS steps of 3 VBlanks: 90 frames a breath,
+ * the 3D Monsters mod's field glow's (mods/3d-monsters/field_art.c). */
+#define GLOW_STEPS 30
 static struct { int x, y, w, h; } viewport;
 static struct {
     int visible, picked, status;
@@ -43,6 +46,7 @@ static struct {
      * and a bit per zone of the field whose monster the same cards go onto
      * with no failed step. */
     int glow[FUSION_HAND], fits;
+    int pulse; /* where the glow's breath is, 0 to GLOW_STEPS - 1 */
     int card_x[FUSION_HAND], card_y[FUSION_HAND];
     char name[256], current_name[256], field_name[256], base_name[256], field_current_name[256];
     char fits_names[512];
@@ -312,6 +316,8 @@ static void look(void)
         view.status = status;
         memcpy(view.glow, glow, sizeof(view.glow));
         view.fits = fits;
+        for (slot = 0; slot < FUSION_HAND; slot++)
+            if (glow[slot]) view.pulse = (int)(Platform_VBlankCount() / 3 % GLOW_STEPS);
         /* Shown with the hand's whenever there is one: the most ATK is not
          * always the play that makes sense (an equip onto the field beside
          * a fusion in the hand). */
@@ -485,23 +491,29 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
         for (i = 0; i < rows; i++)
             OverlayText_Draw(canvas, *x + pad, *y + font / 4 + row * i + row / 2, *x + width - pad, lines[i], font,
                              !i ? color : view.onto && i == 1 ? field_color :
-                             view.fits && i == rows - 1 ? 0xff9be3u : 0xc4ccd2u);
+                             view.fits && i == rows - 1 ? 0xffff5au : 0xc4ccd2u);
     }
-    /* A glow round each hand card that goes with the card being chosen:
-     * magenta when they fuse, green when one equips the other (gold would
-     * vanish in the cards' own gold frames). A strong inner
-     * ring and a faint outer one, just outside the card. */
+    /* A thin glow just outside each hand card that goes with the card being
+     * chosen, breathing as the 3D Monsters mod's field glow does and in its
+     * light yellow (255, 255, 90) for a fusion; light green, the equip
+     * cards' own, for an equip. A strong ring and a faint one round it,
+     * never fully off at the dimmest. */
     for (i = 0; i < FUSION_HAND; i++) {
+        static const unsigned char breath[GLOW_STEPS] = {
+            89, 91, 96, 105, 117, 131, 147, 163, 181, 198, 214, 228, 239, 248, 253,
+            255, 253, 248, 239, 228, 214, 198, 181, 163, 147, 131, 117, 105, 96, 91};
         int left, top, right, bottom, thick = viewport.h / 200 > 2 ? viewport.h / 200 : 2;
+        unsigned level = breath[view.pulse % GLOW_STEPS];
         uint32_t tint;
         if (!view.glow[i]) continue;
-        tint = view.glow[i] == FUSION_FITS_FUSION ? 0xff5fd2u : 0x6ff0a0u;
+        tint = view.glow[i] == FUSION_FITS_FUSION ? 0xffff5au : 0x8cffa8u;
         left = screen_x(view.card_x[i] + HAND_CARD_INSET) - thick;
         top = screen_y(view.card_y[i] + HAND_CARD_INSET) - thick;
         right = screen_x(view.card_x[i] + HAND_CARD_INSET + HAND_CARD_WIDTH) + thick;
         bottom = screen_y(view.card_y[i] + HAND_CARD_INSET + HAND_CARD_HEIGHT) + thick;
-        ring(canvas, left, top, right - left, bottom - top, thick, tint, 235);
-        ring(canvas, left - thick, top - thick, right - left + 2 * thick, bottom - top + 2 * thick, thick, tint, 80);
+        ring(canvas, left, top, right - left, bottom - top, thick, tint, 120 + 135 * level / 255);
+        ring(canvas, left - thick, top - thick, right - left + 2 * thick, bottom - top + 2 * thick, thick, tint,
+             90 * level / 255);
         include(x, y, w, h, left - thick, top - thick, right + thick, bottom + thick);
     }
     /* Pick-order badges in each hand card's top-right corner (the game's
