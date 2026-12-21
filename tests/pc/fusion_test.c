@@ -145,6 +145,38 @@ int main(void)
     hand[0] = card(1); hand[1] = card(301); hand[2] = hand[3] = hand[4] = (FusionCard){0};
     Fusion_Plan(&split, hand, NULL, 0, 1, &selected, &best);
     assert(best.card.id == 1 && Fusion_Defense(best.card) == 2500);
+    /* Onto a monster on the field: it goes first, the slots are the hand's,
+     * and a fusion the hand alone cannot make is found. */
+    init(); recipe(5, 2, 723); recipe(723, 3, 724);
+    cards[723].attack = 2000; cards[724].attack = 3000;
+    memset(hand, 0, sizeof(hand)); hand[0] = card(2); hand[1] = card(3); hand[2] = card(4);
+    Fusion_Plan(&rules, hand, NULL, 0, 0, &selected, &best);
+    assert(!best.count);
+    Fusion_PlanOnto(&rules, card(5), hand, NULL, 0, 0, &selected, &best);
+    assert(best.card.id == 724 && best.count == 2 && best.slots[0] == 0 && best.slots[1] == 1 && !best.failed);
+    assert(Fusion_TowardOnto(&rules, card(5), hand, NULL, 0, best.card, &route) == 1 && route.count == 2);
+    pick[0] = 0; pick[1] = 1;
+    assert(Fusion_TowardOnto(&rules, card(5), hand, pick, 1, best.card, &route) == 1 && route.slots[1] == 1);
+    assert(Fusion_TowardOnto(&rules, card(5), hand, pick, 2, best.card, &route) == 2);
+    Fusion_PlanOnto(&rules, card(5), hand, pick, 1, 0, &selected, &best);
+    assert(selected.card.id == 723 && selected.count == 1 && best.card.id == 724);
+    /* Card 3 first onto 5 is no recipe: two monsters that do not fuse lose
+     * the field one, so that line is no route and offers nothing. */
+    pick[0] = 1;
+    assert(!Fusion_TowardOnto(&rules, card(5), hand, pick, 1, best.card, &route)); /* failed: the monster is lost */
+    Fusion_PlanOnto(&rules, card(5), hand, pick, 1, 0, &selected, &best);
+    assert(selected.failed == 1 && !best.count);
+    /* An equip onto the field monster keeps it, with its bonus. */
+    hand[3] = card(657);
+    Fusion_PlanOnto(&rules, card(4), hand, NULL, 0, 0, &selected, &best);
+    assert(best.card.id == 4 && Fusion_Attack(best.card) == 2000 && best.count == 1 && best.slots[0] == 3);
+    /* No hand, no field monster, a spell as the base: nothing. */
+    memset(hand, 0, sizeof(hand));
+    Fusion_PlanOnto(&rules, card(5), hand, NULL, 0, 0, &selected, &best); assert(!best.count);
+    hand[0] = card(2);
+    Fusion_PlanOnto(&rules, (FusionCard){0}, hand, NULL, 0, 0, &selected, &best); assert(!best.count && !selected.count);
+    Fusion_PlanOnto(&rules, card(657), hand, NULL, 0, 0, &selected, &best); assert(!best.count);
+    assert(!Fusion_TowardOnto(&rules, (FusionCard){0}, hand, NULL, 0, card(723), &route));
     puts("fusion planner: passed");
     return 0;
 }

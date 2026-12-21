@@ -33,4 +33,12 @@ void Fusion_Plan(const FusionRules *, const FusionCard hand[FUSION_HAND],
  * shortest such line in *route), 0 when they cannot. */
 int Fusion_Toward(const FusionRules *, const FusionCard hand[FUSION_HAND],
                   const int *prefix, int count, FusionCard target, FusionLine *route);
+/* The same two, played onto `base`, a monster on the field: placement makes
+ * it the first material and the picks follow, so the lines' slots are the
+ * hand's alone. Only lines with no failed step count (a failed step there
+ * costs the monster); *selected is the picks' own line, failures marked. */
+void Fusion_PlanOnto(const FusionRules *, FusionCard base, const FusionCard hand[FUSION_HAND],
+                     const int *prefix, int count, int defense, FusionLine *selected, FusionLine *best);
+int Fusion_TowardOnto(const FusionRules *, FusionCard base, const FusionCard hand[FUSION_HAND],
+                      const int *prefix, int count, FusionCard target, FusionLine *route);
 #endif

@@ -12,6 +12,24 @@ on the remaining cards while the card can still be made. From two picks on,
 a **Result** line under it shows what going ahead now gives. Equal results
 use fewer cards, then DEF, then leftmost pick order.
 
+**Onto the field.** The hand may also be played onto a monster of the
+player's own field: placement puts that monster in work slot 0 and the picks
+after it in their order (`duel_scene.c`, the confirm that fills
+`gDisplayObject_apWorkSlots`), so it is the first material. For each monster
+zone (row 2 of the side's block of `gDuel_abFieldGridCardRecordIndices`,
+whose bytes are the record of each zone's card) the helper runs `Fusion_PlanOnto`,
+whose lines start with that monster and whose slots are the hand's alone.
+Only lines with no failed step count: a failed pair of monsters keeps the
+incoming card, which would cost the monster on the field. The best such line
+is always shown under the hand's, `Field (blue): <card> ATK DEF onto
+<monster>`, whichever gives more ATK, since the strongest is not always the
+play that makes sense (an equip onto the field next to a fusion in the hand).
+Each line has its own badges and colour: the same small dark badges, the
+hand's (`Hand:`) numbered in white, the field's (`Fusion_TowardOnto`) in light
+blue just under them, green or red from the first pick, since one pick onto the
+monster is already a fusion. `Result in hand` and `Result onto
+<monster>` show what the picks make in each place.
+
 The helper follows the human-controlled hand, including the second player in
 local two-player duels. It hides during other phases, card inspection and
 quit dialogs. It searches all ordered subsets of the five hand slots; two
