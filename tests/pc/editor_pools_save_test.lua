@@ -1139,8 +1139,170 @@ local function run()
     end
 end
 
+-- --- round trips of a "cards" list through the real writer -------------------
+--
+-- A random "cards" list (copies with and without an "id", replaces with fields, notes-only replaces, a
+-- variant and a count, in a random order), opened, a few random actions on it, saved through
+-- yfm.project.save (editor_data.c's project_save, ModProject_Merge) and opened again: every own card
+-- of the session must be what the saved file gives -- the fields a copy takes from its base, its type
+-- and its effect -- matched by its key. A copy of a key that is there twice is not compared (the
+-- editor's and the file's pairing of them is not one thing). check prints the seed as "mod <seed>",
+-- the list before, the actions and the file now.
+
+local TRIPS = 200
+
+local function shuffled(list)
+    for i = #list, 2, -1 do
+        local j = random(i)
+        list[i], list[j] = list[j], list[i]
+    end
+    return list
+end
+
+local BASES = {1, 2, 4, 5}
+
+local function field_text(name)
+    if name == "type" then return tostring(pick({0, 3, 9, 20})) end
+    if name == "effect" then return tostring(random(5)) end
+    return tostring(random(4000))
+end
+
+-- A "cards" list as text: one copy named "base" first (there is always one own card), then 2 to 6
+-- entries of every kind, in a random order. An unnamed copy is a key of its place ("entry-N"), so one
+-- after it is written may take the place another had: those keys are the ones not compared.
+local function cards_list_text()
+    local out = {string.format('{"copy": %d, "id": "base"}', pick(BASES))}
+    for i = 2, 2 + random(5) do
+        local base, kind = pick(BASES), random(10)
+        if kind <= 2 then out[i] = string.format('{"copy": %d, "id": "k%d"}', base, i)
+        elseif kind == 3 then out[i] = string.format('{"copy": %d}', base)
+        elseif kind == 4 then out[i] = string.format('{"copy": %d, "id": "v%d", "variant_permille": 500}', base, i)
+        elseif kind == 5 then out[i] = string.format('{"copy": %d, "id": "c%d", "count": 2}', base, i)
+        elseif kind == 6 then out[i] = string.format('{"replace": %d, "notes": "note %d"}', base, i)
+        else
+            local fields = {}
+            for _, name in ipairs({"attack", "defense", "level", "type", "effect", "trap_threshold"}) do
+                if chance(35) then fields[#fields + 1] = string.format('"%s": %s', name, field_text(name)) end
+            end
+            if #fields == 0 then fields[1] = '"attack": ' .. random(4000) end
+            out[i] = string.format('{"replace": %d, %s}', base, table.concat(fields, ", "))
+        end
+    end
+    return "[" .. table.concat(shuffled(out), ", ") .. "]"
+end
+
+-- An action of the screen, done and said: a field of a base set, a base reset, a field of an own
+-- card set, or a new own card.
+local function act(p)
+    local what = random(7)
+    -- Own-card edits a modder makes on purpose: a copied field set to the base's value now, or to the value the
+    -- copy shows (each the same number by another way, which the kept value must not confuse), and As its base.
+    if what >= 5 then
+        local item = pick(p:added_cards())
+        if not item then return "nothing" end
+        if what == 7 then
+            for _, name in ipairs(p.added_rules.FIELDS) do
+                if name ~= "name" then p:set_added(item, name, nil) end
+            end
+            return string.format("as_its_base(%q)", item.key)
+        end
+        local field = pick({"attack", "defense", "level"})
+        local value = what == 5 and item.base and p:card(item.base) and p:card(item.base)[field]
+                      or p:added_card(item)[field]
+        if value == nil then return "nothing" end
+        p:set_added(item, field, value)
+        return string.format("set_added(%q, %q, %s) -- %s", item.key, field, tostring(value),
+                             what == 5 and "the base's now" or "as shown")
+    end
+    if what == 1 then
+        local base, field, value = pick(BASES), pick({"attack", "defense", "level"}), random(4000)
+        p:set(base, field, value)
+        return string.format("set(%d, %q, %d)", base, field, value)
+    elseif what == 2 then
+        local base = pick(BASES)
+        p:reset(base)
+        return string.format("reset(%d)", base)
+    elseif what == 3 then
+        local item = pick(p:added_cards())
+        -- One star alone too: the other is then written from the card as shown (the kept value).
+        local field = pick({"attack", "defense", "level", "star1", "star2"})
+        local value = (field == "star1" or field == "star2") and random(10) or random(4000)
+        p:set_added(item, field, value)
+        return string.format("set_added(%q, %q, %d)", item.key, field, value)
+    end
+    local made = p:new_card(pick(BASES), "Fresh " .. random(1000))
+    return "new_card(" .. tostring(made and made.key) .. ")"
+end
+
+-- A value as text: a table's members by name, sorted, however deep (a list by its places).
+local function value_text(value)
+    if type(value) ~= "table" then return type(value):sub(1, 1) .. ":" .. tostring(value) end
+    local keys, out = {}, {}
+    for key in pairs(value) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    for _, key in ipairs(keys) do out[#out + 1] = tostring(key) .. "=" .. value_text(value[key]) end
+    return "{" .. table.concat(out, ",") .. "}"
+end
+
+-- What a copy is, as the screens read it: the fields it takes from its base, its type and its effect
+-- (by its own id, none for a locked card).
+local function copy_text(p, item)
+    local card, out = p:added_card(item) or {}, {}
+    for _, key in ipairs(Project.COPIED_FROM_BASE) do out[#out + 1] = key .. "=" .. value_text(card[key]) end
+    out[#out + 1] = "type_of=" .. (item.id and tostring(p:type_of(item.id)) or "no id")
+    out[#out + 1] = "effect_of=" .. (item.id and tostring(p:effect_of(item.id)) or "no id")
+    return table.concat(out, " ")
+end
+
+-- The own cards by key, and the keys there twice.
+local function by_key(list)
+    local one, many = {}, {}
+    for _, item in ipairs(list) do
+        if one[item.key] == nil then one[item.key] = item else many[item.key] = true end
+    end
+    return one, many
+end
+
+local function copies_round_trip()
+    local compared, twice = 0, 0
+    for seed = 1, TRIPS do
+        mod = seed -- check prints it
+        state = seed * 104729 + 1
+        text, log = string.format('{"id": "pools-mod", "name": "Pools", "cards": %s}', cards_list_text()), {}
+        assert(mod_write(text))
+        local p = open()
+        -- Three rounds in the same session: the later Saves run the writer's moves and its stamped keys
+        -- against the session's own, and each round is compared with the file opened again.
+        for round = 1, 3 do
+        log[#log + 1] = "-- round " .. round
+        for _ = 1, random(3) do log[#log + 1] = act(p) end
+        local ok, why = p:save(yfm.project.save)
+        check(ok, "the round trip's Save is made", tostring(why))
+        local again = open()
+        local mine, mine_twice = by_key(p:added_cards())
+        local theirs, theirs_twice = by_key(again:added_cards())
+        for key, item in pairs(mine) do
+            if mine_twice[key] or theirs_twice[key] then
+                twice = twice + 1
+            else
+                local other = theirs[key]
+                check(other ~= nil, "an own card of the session is in the saved file", tostring(key))
+                if other then
+                    local was, is = copy_text(p, item), copy_text(again, other)
+                    check(was == is, "an own card is what the saved file opened again gives",
+                          tostring(key) .. "\n  session: " .. was .. "\n  opened:  " .. is)
+                    compared = compared + 1
+                end
+            end
+        end
+        end
+    end
+    return compared, twice
+end
+
 fixed_cases()
 added_cases()
+local trip_cards, trip_twice = copies_round_trip()
 for at = 1, MODS do
     mod = SEED + at - 1
     state = mod * 7919 + 1
@@ -1148,4 +1310,6 @@ for at = 1, MODS do
 end
 for _, what in ipairs(order) do print(string.format("editor pools save: %6d checked: %s", counts[what], what)) end
 print(string.format("editor pools save: %6d pools not compared (a counted own card in them)", skipped))
+print(string.format("editor pools save: %6d own cards compared after a Save, %d not (a key twice), %d round trips",
+                     trip_cards, trip_twice, TRIPS))
 print(string.format("editor pools save: %d mods, 3 saves each: the screen, the file and the game agree", MODS))

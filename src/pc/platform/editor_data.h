@@ -23,7 +23,10 @@
  *                                   a pool's {[card id] = weight, replace = true|nil}, and an empty table takes the pool
  *                                   away. `fusions` (or nil) is {{with = {A, B}, result = C or nil}, {remove = C}, ...},
  *                                   `equips` (or nil) {{card = E, add = {cards}, remove = {cards}}, ...}, an entry with
- *                                   neither add nor remove taking the file's entry for E away. true, or nil and why
+ *                                   neither add nor remove taking the file's entry for E away. true, or nil and why.
+ *                                   A second value on success: the written mod.json as yfm.project.read gives it
+ *                                   (its "cards" is the list the writer wrote), or nil when it could not be read
+ *                                   back -- the Save is done all the same
  *
  *   yfm.pools.count                 the disc's 39 opponents
  *   yfm.pools.names                 their disc names by id (1 to 39), as mods write them: "Simon Muran"

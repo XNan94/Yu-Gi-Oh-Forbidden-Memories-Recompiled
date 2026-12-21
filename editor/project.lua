@@ -6,6 +6,19 @@ Project.__index = Project
 -- The fields that are plain numbers, here and in mod.json.
 local NUMBERS = {"attack", "defense", "level"}
 
+-- The fields of a base a copy takes from it: its card as it is when the copy is made (cards.c add_entry reads
+-- the base's stats, type, level and attribute, stars, frame, tags, trap threshold, monster and card effects,
+-- and effect of it). A replace after the copy changes the base's card, not the copy's. As the editor keeps
+-- them: a copy's snapshot of its place in the "cards" list as a file has it (read at load, and from what
+-- each Save wrote), which an edit of the base does not change before that Save.
+-- Left out, as the editor has them: the name and the description -- the copy's fall back to the retail name
+-- of the disc card its base is (cards.c Cards_NameCodes), which a replace does not change: NOT modelled
+-- here, a gap of its own -- and the model (cards.c copies it): the editor keeps no model field for an own
+-- card, so there is none to copy.
+local COPIED_FROM_BASE = {"attack", "defense", "level", "type", "attribute", "star1", "star2", "frame", "tags",
+                          "effect", "trap_threshold", "monster_effects"}
+Project.COPIED_FROM_BASE = COPIED_FROM_BASE
+
 -- The opponents' pools, in the drops screen's order.
 Project.DROP_POOLS = {"pow", "bcd", "tec"}
 local DROP_POOLS = Project.DROP_POOLS
@@ -105,10 +118,13 @@ end
 
 -- `game` is yfm.cards, `names` names.lua, `pools` the pools the editor works with (main.lua joins yfm.pools and
 -- pools.lua: names, count, disc, apply, edit_for, same). `folder` is where the mod is or will be, `manifest` its
--- mod.json as yfm.project.read gives it, or nil for a new one.
+-- mod.json as yfm.project.read gives it, or nil for a new one. `rules` is the added cards' rules to use, nil to
+-- make them from Project.Added (main.lua sets it): a caller that has them already (snapshots_from) passes them,
+-- so a walk of a written list never depends on the global.
+
 local INFO = {"author", "version", "description"} -- a mod's own texts, beside its name
 
-function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is the folder's, or mod.json's "id"
+function Project.new(game, names, folder, name, manifest, pools, rules) -- mod_id() is the folder's, or mod.json's "id"
     local self = setmetatable({game = game, names = names, folder = folder, name = name, file_name = name, touched = {}, written = {}, entries = {},
                                changed = {}, disc_cards = {}, by_name = nil, is_new = manifest == nil, manifest = manifest,
                                pools = pools, disc_pools = {}, drop_pools = {}, pool_file = {drops = {}, decks = {}},
@@ -120,9 +136,10 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
                                info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
                                declared = declared_settings(manifest),
                                monster_types = declared_types(manifest, names.first_magic or 20)}, Project)
-    -- The added cards' rules (main.lua sets Project.Added), made with the helpers this file has.
+    -- The added cards' rules (main.lua sets Project.Added), made with the helpers this file has: given, they
+    -- are the caller's (another project's, of the same editor's Lua).
     local helpers = self:added_helpers()
-    self.added_rules = Project.Added and Project.Added(helpers) or nil
+    self.added_rules = rules or (Project.Added and Project.Added(helpers) or nil)
     self.added = {}
     if manifest then
         self.manifest_id = manifest.id
@@ -131,11 +148,7 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
             local value = manifest[key]
             self.info[key] = type(value) == "number" and tostring(value) or is_text(value) and value or nil
         end
-        for _, entry in ipairs(type(manifest.cards) == "table" and manifest.cards or {}) do
-            local id = type(entry) == "table" and entry.replace ~= nil and self:number_of(entry.replace)
-            if id then self:read_entry(id, entry) end
-        end
-        self.added = self.added_rules and self.added_rules.read(manifest.cards) or {}
+        self.added = self:snapshot_walk(manifest.cards, self.added_rules)
         self.file_name = self.name
         for _, name in ipairs(Project.MEMBERS) do self.file_members[name] = manifest[name] or nil end
         self:read_members()
@@ -148,6 +161,57 @@ function Project.new(game, names, folder, name, manifest, pools) -- mod_id() is 
         self:read_passwords(manifest.passwords)
     end
     return self
+end
+
+-- The "cards" walk of Project.new, `rules` being added_rules (nil: no added cards read): the entries in
+-- file order, as the game reads them, and the added cards of the list, each copy with the snapshot of its
+-- base as of its place. The returns are the list, never the project: a Save's written list is walked
+-- with the project's own rules, without a second project.
+function Project:snapshot_walk(entries, rules)
+    -- The copies are made from their base as the entries before them left it (cards.c add_entry, in file
+    -- order): a replace after a copy does not reach the copy. The last replace of each card is found first,
+    -- and a copy before it keeps a snapshot of the base's copied fields (COPIED_FROM_BASE) as of its place.
+    -- The snapshots are keyed by Added.read's `at`: the entry's place from 0.
+    entries = type(entries) == "table" and entries or {}
+    local last_replace, snapshots = {}, {}
+    for at, entry in ipairs(entries) do
+        local id = type(entry) == "table" and entry.replace ~= nil and self:number_of(entry.replace)
+        -- From 0, as Added.read's `at` (key_of): one convention on both sides.
+        if id then last_replace[id] = at - 1 end
+    end
+    for at, entry in ipairs(entries) do
+        if type(entry) == "table" then
+            local id = entry.replace ~= nil and self:number_of(entry.replace)
+            if id then self:read_entry(id, entry)
+            else
+                -- A variant is no copy of the first pass: the game applies it in the second, after every
+                -- replace (cards.c entry_pass), so it takes the final values. (lock_of locks every
+                -- variant too, so the snapshot would not reach it either way: this is the rule, not
+                -- the only defence.)
+                local base = entry.copy ~= nil and entry.variant_permille == nil and self:number_of(entry.copy)
+                -- Keyed and compared by the file index as Added.read has it: the place from 0 (key_of).
+                if base and last_replace[base] and last_replace[base] > at - 1 then
+                    snapshots[at - 1] = {}
+                    for _, key in ipairs(COPIED_FROM_BASE) do
+                        -- Each from its store: the effect is the card it plays as, which is the base
+                        -- itself when none says (cards.c Cards_EffectId), never nil; the threshold and
+                        -- the effects are not fields of the card (trap_points, effect_lists).
+                        snapshots[at - 1][key] = (key == "effect" and self:effect_of(base))
+                            or (key == "trap_threshold" and self:trap_of(base))
+                            or (key == "monster_effects" and self:monster_effects(base))
+                            or self:card(base)[key]
+                    end
+                end
+            end
+        end
+    end
+    local added = rules and rules.read(entries) or {}
+    -- Also a locked copy (one the game makes several of, or a variant of a mod's card): the game
+    -- makes it in pass 0 at its place. A variant has no snapshot at all (the walk leaves it out).
+    for _, item in ipairs(added) do
+        if snapshots[item.at] then item.snapshot = snapshots[item.at] end
+    end
+    return added
 end
 
 function Project:disc(id)
@@ -385,6 +449,13 @@ end
 -- a mod's card); a name is no target the game matches (number_of and type_named read the disc's names, not a
 -- mod's); and attack, defense, level, attribute and stars are read by no equip answer.
 local EQUIP_FIELDS = {type = true}
+
+-- Whether a card is touched: Save writes it (touch sets this when its fields differ from the file's), so its
+-- entries are folded into one, after the copies of it. A copy's snapshot is the file's values only while
+-- this is false (copy_base_of).
+function Project:is_touched(id)
+    return self.touched[id] == true
+end
 
 -- Runs `change` on a card: what is then unsaved is told from what the mod's file holds.
 -- `equip` says the change can change an equip answer -- a field of EQUIP_FIELDS -- and then the equips are
@@ -2112,6 +2183,17 @@ function Project:base_of(card)
     return read and read.base or card
 end
 
+-- The base of an added card as the game makes the copy from it, for the fields it copies
+-- (COPIED_FROM_BASE): the snapshot of the copy's place in the "cards" list as a file has it -- the
+-- one of load's manifest (Project.new's walk), and after every Save the one snapshots_from takes
+-- from the list that Save wrote. Between an edit and its Save the copy keeps its last snapshot (an
+-- edit of the base does not change it). nil when the copy has no snapshot: the base as it is, as
+-- before.
+function Project:copy_base_of(item)
+    if not item or not item.snapshot or not item.base then return nil end
+    return item.snapshot
+end
+
 -- The type number of a card as the mod makes it, or of a disc card when it says none. A type the mod
 -- gives as text is the id of that name -- a disc type's or one the mod declares (type_named, cards.c
 -- type_choice) -- and -1 when nothing has that name: no type, not the disc's (cards.c keeps a mod's type
@@ -2138,6 +2220,10 @@ function Project:effect_of(card)
                 local named = math.type(effect) == "integer" and effect or self:number_of(effect)
                 if named then return named end
             end
+            -- Its base as the copy was made from it: the loaded snapshot, or the disc's once the base is
+            -- touched (copy_base_of); a replace after the copy does not reach it (cards.c).
+            local copied = self:copy_base_of(item)
+            if copied and copied.effect ~= nil then return copied.effect end
             return item.base and self:effect_of(item.base) or card -- its base's, as the mod has it
         end
     end
@@ -2145,6 +2231,8 @@ function Project:effect_of(card)
     if effect then return effect end
     local disc = self:disc(card)
     if disc and disc.effect then return disc.effect end
+    -- A copy has its base's disc card as its base id (cards.c gCard_awBaseId): that card's final effect,
+    -- also when a replace after the copy changed it -- the game reads Cards_EffectId after every entry.
     return self:base_of(card) or card
 end
 
@@ -4869,9 +4957,10 @@ end
 -- The helpers added_cards.lua's rules are made with: this file's own functions, and the disc's cards.
 function Project:added_helpers()
     return {names = self.names, is_text = is_text, is_true = is_true, index_of = index_of, named = named,
-            star = star, read_frame = read_frame, letters = letters,
+            star = star, read_frame = read_frame, letters = letters, copied_from_base = COPIED_FROM_BASE,
+            copied_from_base_of = function(item) return self:copy_base_of(item) end,
             -- The card with the mod's changes over it: an added card is made from its base as the mod's "replace"
-            -- of it left it, not from the disc's own.
+            -- of it left it, not from the disc's own (for the copied fields: copy_base_of).
             base = function(id) return id and self:card(id) or nil end,
             number_of = function(value) return self:number_of(value) end}
 end
@@ -5144,14 +5233,23 @@ function Project:save(write)
             own[item.id] = self.added_rules.text(item, self:mod_id())
         end
     end
-    local ok, why = write(self.folder, (self.is_new or about.name) and self.name or nil, cards, written_drops, fusions, equips, rituals,
+    local ok, also = write(self.folder, (self.is_new or about.name) and self.name or nil, cards, written_drops, fusions, equips, rituals,
                         self:duelist_value(), next(about) ~= nil and about or nil, passwords,
                         next(self.member_edits) ~= nil and self.member_edits or nil, added, own)
-    if not ok then return nil, why end
+    if not ok then return nil, also end
+    -- The written manifest, when the writer hands it back (yfm.project.save): its "cards" list is
+    -- what the game reads, so the copies' snapshots come from it and not from a guess here.
+    local written = type(also) == "table" and also or nil
     -- What this Save wrote, read before the added cards are dropped (a removed card's emptying edit is in it).
     local projected = self:equip_projected()
     local ritual_projected = self:ritual_projected()
     if self.added_rules then
+        -- The walk of Project.new, on the list the writer wrote: a copy's base as of its place there.
+        -- First, because Added.saved rebuilds a touched item's entry through Added.card, which reads the
+        -- snapshot: it must be the written list's. A writer that returns only true (an old one, a stub)
+        -- leaves the snapshots as they are. It reads the items' keys only (never their entry or marks),
+        -- and a failure of it is no failure of the Save: the file is written, the snapshots stay.
+        if written then pcall(self.snapshots_from, self, written.cards) end
         self.added_rules.saved(self.added)
         self:equip_touched() -- a removed card dropped: the equips' tables are made anew
     end
@@ -5170,6 +5268,35 @@ function Project:save(write)
     self:ritual_saved(ritual_projected)
     self:duelist_saved()
     return true
+end
+
+-- After a Save: the copies' snapshots, from the "cards" list the writer wrote (the written manifest,
+-- which yfm.project.save hands back). The walk of Project.new is made again, whole, on a THROWAWAY
+-- project of that list alone -- same game, names, folder, name and pools, and this project's own rules
+-- passed in (never the global Project.Added) -- so the rule is one rule: a copy takes its base as the
+-- entries before it left it, from the disc as the walk starts. It must not be this project: the walk's
+-- read_entry changes what it reads (entries, trap points, effects, notes). Each item of self.added takes
+-- the snapshot of the throwaway item of its key (the first one of a key wins, as Added.read gives one
+-- item an entry); its `at` is that one's, so the next Save matches the same way. An item whose key is
+-- not in the written list keeps no snapshot (it is no card of the file any more). Nothing else of this
+-- project is touched: ids are not. All or nothing: everything that may fail (the walk, the keys) is done
+-- before the first item is written, so a failure leaves every snapshot and `at` as they were.
+function Project:snapshots_from(cards)
+    -- Project.new already walks the list (once): its added cards have the snapshots of that walk.
+    local fresh = Project.new(self.game, self.names, self.folder, self.name,
+                              {cards = type(cards) == "table" and cards or {}}, self.pools, self.added_rules)
+    local first, matches = {}, {}
+    for _, item in ipairs(fresh.added) do
+        if first[item.key] == nil then first[item.key] = item end
+    end
+    for at, item in ipairs(self.added) do
+        local match = first[item.key]
+        matches[at] = match and {snapshot = match.snapshot, at = match.at} or false
+    end
+    for at, found in pairs(matches) do
+        self.added[at].snapshot = found and found.snapshot or nil
+        if found then self.added[at].at = found.at end
+    end
 end
 
 return Project

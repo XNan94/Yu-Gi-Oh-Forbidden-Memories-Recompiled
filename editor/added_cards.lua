@@ -7,12 +7,15 @@ local function is_object(value)
 end
 
 return function(helpers)
-    -- helpers: names, is_text, is_true, index_of, named, star, read_frame, base(id), number_of(value), letters(text)
+    -- helpers: names, is_text, is_true, index_of, named, star, read_frame, base(id), number_of(value), letters(text),
+    -- copied_from_base (the fields of a base a copy takes as of its place: project.lua COPIED_FROM_BASE)
     local Added = {}
     local names = helpers.names
     local is_text, is_true = helpers.is_text, helpers.is_true
     local index_of, named, star, read_frame = helpers.index_of, helpers.named, helpers.star, helpers.read_frame
     local base_of, number_of = helpers.base, helpers.number_of
+    local copied_from_base = helpers.copied_from_base_of
+    local COPIED_FROM_BASE = helpers.copied_from_base or {}
 
     -- The fields the editor keeps of an entry ("stars" in the file is star1 and star2 here).
     Added.FIELDS = {"name", "description", "attack", "defense", "level", "type", "attribute", "star1", "star2", "frame",
@@ -91,15 +94,15 @@ return function(helpers)
         return type(list) == "table" and list.next_id or FIRST_ID
     end
 
-    -- The file's added cards, in its order: {key, base, entry, given, locked, id}. The place of a key counts every
-    -- entry of the list, added or not, from 0. Ids rise in the list's order, and only a card the game makes once
-    -- has one.
+    -- The file's added cards, in its order: {key, base, at, entry, given, locked, id}. The place of a key counts every
+    -- entry of the list, added or not, from 0 (`at`, as key_of reads it). Ids rise in the list's order, and only a card
+    -- the game makes once has one.
     function Added.read(entries)
         local out, seen = {}, {}
         for at, entry in ipairs(type(entries) == "table" and entries or {}) do
             if is_object(entry) and entry.copy ~= nil and entry.replace == nil then
                 local key, base = key_of(entry, at - 1), number_of(entry.copy)
-                local item = {key = key, base = base, entry = entry, given = read_given(entry), locked = lock_of(entry, base)}
+                local item = {key = key, base = base, at = at - 1, entry = entry, given = read_given(entry), locked = lock_of(entry, base)}
                 for _, other in ipairs(seen[key] or {}) do other.locked = other.locked or DUPLICATE end
                 if seen[key] then item.locked = item.locked or DUPLICATE end
                 seen[key] = seen[key] or {}
@@ -138,9 +141,20 @@ return function(helpers)
 
     -- The card as the game makes it: the base's values, the given ones over them, drops true and opponents false
     -- when left out, and the base's name for a name that is none.
+    -- `copied_from_base(item)` (project.lua copy_base_of) is the base for the fields the game copies, when it
+    -- is not the base as it is now: the snapshot of the copy's place in the "cards" list as the file has it --
+    -- read at load, and again after every Save from the list it wrote (snapshots_from). Between an edit and
+    -- its Save the copy keeps its last snapshot. nil: the base as it is.
     function Added.card(item)
         local out, base = {}, item.base and base_of(item.base) or {}
-        for key, value in pairs(base) do out[key] = value end
+        -- The fields the game copies are the copied base's: the others are the base's now, as the game reads
+        -- them after every entry (its name, its pictures). A copied field that is nil stays nil: the base's
+        -- later value is never taken.
+        local copied_base = copied_from_base and copied_from_base(item) or item.snapshot
+        local copied = {}
+        for _, key in ipairs(COPIED_FROM_BASE) do copied[key] = true end
+        for key, value in pairs(base) do if not (copied_base and copied[key]) then out[key] = value end end
+        for key, value in pairs(copied_base or {}) do out[key] = value end
         for key, value in pairs(item.given) do out[key] = value end
         -- A copy of no disc card has no base name: its key names it, never nil (the list writes it).
         if out.name == nil or out.name == "" then out.name = base.name or item.key end

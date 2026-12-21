@@ -1411,6 +1411,7 @@ static int project_save(lua_State *L)
                           .equips = equip_edits,
                           .rituals = ritual_edits};
     JsonText out = {0};
+    JsonDocument *written = NULL; /* what the Save wrote, to hand back to the script */
     FILE *there;
     char *old = NULL;
     int status, ok = 0;
@@ -1532,6 +1533,10 @@ static int project_save(lua_State *L)
             *strrchr(directory, '/') = '\0';
             if (Paths_MakeDirs(directory)) snprintf(why, sizeof(why), "the mod's folder cannot be made");
             else ok = write_whole(path, &out, why, sizeof(why));
+            /* The written text, read back as opening the mod reads it: the script learns the
+             * "cards" list the writer really made (its snapshots). A read that fails is no
+             * failure of the Save: the file is written, and the script keeps what it had. */
+            if (ok) written = Json_Parse(out.text, why, sizeof(why));
         }
     }
     for (int i = 0; i <= request.count; i++) JsonText_Free(&fields[i]);
@@ -1548,8 +1553,24 @@ static int project_save(lua_State *L)
     free(old);
     if (status != LUA_OK) return lua_error(L);
     if (ok) {
+        /* true, and the written manifest as yfm.project.read gives one (nil if it could not be
+         * read back): the script's write callback takes it as its second value. */
         lua_pushboolean(L, 1);
-        return 1;
+        if (written) {
+            lua_pushcfunction(L, push_document);
+            lua_pushlightuserdata(L, (void *)(uintptr_t)Json_Root(written));
+            if (lua_pcall(L, 1, 1, 0) == LUA_OK) {
+                Json_Free(written);
+                return 2;
+            }
+            /* The file is written: a manifest that cannot be pushed is no failure of the Save
+             * (the script would say "Not saved" of a saved mod). Its error goes, and true stays. */
+            lua_pop(L, 1);
+            Json_Free(written);
+            return 1;
+        }
+        lua_pushnil(L);
+        return 2;
     }
     lua_pushnil(L);
     lua_pushstring(L, why);

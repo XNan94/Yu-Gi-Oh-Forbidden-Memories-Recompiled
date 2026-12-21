@@ -818,6 +818,18 @@ int main(void)
           "{\n"
           "    \"cards\": [{\"replace\": 1, \"finish\": \"n1\"}, {\"replace\": 1, \"name\": \"new\", \"title\": \"z\"}]\n"
           "}\n");
+    /* A card not touched: the entries of another card and the copies of it keep their order, while the
+     * touched card's entry is written. (A touched base's entries are folded into one, after its copies:
+     * insert_new.) */
+    {
+        static const ModProjectCard five[] = { { 5, "{\"attack\": 1}" } };
+        check("an untouched card's entries and copy keep their order",
+              "{\"id\": \"m\", \"cards\": [{\"replace\": 1, \"attack\": 1000}, {\"copy\": 1, \"id\": \"twin\"}, "
+              "{\"replace\": 1, \"attack\": 2200}]}", five, 1, NULL,
+              "{\n    \"id\": \"m\",\n    \"cards\": [\n        {\"replace\": 1, \"attack\": 1000},\n"
+              "        {\"copy\": 1, \"id\": \"twin\"},\n        {\"replace\": 1, \"attack\": 2200},\n"
+              "        {\"replace\": 5, \"attack\": 1}\n    ]\n}\n");
+    }
     /* A copy with no "id" is known to a save by its place in the array (cards.c): a moved one keeps its
      * old place as its "id", after its first member. */
     {

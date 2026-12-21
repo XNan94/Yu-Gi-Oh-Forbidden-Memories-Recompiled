@@ -167,7 +167,174 @@ local function test9()
     assert(type(written) == "table" and size(written) == 0, "a manifest read and saved untouched writes no card")
 end
 
--- A card's pictures, as cards.c reads them ("art", "thumbnail", "art_transparent").
+-- A copy takes its base as of its place in the file (cards.c add_entry: the entries in order, each copy
+-- made from the card as it is then), while a replace after it changes the base alone. As
+-- tests/pc/cards_order_test.c has it: a copy of card 1, then a replace of 1. The fields the game copies
+-- are project.lua's COPIED_FROM_BASE: name and description are not among them (cards.c Cards_NameCodes
+-- keeps the name of the disc card a base is).
+local function test10()
+    local function with_added(manifest)
+        local had = Project.Added
+        Project.Added = dofile((project_path:gsub("project%.lua$", "")) .. "added_cards.lua")
+        local p = project(manifest)
+        Project.Added = had
+        return p
+    end
+    local before = with_added({cards = {
+        {copy = 1, id = "twin"},
+        {replace = 1, attack = 2200, type = "Warrior", defense = 100, level = 3, attribute = 2, stars = {"Mars", "Sun"}},
+    }})
+    local item = before:added_cards()[1]
+    assert(item.snapshot ~= nil and item.snapshot.attack == 3000 and item.snapshot.type == 0,
+           "a copy before a replace keeps the base as it was")
+    assert(item.snapshot.defense == 2500 and item.snapshot.level == 8 and item.snapshot.attribute == 0 and
+           item.snapshot.star1 == 8 and item.snapshot.star2 == 1,
+           "every copied field, not the replace's: defense, level, attribute, stars")
+    local shown = before:added_card(item)
+    assert(shown.attack == 3000 and shown.type == 0 and shown.defense == 2500 and shown.level == 8 and
+           shown.attribute == 0 and shown.star1 == 8 and shown.star2 == 1,
+           "and its card is that: the disc's values, not the replace's")
+    assert(before:card(1).attack == 2200 and before:type_of(1) == 3, "the base itself has the replace's values")
+    assert(before:type_of(item.id) == 0, "the copy's type is the base's as of its place")
+
+    -- The effect: a replace that changes it does not reach a copy before it.
+    local effect = with_added({cards = {
+        {copy = 2, id = "shooter"},
+        {replace = 2, effect = 4},
+    }})
+    assert(effect:added_card(effect:added_cards()[1]).effect == 2 and effect:effect_of(effect:added_cards()[1].id) == 2,
+           "a copy before a replace of its base's effect plays as the base did")
+
+    -- A copy after the replace takes the replaced values: as before.
+    local after = with_added({cards = {
+        {replace = 1, attack = 2200, type = "Warrior"},
+        {copy = 1, id = "twin"},
+    }})
+    local later = after:added_cards()[1]
+    assert(later.snapshot == nil, "no replace later: no snapshot")
+    assert(after:added_card(later).attack == 2200 and after:added_card(later).type == 3,
+           "a copy after a replace takes its values")
+    assert(after:type_of(later.id) == 3, "and its type")
+
+    -- A variant is made in the game's second pass, after every replace: it takes the final values.
+    local variant = with_added({cards = {
+        {copy = 1, id = "shade", variant_permille = 500},
+        {replace = 1, attack = 2200},
+    }})
+    local shade = variant:added_cards()[1]
+    assert(shade.snapshot == nil and variant:added_card(shade).attack == 2200,
+           "a variant takes the values every replace leaves")
+
+    -- Between two replaces of its base, the copy sees the first one's values (it is made after it, before
+    -- the second), and a replace after it does not reach it.
+    local between = with_added({cards = {
+        {replace = 1, attack = 1000},
+        {copy = 1, id = "twin"},
+        {replace = 1, attack = 2200},
+    }})
+    local middle = between:added_cards()[1]
+    assert(middle.snapshot ~= nil and middle.snapshot.attack == 1000 and between:added_card(middle).attack == 1000,
+           "a copy between two replaces sees the first one's values")
+
+    -- Two copies of one base, one on each side of a replace: each sees its own place.
+    local two = with_added({cards = {
+        {copy = 1, id = "early"},
+        {replace = 1, attack = 2200},
+        {copy = 1, id = "late"},
+    }})
+    assert(two:added_card(two:added_cards()[1]).attack == 3000 and two:added_card(two:added_cards()[2]).attack == 2200,
+           "two copies of one base, each as of its place")
+
+    -- A field the copy gives itself is its own, over the snapshot.
+    local giving = with_added({cards = {
+        {copy = 1, id = "twin", attack = 1},
+        {replace = 1, attack = 2200},
+    }})
+    local giver = giving:added_cards()[1]
+    assert(giver.snapshot ~= nil and giver.snapshot.attack == 3000 and giving:added_card(giver).attack == 1,
+           "the copy's own attack is over its snapshot")
+
+    -- A locked copy (it makes two cards) is made by the game at its place too: it has the snapshot.
+    local locked = with_added({cards = {
+        {copy = 1, id = "many", count = 2},
+        {replace = 1, attack = 2200},
+    }})
+    local lots = locked:added_cards()[1]
+    assert(lots.locked and lots.snapshot ~= nil and lots.snapshot.attack == 3000, "a locked copy keeps its base as of its place")
+
+    -- Save takes the snapshots from the list the writer wrote (yfm.project.save hands it back as the
+    -- second value of `write`), never from a guess: the walk of Project.new on that list is the rule.
+    -- A writer that returns only true (an old one, a stub) leaves the snapshots as they are.
+    local reset = with_added({cards = {
+        {replace = 1, attack = 1000},
+        {copy = 1, id = "twin"},
+        {replace = 1, attack = 2200},
+    }})
+    local twin = reset:added_cards()[1]
+    assert(twin.snapshot ~= nil and reset:added_card(twin).attack == 1000, "before any change: the file's values")
+    reset:set(5, "attack", 1) -- another card: the base is untouched, and its entries keep their order
+    assert(not reset:is_touched(1) and reset:added_card(twin).attack == 1000, "another card touched: the snapshot stays")
+    reset:set(1, "attack", 500)
+    -- Between an edit and its Save the copy keeps the last snapshot: the file's, not a predicted one.
+    assert(reset:is_touched(1) and reset:added_card(twin).attack == 1000,
+           "the base touched, before the Save: the last snapshot stays")
+    -- The writer's list, as ModProject_Merge makes it: the touched base folded into one entry after the copy.
+    local before_attack, before_notes = reset:card(1).attack, reset:notes(1)
+    reset:save(function() return true, {cards = {{copy = 1, id = "twin"}, {replace = 1, attack = 500}}} end)
+    assert(reset:added_card(twin).attack == 3000 and reset:added_card(twin).type == 0,
+           "after the Save: the copy shows its base as of its place in the written list, with no replace before it")
+    -- The walk is made on a throwaway project: the live one is not touched but for the items' snapshot and at.
+    assert(reset:card(1).attack == before_attack and reset:notes(1) == before_notes,
+           "the Save leaves the live base card as it was: " .. tostring(reset:card(1).attack) .. " " .. tostring(reset:notes(1)))
+    -- A writer that says nothing of the list leaves that snapshot: no prediction of its own.
+    reset:set(1, "attack", 700)
+    reset:save(function() return true end)
+    assert(reset:added_card(twin).attack == 3000, "a Save that hands back no list keeps the snapshot")
+    -- The property of every written list: the session shows what a fresh Project.new of that same list
+    -- shows -- its copy's card and type -- and the live base is not touched by it.
+    local function saved_as_reopened(list, what)
+        local base_attack, base_notes = reset:card(1).attack, reset:notes(1)
+        reset:save(function() return true, {cards = list} end)
+        local reopened = with_added({cards = list})
+        local mine, theirs = reset:added_card(twin), reopened:added_card(reopened:added_cards()[1])
+        assert(mine.attack == theirs.attack and mine.type == theirs.type,
+               what .. ": the session is what a fresh load of the written list is: " ..
+               tostring(mine.attack) .. "/" .. tostring(mine.type) .. " ~ " .. tostring(theirs.attack) .. "/" .. tostring(theirs.type))
+        assert(reset:card(1).attack == base_attack and reset:notes(1) == base_notes,
+               what .. ": the live base card is left as it was")
+        return mine
+    end
+    -- The written list with a replace before the copy, as the writer makes it (the session's 900): the copy takes it.
+    reset:set(1, "attack", 900)
+    local taken = saved_as_reopened({{replace = 1, attack = 900}, {copy = 1, id = "twin"}},
+                                    "a replace before the copy in what was written")
+    assert(taken.attack == 900, "and it reaches the copy: " .. tostring(taken.attack))
+    -- The notes-only shape, as the writer makes it (a replace of the base with fields before the copy, a
+    -- notes-only entry of it after): the property again, and the notes-only entry after gives nothing.
+    local noted = {{replace = 1, attack = 700}, {copy = 1, id = "twin"}, {replace = 1, notes = "n"}}
+    reset:set(1, "attack", 700)
+    local noted_card = saved_as_reopened(noted, "a notes-only entry after the copy")
+    assert(noted_card.attack == 700, "the replace before it is what the copy took: " .. tostring(noted_card.attack))
+    -- And a copy before every replace of its base in what was written: the disc's values.
+    reset:set(1, "attack", 900)
+    local disc_card = saved_as_reopened({{copy = 1, id = "twin"}, {replace = 1, attack = 900}},
+                                        "a copy before every replace of the written list")
+    assert(disc_card.attack == 3000, "is the disc's: " .. tostring(disc_card.attack))
+
+    -- The trap threshold too (a field the game copies, COPIED_FROM_BASE): a copy of a trap card takes the
+    -- threshold the entries before it gave, not one a replace after it gives. It is no field of the card:
+    -- read_entry keeps it in trap_points, which trap_of reads (as the screen does).
+    local trap = with_added({cards = {
+        {replace = 4, trap_threshold = 900},
+        {copy = 4, id = "stopper"},
+        {replace = 4, trap_threshold = 1500},
+    }})
+    local stopper = trap:added_cards()[1]
+    assert(stopper.snapshot ~= nil and stopper.snapshot.trap_threshold == 900 and trap:added_card(stopper).trap_threshold == 900,
+           "a copy between two replaces of its base keeps its trap threshold as of its place")
+    assert(trap:trap_of(4) == 1500 and trap:fields(4).trap_threshold == 1500, "the base itself has the last replace's threshold")
+end
+
 local function art_tests()
     local function art_of(entries, id)
         local manifest = entries and {cards = entries} or nil
@@ -3332,6 +3499,7 @@ end
 for _, test in ipairs({test1, test2, test3, test4, test5, test6, test7, test8, test9}) do test() end
 names_tests()
 search_tests()
+test10() -- after the ones that read the disc, which counts its reads
 art_tests()
 if pools_path then drops_tests() decks_tests() duelist_pools_tests() end
 if fusion_path then fusion_tests() ritual_tests() ritual_merge_tests() ritual_effect_tests() ritual_unread_tests() ritual_retype_tests() end
