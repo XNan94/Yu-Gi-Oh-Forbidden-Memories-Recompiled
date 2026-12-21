@@ -96,6 +96,8 @@ each opens what the other saved.
   the number it has without (`not the mod's`); one pressed is typed, within the bounds shown, and emptied, or **As the game
   has it**, it is the game's again. They are the mod's `"limits"`, `"chest_overflow"`, `"equip_bonus_default"` and
   `"trap_thresholds"`: what the editor does not know of those stays (`editor/numbers.lua`).
+  A field opened and closed (Done, Escape, a press elsewhere) with nothing typed writes nothing: the file's value stays
+  exactly as it is, even one the screen shows otherwise (out of its bounds, or of another type).
 - **Mod**: the name, author, version and description the Mods window shows. Only the ones you change are written; an
   emptied author, version or description is taken out of `mod.json`. The folder and the id stay.
 - The first mod you open starts on the card the game showed behind the editor, and the bar says so ("Kuriboh is on the
@@ -170,6 +172,41 @@ screen changed, the fusion rules the Fusions screen changed, and the ritual rule
 A change to a disc's card goes before its copies in `"cards"`, as the game makes a copy from its base as the entries
 before it left it; one in an older file that stands after its copy is left there.
 Every other key, entry and file of the mod stays as it was. Comments in a `mod.json` written by hand are lost, as with the FM Editor.
+
+## The Duel screen group
+
+Values, **Duel screen**, edits the duel's screen: `mod.json`'s `"ui"."duel"`, as the game reads it
+(`src/pc/platform/ui_config.c`, `UiConfig_Read`). It is the LP halves (`lp_opponent`, `lp_player`), the
+FIELD box's name (`field`), the card bar (`card_bar`) and its parts (name, ATK, DEF, the type's icon, the
+stars, a magic card's word), and the two cursors (`hand_cursor`, `field_cursor`). Each has what the game
+gives it: where it sits (`x`, `y`), its size (`scale`), its colour (`tint`; the LP halves' digits too), a
+yes/no `"hide"`, and the LP halves' own word in place of COM or YOU (`label`). The card bar itself takes no
+`x`, `y` or `scale`: its parts move about on it, the bar's name's letters apart or together too
+(`spacing`).
+
+- What it writes is the `"ui"` member of the mod, whole, with every other key of it kept as the file has
+  it (`src/pc/mods/mod_project.c` `ModProject_Members`, written by `ModProject_Merge`); a key changed is
+  written where the file has it, and one the file has not goes at the end.
+- Bounds: `x` -400 to 400, `y` -300 to 300, `scale` 25 to 400, `spacing` -3 to 2. The LP halves stop at
+  161 and the FIELD box at 130, not 400: the game slides them off the screen sideways at the duel's end,
+  and `UiConfig_ScaleMax` keeps them no larger than still leaves the screen where they slide to (their
+  reach at 161 is 64, at 130 36). 161 is the LP halves' size without a picture of their own; with an
+  `"image"` the game allows up to 201, which this group does not set yet. The cursors do not slide, so they
+  take the most, 400. `pc_ui_config`
+  (`tests/pc/ui_config_test.c`) and `pc_editor_screens` (58e) check the same numbers, so changing one side
+  alone fails a test.
+- Colours are written `"#RRGGBB"`, and shown so: a number in a file (`16744448`) is read as its colour
+  (`#FF8000`), and what is no colour at all (a table, a word of other letters) is shown as the game's
+  white. What is typed is written only when it is six hex digits, with or without the `#`.
+- The LP halves' word is 15 bytes at most (`UI_LABEL` is 16, with the 0), cut between two letters, never
+  inside one (`Numbers.label`); empty is the game's own, COM or YOU.
+- A file's value is shown as the game takes it: a size past the editor's bound as the file has it (with a
+  picture the game allows more), an `x`, `y` or `spacing` out of its range as the game's own, because
+  `ui_config.c`'s `int_member` refuses it.
+- A yes/no row opens no text field, so a phone shows no keyboard for it. A colour or a word the file has is
+  selected when its field gets the focus (opened, pressed or reached by Tab), so typing replaces it.
+- Pictures are not in this group yet: `"image"`, `"width"` and `"height"` are kept as the file has them,
+  and changed in `mod.json`.
 
 ## The Fusions tab
 

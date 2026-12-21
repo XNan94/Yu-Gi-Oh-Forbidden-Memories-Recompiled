@@ -489,7 +489,7 @@ end
 -- The tables of the game's numbers ("limits" and the like): read and set as the file's own value, which is never changed in
 -- place, and written where the file has it (mod_project.c ModProject_Members). What the editor does not know of one stays in
 -- it, for the value set is the file's with a change (editor/numbers.lua).
-Project.MEMBERS = {"limits", "chest_overflow", "equip_bonus_default", "trap_thresholds", "starter", "starter_pools", "guardian_stars", "packs", "tower", "data"}
+Project.MEMBERS = {"limits", "chest_overflow", "equip_bonus_default", "trap_thresholds", "starter", "starter_pools", "guardian_stars", "packs", "tower", "data", "ui"}
 
 function Project:member(name)
     local edit = self.member_edits[name]

@@ -131,7 +131,9 @@ static void sliding_ones_move_up_and_down(void)
 /* No larger than leaves the screen at the nearest place the game slides it
  * to (the panel's middle at 384, the box's at -36): the panel's half with a
  * fifth digit reaches 40 from its middle, a picture of the element's size
- * 32; the box 28. */
+ * 32; the box 28. The numbers are also the editor's fields' highs
+ * (editor/numbers.lua ELEMENTS): 161, 130, 400 -- tests/pc/editor_screens_test.lua
+ * 58e checks them there, so changing one side alone fails a test. */
 static void sliding_ones_leave_the_screen(void)
 {
     const UiConfig *config;

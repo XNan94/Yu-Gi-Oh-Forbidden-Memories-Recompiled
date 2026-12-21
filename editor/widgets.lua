@@ -186,7 +186,7 @@ function W:field(id, x, y, width, text, options)
         state.text, state.caret, state.all = text, #text + 1, nil
     end
     if self.select and self.focus_id == id then -- a focus given by W:focus: a number selected whole
-        state.all = options and options.digits and text ~= "" or nil
+        state.all = options and (options.digits or options.select) and text ~= "" or nil
         self.select = nil
     end
     local focused = self.focus_id == id
@@ -265,10 +265,10 @@ function W:focus(id, select)
     end
 end
 
--- The focus moved here by a press or Tab: a number is selected whole.
+-- The focus moved here by a press or Tab: a number (or a field that asks for it, `select`) is selected whole.
 local function enter(self, g)
     self.focus_id, self.select = g.id, nil
-    state_of(self, g.id).all = g.options.digits and state_of(self, g.id).text ~= "" or nil
+    state_of(self, g.id).all = (g.options.digits or g.options.select) and state_of(self, g.id).text ~= "" or nil
 end
 
 -- The caret goes to the character nearest to x.
