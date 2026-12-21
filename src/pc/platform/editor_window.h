@@ -26,6 +26,12 @@ int EditorWindow_Redraws(void);
 int EditorWindow_Grabs(int x, int y);
 void EditorWindow_Drag(int x, int y, int dy);
 int EditorWindow_TextFocus(void);
+/* The field with the focus, as a number (0: none), so one field is told from another. */
+int EditorWindow_TextField(void);
+/* The system took the on-screen keyboard away while we showed it: the editor's event of
+ * it ({type = "keyboard", shown = false}), which leaves the focused field as one Escape
+ * does (the picker stays open, its search's text kept). 1 when the editor changed. */
+int EditorWindow_KeyboardHidden(void);
 /* 1 to close now, 0 when the scripts ask about unsaved changes first. */
 int EditorWindow_RequestClose(void);
 /* The system's file chooser for a picture (yfm.ui.choose_picture, editor_ui.h),

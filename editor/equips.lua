@@ -67,18 +67,32 @@ return function(app)
         for i, each in ipairs(list) do if each == card then return i end end
     end
 
+    -- Whether the picker takes the window: open, with its search focused and a finger's keyboard up (main.lua draws
+    -- no tabs and no bar then). A picker opened by a key press gets the focus after the draw that opened it.
+    function screen.whole() return picking and w:typing("pick_search") end
+
     -- The picker: a search and the disc's cards it finds.
-    local function draw_picker(x, y, room, height, gap)
+    local function draw_picker(x, y, room, height, gap, width)
         local u = ui.unit
         local tag = ui.text_width("Search") + 8 * u
         local cancel = ui.text_width("Cancel") + 24 * u
         local found = pick_found()
+        if screen.whole() then
+            -- From the window's top, over its own background, as far as the keyboard and no further than one row
+            -- under the search needs at least: the search and the rows are all above it.
+            x, y, room = gap, gap // 2, width - 2 * gap
+            ui.fill(0, 0, width, height, app.colors.background)
+            height = math.max(math.min(height, app.above_keyboard(height)), y + w.row + gap // 2 + w.row)
+        end
         w:label(x, y, tag, "Search", app.colors.muted)
         w:field("pick_search", x + tag, y, room - tag - cancel - gap, pick_search,
                 {max = 30, keeps = true, placeholder = "A name or number"})
         w:button("cancel_pick", x + room - cancel, y, cancel, "Cancel")
         y = y + w.row + gap // 2
-        w:list("pick_found", x, y, room, math.max(height - y - gap, w.row), #found, function(i)
+        -- As many whole rows as the room has: a row only begun is not drawn (its text would be under the keyboard).
+        local rows_height = screen.whole() and math.max((height - y) // w.row * w.row, w.row) or
+            math.max(height - y - gap, w.row)
+        w:list("pick_found", x, y, room, rows_height, #found, function(i)
             return card_row(found[i])
         end, #found > 0 and 1 or nil)
     end
@@ -90,7 +104,7 @@ return function(app)
         local tag = ui.text_width("Search") + 8 * u
         -- While the picker is open it has the only search on the screen, where this one was (a row
         -- more for its list): the text stays in `search` for when it closes.
-        if picking then return draw_picker(x, y, room, height, gap) end
+        if picking then return draw_picker(x, y, room, height, gap, width) end
         w:label(x, y, tag, "Search", app.colors.muted)
         w:field("search", x + tag, y, room - tag, search, {max = 30, keeps = true, placeholder = "Monster name or number"})
         y = y + w.row + gap // 2
@@ -149,6 +163,13 @@ return function(app)
             if action.kind == "change" then search = action.text end
         elseif key == "pick_search" then
             if action.kind == "change" then pick_search = action.text end
+            -- Enter takes the first card found, as a tap on its row would (Escape's done has no enter).
+            if action.kind == "done" and action.enter then
+                local found = pick_found()
+                -- With nothing found the search keeps the focus (Enter gave it up, widgets.lua): the keyboard stays.
+                if found[1] then screen.act({id = "pick_found", kind = "row", row = 1})
+                else w:focus("pick_search") end
+            end
         elseif key == "equips" and action.row then
             equip, selected = app.project:equip_cards()[action.row], nil
         elseif key == "monsters" and action.row then
@@ -156,6 +177,7 @@ return function(app)
             if row then selected = {equip = row.equip, monster = row.monster} end
         elseif key == "add_monster" then
             picking, pick_search = true, ""
+            w:focus("pick_search")
         elseif key == "cancel_pick" then
             picking = false
         elseif key == "pick_found" and action.row then

@@ -222,12 +222,15 @@ function draw(width, height)
     -- A field of several lines needs the room above the keyboard: the tabs give way while it is written in.
     local writing = ui.touch > 0 and app.w:writing()
     app.writing = writing -- for the screens, which ask while the last draw is already gone
+    -- A picker with a finger's keyboard up takes the window: no tabs, no bar, so that its search and rows are above
+    -- the keyboard (draw_picker of the screens).
+    local whole = not app.asking and screens[screen].whole and screens[screen].whole() or false
     app.w:begin()
     local top = app.w.row + 16 * ui.unit
-    if not writing then top = top + tabs(width, top) end
+    if not writing and not whole then top = top + tabs(width, top) end
     screens[screen].draw(top, width, height)
     if app.asking then app.w:shut() end
-    bar(width)
+    if not whole then bar(width) end
     app.w:finish()
     local waiting = app.w.waiting
     if #waiting > 0 or writing ~= (ui.touch > 0 and app.w:writing()) then
@@ -277,6 +280,14 @@ function event(e)
         if app.project then screens.cards.picture(e) end
         return true
     end
+    -- The on-screen keyboard hidden by the system (sdl.c's panel_after): not a key of the screen's. True only when
+    -- it changed something (a field was left), so the panel redraws only then, and nothing at all while a question
+    -- is up (it answers the next key first, as Escape does) or while events wait for the next draw (they may change
+    -- the field): the field keeps its focus.
+    if e.type == "keyboard" then
+        if e.shown or app.asking or #app.w.waiting > 0 then return false end
+        return keyboard_hidden()
+    end
     if #app.w.waiting > 0 then -- behind what waits for the next draw
         app.w.waiting[#app.w.waiting + 1] = e
         return true
@@ -295,6 +306,18 @@ end
 
 function grabs(x, y) return app.w:grabs(x, y) end
 function text_focus() return app.w:focused() ~= nil end
+-- The field focused, as a number, so that C tells one field from another (0: none). panel_after (sdl.c) starts the
+-- keyboard again only when it changes.
+function text_field() return app.w:field_number() end
+
+-- The system's on-screen keyboard hid itself (a phone's first Back does that): the field focused is left exactly as
+-- one Escape leaves it -- its done, without enter, so a picker stays open and a typed search keeps its text. sdl.c
+-- delivers it only for the field it started the keyboard for (panel_text_field), so nothing else is checked here.
+function keyboard_hidden()
+    if not app.w:focused() then return false end
+    act(app.w:focus(nil))
+    return true
+end
 
 -- The window's close button: 1 closes now.
 function request_close()

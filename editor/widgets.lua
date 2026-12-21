@@ -255,6 +255,16 @@ end
 
 function W:focused() return self.focus_id end
 
+-- Whether a field has the focus with a finger's keyboard up: a picker's search then takes the window (main.lua).
+function W:typing(id) return self.ui.touch > 0 and self.focus_id == id end
+
+-- The field with the focus, as its place among those drawn (0: none): one field is told from another by it.
+function W:field_number()
+    if not self.focus_id then return 0 end
+    for i, g in ipairs(self.widgets) do if g.id == self.focus_id and g.kind == "field" then return i end end
+    return 0
+end
+
 -- Gives a field the focus (nil: none has it). The one that had it is done: its action.
 -- A field not drawn yet (the next frame's) takes it then; `select` selects its number whole, as a press does.
 function W:focus(id, select)

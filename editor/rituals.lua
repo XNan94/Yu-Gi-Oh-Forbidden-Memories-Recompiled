@@ -81,18 +81,32 @@ return function(app)
         return false
     end
 
+    -- Whether the picker takes the window: open, with its search focused and a finger's keyboard up (main.lua draws
+    -- no tabs and no bar then). A picker opened by a key press gets the focus after the draw that opened it.
+    function screen.whole() return picking ~= nil and w:typing("pick_search") end
+
     -- The picker: a search and the cards it finds -- the mod's own first (pool_search).
-    local function draw_picker(x, y, room, height, gap)
+    local function draw_picker(x, y, room, height, gap, width)
         local u = ui.unit
         local tag = ui.text_width("Search") + 8 * u
         local cancel = ui.text_width("Cancel") + 24 * u
         local found = app.project:pool_search(pick_search)
+        if screen.whole() then
+            -- From the window's top, over its own background, as far as the keyboard and no further than one row
+            -- under the search needs at least: the search and the rows are all above it.
+            x, y, room = gap, gap // 2, width - 2 * gap
+            ui.fill(0, 0, width, height, app.colors.background)
+            height = math.max(math.min(height, app.above_keyboard(height)), y + w.row + gap // 2 + w.row)
+        end
         w:label(x, y, tag, "Search", app.colors.muted)
         w:field("pick_search", x + tag, y, room - tag - cancel - gap, pick_search,
                 {max = 30, keeps = true, placeholder = "A name or number"})
         w:button("cancel_pick", x + room - cancel, y, cancel, "Cancel")
         y = y + w.row + gap // 2
-        w:list("pick_found", x, y, room, math.max(height - y - gap, w.row), #found, function(i)
+        -- As many whole rows as the room has: a row only begun is not drawn (its text would be under the keyboard).
+        local rows_height = screen.whole() and math.max((height - y) // w.row * w.row, w.row) or
+            math.max(height - y - gap, w.row)
+        w:list("pick_found", x, y, room, rows_height, #found, function(i)
             return card_row(found[i])
         end, found[1])
     end
@@ -164,7 +178,7 @@ return function(app)
 
         -- The picker is drawn as it is, over the whole width, where the search was: it has its own
         -- search, so the screen's is not drawn while it is open (its text stays).
-        if picking then return draw_picker(x, y, room, height, gap) end
+        if picking then return draw_picker(x, y, room, height, gap, width) end
         local list = rows()
         -- The chosen row may be gone since (a Take out hides a ritual the disc does not have).
         if selected and not row_of(list, selected) then selected = nil end
@@ -289,6 +303,13 @@ return function(app)
             if kind == "change" then search = action.text end
         elseif key == "pick_search" then
             if kind == "change" then pick_search = action.text end
+            -- Enter takes the first card found, as a tap on its row would (Escape's done has no enter).
+            if kind == "done" and action.enter then
+                local found = app.project:pool_search(pick_search)
+                -- With nothing found the search keeps the focus (Enter gave it up, widgets.lua): the keyboard stays.
+                if found[1] then screen.act({id = "pick_found", kind = "row", row = 1})
+                else w:focus("pick_search") end
+            end
         elseif key == "cancel_pick" then
             picking = nil
         elseif key == "pick_found" and action.row then
@@ -296,8 +317,10 @@ return function(app)
             if found[action.row] then picked(found[action.row]) end
         elseif key and key:match("^pick_tribute%d$") then
             picking, pick_search = key:sub(6), ""
+            w:focus("pick_search")
         elseif key == "pick_result" then
             picking, pick_search = "result", ""
+            w:focus("pick_search")
         elseif key == "take_out" and selected then
             app.project:set_ritual(selected, nil, nil, nil)
             if not row_of(rows(), selected) then selected = nil end

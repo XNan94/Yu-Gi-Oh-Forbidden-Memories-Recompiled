@@ -398,6 +398,30 @@ void EditorWindow_Drag(int x, int y, int dy)
 
 int EditorWindow_TextFocus(void) { return ask("text_focus", NULL, NULL, 0) != 0; }
 
+/* The field with the focus, as a number (0: none): panel_after starts the keyboard again only when it changes. */
+int EditorWindow_TextField(void) { return ask("text_field", NULL, NULL, 0); }
+
+/* The system took the on-screen keyboard away (Panel_KeyboardHidden, sdl.c): the editor's event of it, as the event
+ * scripts read them (editor/main.lua: the focused field is left as one Escape leaves it). 1 when it changed the
+ * editor's state. */
+static int push_keyboard(lua_State *L, void *context)
+{
+    (void)context;
+    lua_newtable(L);
+    set_string(L, "type", "keyboard");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "shown");
+    return 1;
+}
+
+int EditorWindow_KeyboardHidden(void)
+{
+    if (!working()) return 0;
+    int changed = ask("event", push_keyboard, NULL, 0) != 0;
+    if (changed) redraw = 1;
+    return changed;
+}
+
 int EditorWindow_RequestClose(void)
 {
     int now = ask("request_close", NULL, NULL, 1) != 0;

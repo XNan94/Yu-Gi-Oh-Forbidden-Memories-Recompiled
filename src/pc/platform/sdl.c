@@ -837,6 +837,11 @@ void HERE(Platform_OpenControls)(void)
  * desktop too, for testing. The game is paused while one shows (its picture
  * is covered and the panel has the input) and goes on at its speed after. */
 static int panel_paused, panel_clock_rate, panel_typing;
+/* We started the on-screen keyboard for the panel's field (panel_after), and the field it was started for: the system
+ * may drop it by itself (Android's Back hides the IME, SDL's DummyEdit says so with SDL_StopTextInput), and the panel
+ * has to hear of that once (Panel_KeyboardHidden). */
+static int panel_text_started;
+static int panel_text_field;
 static int panel_overlay(void)
 {
 #ifdef SDL_PLATFORM_ANDROID
@@ -933,8 +938,14 @@ static void open_panel(int kind)
 static void panel_after(int tapped)
 {
     int typing = Panel_TextFocus();
-    if (typing && (!panel_typing || tapped)) SDL_StartTextInput(window); /* a tap on the field shows it again */
-    else if (!typing && panel_typing) {
+    /* The field focused, as the editor's widgets count them (editor/main.lua's text_field): a change of it is what
+     * starts the keyboard again after the system dropped it, never the same field every frame. */
+    int field = Panel_TextField();
+    if (typing && (!panel_typing || tapped || field != panel_text_field)) {
+        SDL_StartTextInput(window); /* a tap on the field, or another field, shows it again */
+        panel_text_started = 1;
+        panel_text_field = field;
+    } else if (!typing && panel_typing) {
         if (text_taken) SDL_StartTextInput(window);   /* a mod's field still has the keyboard: back to it */
         else SDL_StopTextInput(window);
     }
@@ -942,6 +953,10 @@ static void panel_after(int tapped)
         panel_typing = typing;
         layout_panel(); /* the side keys' strip: left out while typing, back after */
         menu_dirty = 1;
+    }
+    if (!typing) {
+        panel_text_started = 0;
+        panel_text_field = 0;
     }
     panel_typing = typing;
     if (Panel_Shown()) return;
@@ -3108,6 +3123,21 @@ static void pump(void)
 #endif
     if (Panel_Shown()) {
         run_event_script(current_frame);
+        /* The system may hide the on-screen keyboard by itself (a phone's Back: SDL's Java stops text input):
+         * the panel hears of it once, so that field is left as one Escape leaves it. Only where there is such
+         * a keyboard (a desktop's alt-tab may stop text input too, and must leave no field), and only for the
+         * field we started it for. */
+        /* A field focused in the same event that drew it first (a picker's search, focused as it opens) had
+         * no place yet when panel_after took it (0): it is taken now, once drawn. */
+        if (panel_text_started && panel_text_field == 0 && Panel_TextFocus()) panel_text_field = Panel_TextField();
+        if (panel_text_started && Panel_TextFocus() && Panel_TextField() == panel_text_field && window &&
+            SDL_HasScreenKeyboardSupport() && !SDL_TextInputActive(window)) {
+            panel_text_started = 0;
+            if (Panel_KeyboardHidden()) {
+                menu_dirty = 1;
+                panel_after(0); /* no longer typing: the panel takes its whole width again at once */
+            }
+        }
         if (Panel_Tick()) menu_dirty = 1;
 #ifdef SDL_PLATFORM_ANDROID
         /* A replay the Mods import handed over (replay_hand_over): its question is the game's notice, over the

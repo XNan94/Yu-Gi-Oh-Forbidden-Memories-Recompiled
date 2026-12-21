@@ -3366,7 +3366,8 @@ local function naming_tests()
                 for _, t in ipairs(texts) do
                     local room = width - t.x
                     for _, f in ipairs(fills) do
-                        if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
+                        -- A fill one unit wide is a focused field's caret, not the text's container.
+                        if f.w > ui.unit and f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
                             room = f.x + f.w - t.x
                         end
                     end
@@ -3723,7 +3724,8 @@ local function naming_tests()
             for _, t in ipairs(texts) do
                 local room = 1600 - t.x
                 for _, f in ipairs(fills) do
-                    if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
+                    -- A fill one unit wide is a focused field's caret, not the text's container.
+                    if f.w > ui.unit and f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
                         room = f.x + f.w - t.x
                     end
                 end
@@ -3796,7 +3798,8 @@ local function naming_tests()
                 if t.middle > below then
                     local room = width - t.x
                     for _, f in ipairs(fills) do
-                        if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
+                        -- A fill one unit wide is a focused field's caret, not the text's container.
+                        if f.w > ui.unit and f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
                             room = f.x + f.w - t.x
                         end
                     end
@@ -3840,7 +3843,8 @@ local function naming_tests()
                     if t.middle > below then
                         local room = width - t.x
                         for _, f in ipairs(fills) do
-                            if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
+                            -- A fill one unit wide is a focused field's caret, not the text's container.
+                            if f.w > ui.unit and f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
                                 room = f.x + f.w - t.x
                             end
                         end
@@ -4071,6 +4075,244 @@ local function naming_tests()
         once("Fusions", "Card name or number", "First card", "1", "Cancel")
         once("Rituals", "Card name or number", "Card 2", "1", "Cancel")
         show()
+    end)
+
+    -- What sdl.c calls on the editor when the on-screen keyboard hides (main.lua's keyboard_hidden), then the redraw
+    -- the panel makes after an event.
+    local function app_keyboard_hidden() local redraw = event({type = "keyboard", shown = false}) show() return redraw end
+
+    -- A picker opened: Fusions' First card, Equips' Add a monster (an equip chosen first), Rituals' first tribute.
+    local function picker_of(tab, before, opener)
+        open_own()
+        press(tab)
+        if before then before() end
+        press(opener)
+        assert(has("Cancel") and has("A name or number"), tab .. ": the picker is open")
+    end
+
+    check("54i. opening a picker puts the focus in its search at once: Fusions, Equips and Rituals", function()
+        -- The ritual's result button too, not only a tribute: it opens the picker its own way.
+        for _, each in ipairs({{"Fusions", nil, "First card"},
+                               {"Equips", function() press("004  Card 4") end, "Add a monster"},
+                               {"Rituals", function() press("024  Card 24") end, "Card 2"},
+                               {"Rituals", function() press("024  Card 24") end, "Card 5"}}) do
+            picker_of(each[1], each[2], each[3])
+            assert(focused_field() == "A name or number",
+                   each[1] .. " (" .. each[3] .. "): the search has the focus at once, not " .. tostring(focused_field()))
+            type("card 6")
+            assert(has("006  Card 6"), each[1] .. " (" .. each[3] .. "): typed at once")
+        end
+    end)
+
+    check("54j. Enter in a picker's search takes the first row found, as a tap would, and closes the picker", function()
+        picker_of("Fusions", nil, "First card")
+        press("A name or number")
+        type("card 20")
+        assert(has("020  Card 20"), "Fusions: the row found")
+        key("enter")
+        assert(not has("Cancel"), "Fusions: the picker is closed")
+        assert(starts("Card 20 +"), "Fusions: the first card found is the one taken: " .. tostring((starts("Card"))))
+        picker_of("Equips", function() press("004  Card 4") end, "Add a monster")
+        press("A name or number")
+        type("card 6")
+        key("enter")
+        assert(not has("Cancel"), "Equips: the picker is closed")
+        assert(has("006  Card 6"), "Equips: the first card found is in the equip's list")
+        picker_of("Rituals", function() press("024  Card 24") end, "Card 2")
+        press("A name or number")
+        type("card 22")
+        key("enter")
+        assert(not has("Cancel"), "Rituals: the picker is closed")
+        assert(starts("Card 22 + Card 3 + Card 4 = Card 5"),
+               "Rituals: the first card found is the tribute: " .. tostring((starts("Card"))))
+        -- Enter with nothing found: the picker stays open, and the search keeps the focus (the keyboard stays up).
+        for _, each in ipairs({{"Fusions", nil, "First card"},
+                               {"Equips", function() press("004  Card 4") end, "Add a monster"},
+                               {"Rituals", function() press("024  Card 24") end, "Card 2"}}) do
+            picker_of(each[1], each[2], each[3])
+            press("A name or number")
+            type("zzzz")
+            key("enter")
+            assert(has("Cancel"), each[1] .. ": nothing found, the picker stays open")
+            -- focused_field is the focused field's drawn text, here what was typed, not the placeholder.
+            assert(focused_field() == "zzzz",
+                   each[1] .. ": nothing found, the search keeps the focus: " .. tostring(focused_field()))
+        end
+    end)
+
+    check("54k. Escape in a picker leaves the field, then closes it, and the card picked before stays", function()
+        -- Equips: a monster picked, the picker opened again and escaped twice; then a search finding nothing.
+        open_own()
+        press("Equips")
+        press("004  Card 4")
+        press("Add a monster")
+        press("A name or number")
+        type("card 6")
+        press("006  Card 6")
+        assert(has("006  Card 6"), "the monster is in the equip's list")
+        press("Add a monster")
+        press("A name or number")
+        key("escape")
+        assert(has("Cancel"), "the first Escape leaves the field: the picker stays")
+        assert(focused_field() == nil, "and no field has the focus")
+        key("escape")
+        assert(not has("Cancel"), "the second Escape closes it")
+        assert(has("006  Card 6"), "and the pair picked before is still in the list")
+        press("Save")
+        local entries = saved[#saved].equips
+        local in_file = false
+        for _, value in ipairs(entries and entries[1].add or {}) do in_file = in_file or value == 6 end
+        assert(in_file, "the file has it: " .. tostring(entries and entries[1].add and table.concat(entries[1].add, " ")))
+        press("Add a monster")
+        press("A name or number")
+        type("zzzz")
+        assert(not has("006  Card 6"), "a search that finds nothing")
+        key("escape")
+        key("escape")
+        assert(not has("Cancel") and has("006  Card 6"), "the pair stays after a search that found nothing")
+        -- Rituals: a tribute set, the picker opened again and escaped twice.
+        open_own()
+        press("Rituals")
+        press("024  Card 24")
+        press("Card 2")
+        press("A name or number")
+        type("card 22")
+        press("022  Card 22")
+        assert(starts("Card 22 + Card 3 + Card 4 = Card 5"), "the tribute is set")
+        press("Card 22")
+        press("A name or number")
+        key("escape")
+        key("escape")
+        assert(not has("Cancel") and starts("Card 22 + Card 3 + Card 4 = Card 5"), "the tribute stays after two Escapes")
+        press("Save")
+        local rule = saved[#saved].rituals[1]
+        assert(rule and rule.tributes[1] == 22, "the file has it: " .. tostring(rule and rule.tributes and rule.tributes[1]))
+        -- Fusions: the First card set, the picker opened again and escaped twice.
+        open_own()
+        press("Fusions")
+        press("First card")
+        press("A name or number")
+        type("card 20")
+        press("020  Card 20")
+        assert(starts("Card 20 +"), "the first card is set")
+        press("First card")
+        press("A name or number")
+        key("escape")
+        key("escape")
+        assert(not has("Cancel") and starts("Card 20 +"), "the first card stays after two Escapes")
+    end)
+
+    check("54l. with a picker open and its search focused, its rows are drawn above a finger's keyboard", function()
+        -- Pressed at the usual size (960x720, no finger), then drawn at the phone's to look at it, as 54g does.
+        local function at_phone(width, height, unit, touch, look)
+            local had_unit, had_touch = ui.unit, ui.touch
+            ui.unit, ui.touch = unit, touch
+            texts, fills = {}, {}
+            local ok, why = pcall(function() draw(width, height) look() end)
+            ui.unit, ui.touch = had_unit, had_touch
+            show()
+            if not ok then error(why, 0) end
+        end
+        -- The line a finger's keyboard starts at: main.lua's app.above_keyboard.
+        local function keyboard_line(height) return height * 9 // 20 end
+        for _, size in ipairs({{1600, 720, 2, 90}, {640, 480, 1, 90}}) do
+            local width, height, unit, touch = size[1], size[2], size[3], size[4]
+            local top_of_keyboard = keyboard_line(height)
+            local where = width .. "x" .. height .. ", touch " .. touch .. ": "
+            -- The picker's found rows: the ones drawn after its search field, as "nnn  Name" or "+  Name".
+            local function rows_above(what)
+                assert(focused_field() == "A name or number", where .. what .. ": the search is focused")
+                local search = has("A name or number")
+                assert(search, where .. what .. ": the search is drawn")
+                local count = 0
+                for _, t in ipairs(texts) do
+                    if t.middle > search.middle and (t.text:match("^%d%d%d  ") or t.text:sub(1, 3) == "+  ") then
+                        count = count + 1
+                        assert(t.middle < top_of_keyboard,
+                               where .. what .. ': "' .. t.text .. '" is under the keyboard: ' .. t.middle ..
+                               " past " .. top_of_keyboard)
+                    end
+                end
+                assert(count > 0, where .. what .. ": no found row is drawn")
+            end
+            open_own()
+            press("Fusions")
+            press("First card")
+            at_phone(width, height, unit, touch, function() rows_above("Fusions") end)
+            open_own()
+            press("Equips")
+            press("004  Card 4")
+            press("Add a monster")
+            at_phone(width, height, unit, touch, function() rows_above("Equips") end)
+            open_own()
+            press("Rituals")
+            press("024  Card 24")
+            press("Card 2")
+            at_phone(width, height, unit, touch, function() rows_above("Rituals") end)
+        end
+    end)
+
+    check("54m. the system hiding the keyboard leaves the field as one Escape does: the picker stays, and the next Escape closes it", function()
+        -- A phone's first Back is taken by Android to hide the keyboard: the editor gets no key, only
+        -- keyboard_hidden (from sdl.c, for the field it started the keyboard for).
+        ui.touch = 44
+        open_own()
+        press("Fusions")
+        press("First card")
+        press("A name or number")
+        type("card 20")
+        -- focused_field is the focused field's drawn text: what was typed, not the placeholder.
+        assert(focused_field() == "card 20", "the search is focused, the keyboard up")
+        assert(app_keyboard_hidden(), "the system hides it")
+        assert(focused_field() == nil, "the field is left, as an Escape leaves it")
+        assert(has("Cancel"), "and the picker stays open")
+        -- The search is still drawn, unfocused: its text is kept, not lost (an unfocused field draws it as it is).
+        assert(has("card 20"), "the search's text is kept, not lost")
+        key("escape")
+        assert(not has("Cancel"), "the next Escape closes the picker")
+        -- The keyboard hiding while no field is focused does nothing.
+        assert(app_keyboard_hidden() == false, "no field focused: nothing hidden")
+        -- Another picker's search: it is left too, and that picker stays open.
+        press("First card")
+        press("A name or number")
+        press("Cancel")
+        press("Second card")
+        press("A name or number")
+        assert(app_keyboard_hidden(), "hidden")
+        assert(focused_field() == nil and has("Cancel"), "the second search is left, the picker still open")
+        -- With a question up the field keeps its focus (the question answers the next key first, as Escape does):
+        -- a change not saved makes it ask, and the picker's search has the focus. The change is made as
+        -- changed_mod does it (check 5): a new mod, card 1, its ATK typed.
+        start()
+        create_mod("My Mod 2!")
+        press("001  Card 1")
+        press("1000")
+        type("1500")
+        press("Fusions")
+        press("First card")
+        -- The bar is not drawn with the keyboard up (the picker takes the window): the question comes from the
+        -- window's Close, which the C side calls (request_close), as 40y does.
+        assert(not has("Back"), "no bar while the picker takes the window")
+        assert(request_close() == false, "the window's Close asks first")
+        show()
+        assert(has("Keep editing"), "the question is up")
+        assert(app_keyboard_hidden() == false, "the question keeps the field")
+        assert(focused_field(), "the field keeps its focus: " .. tostring(focused_field()))
+        press("Keep editing")
+        assert(not has("Keep editing"), "the question is answered")
+        -- And while events wait for the next draw, the field keeps its focus too: a picker opened leaves what is
+        -- typed waiting until the draw that puts the search on the screen.
+        open_own()
+        press("Equips")
+        press("004  Card 4")
+        local add = has("Add a monster")
+        assert(add, "the picker's button is drawn")
+        event({type = "down", x = add.x, y = add.middle, button = 1})
+        event({type = "up", x = add.x, y = add.middle, button = 1})
+        event({type = "text", text = "c"}) -- waits: the search is drawn after the focus it was given
+        assert(app_keyboard_hidden() == false, "a waiting event keeps the field")
+        show()
+        ui.touch = 0
     end)
 
     check("54c. a file's equip with the own monster: a fit, taken out and saved, and the card free after", function()
@@ -5170,7 +5412,8 @@ local function naming_tests()
                 for _, t in ipairs(texts) do
                     local room = width - t.x
                     for _, f in ipairs(fills) do
-                        if f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
+                        -- A fill one unit wide is a focused field's caret, not the text's container.
+                        if f.w > ui.unit and f.y <= t.middle and t.middle < f.y + f.h and f.x <= t.x and t.x < f.x + f.w then
                             room = f.x + f.w - t.x
                         end
                     end
