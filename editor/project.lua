@@ -1362,10 +1362,10 @@ function Project:disc_fusion_rows()
     local source = self.game.fusions
     for _, row in ipairs(source and source() or {}) do
         local a, b, result = row[1], row[2], row[3]
-        local k = a and b and pair_key(a, b)
+        local k = a and b and ((a < b and a or b) .. ":" .. (a < b and b or a))
         if k and result and not at[k] then
             at[k] = result
-            rows[#rows + 1] = {a = math.min(a, b), b = math.max(a, b), result = result}
+            rows[#rows + 1] = {a = (a < b and a or b), b = (a < b and b or a), result = result, key = k}
         end
     end
     self.fusion_rows_disc, self.fusion_disc_at = rows, at
@@ -1379,74 +1379,137 @@ function Project:disc_result(a, b)
 end
 
 -- Something changed: what was worked out from the rules is worked out again.
-function Project:fusion_touched() self.fusion_cache, self.fusion_rows_cache, self.fusion_edit_cache = nil, nil, nil end
+function Project:fusion_touched()
+    self.fusion_cache, self.fusion_cache_edit = nil, nil
+    self.fusion_rows_cache, self.fusion_edit_cache = nil, nil
+end
 
--- The table from the file's rules and a list of screen edits: the disc's rows, the file's rules,
--- then the edits. Each is {a, b, result (nil: forbidden), mod (a mod's rule), gone (a remove took
--- it), all (a remove of all)}.
-local function fusion_made(self, edits)
+-- The ground changed (the file's rules or the mod's own cards): it is made again too.
+function Project:fusion_ground_touched()
+    self.fusion_ground_cache, self.fusion_ground_at = nil, nil
+    self.fusion_ground_disc, self.fusion_ground_groups = nil, nil
+    self:fusion_touched()
+end
+
+-- The row an entry is shown as, or false when it is no row: what fusion_rows makes of it. A pair
+-- the disc does not fuse and the mod only forbids is not a fusion, so not a row; a pair of the
+-- mod's own cards that the mod forbids is shown ("never"), so it can be put as on the disc.
+local function fusion_row(project, e)
+    if e.gone then return false end
+    local disc = project:disc_result(e.a, e.b)
+    local own = e.a > project.game.count or e.b > project.game.count
+    if e.result == nil and disc == nil and not (own and e.mod) then return false end
+    -- The mod's only when the pair is not as the disc has it now, or for an own pair it forbids: both
+    -- results are nil there, and it must still be put as on the disc.
+    return {a = e.a, b = e.b, result = e.result, mod = e.mod and (e.result ~= disc or (own and e.result == nil))}
+end
+
+-- The disc's table and the file's rules: the ground, made once and kept (self.fusion_ground, with
+-- its index by pair key in self.fusion_ground_at) until the file's rules or the mod's own cards
+-- change. Its entries are never changed in place: an edit makes a new one. Each entry is
+-- {a, b, result (nil: forbidden), mod (a mod's rule), gone (a remove took it), all (a remove of
+-- all), place (its place in the list), row (its row, or false)}.
+function Project:fusion_ground()
+    if self.fusion_ground_cache then return self.fusion_ground_cache end
     local list, at, disc = {}, {}, {}
-    for _, row in ipairs(self:disc_fusion_rows()) do disc[pair_key(row.a, row.b)] = row.result end
-    local function entry(a, b)
-        local k = pair_key(a, b)
+    local rows = self:disc_fusion_rows()
+    for i = 1, #rows do
+        local row = rows[i]
+        local k = row.key
         if not at[k] then
-            at[k] = {a = math.min(a, b), b = math.max(a, b)}
-            list[#list + 1] = at[k]
+            local e = {a = row.a, b = row.b, result = row.result, mod = false, place = #list + 1,
+                       row = {a = row.a, b = row.b, result = row.result, mod = false}}
+            at[k] = e
+            list[#list + 1] = e
+            disc[k] = row.result
         end
-        return at[k]
     end
-    local function put(a, b, result, mod)
-        local e = entry(a, b)
-        e.result, e.mod, e.gone, e.all = result, mod, false, nil
-    end
-    for _, row in ipairs(self:disc_fusion_rows()) do put(row.a, row.b, row.result, false) end
     -- A remove takes the disc's answer away, not the mod's rules before it: the game asks the
     -- mods' table first (Tables_Fusion) and filters the disc's only when no row matched
     -- (Tables_FilterFusion). So a pair a rule of the mod's set keeps fusing, as it does there.
     for _, rule in ipairs(self.fusion_file) do
         if rule.all then
-            for _, e in ipairs(list) do if not e.mod and not e.gone then e.gone, e.all = true, true end end
+            for i = 1, #list do
+                local e = list[i]
+                if not e.mod and not e.gone then
+                    local made = {a = e.a, b = e.b, result = e.result, mod = e.mod, gone = true, all = true, place = i}
+                    list[i] = made
+                    at[(e.a < e.b and e.a or e.b) .. ":" .. (e.a < e.b and e.b or e.a)] = made
+                end
+            end
         elseif rule.remove then
-            for _, e in ipairs(list) do
-                if not e.mod and not e.gone and e.result == rule.remove then e.gone = true end
+            for i = 1, #list do
+                local e = list[i]
+                if not e.mod and not e.gone and e.result == rule.remove then
+                    local made = {a = e.a, b = e.b, result = e.result, mod = e.mod, gone = true, place = i}
+                    list[i] = made
+                    at[(e.a < e.b and e.a or e.b) .. ":" .. (e.a < e.b and e.b or e.a)] = made
+                end
             end
         else
-            put(rule.a, rule.b, rule.result, true)
+            local a, b = rule.a, rule.b
+            local k = (a < b and a or b) .. ":" .. (a < b and b or a)
+            local e, made = at[k], nil
+            if e then
+                made = {a = e.a, b = e.b, result = rule.result, mod = true, place = e.place}
+                list[e.place] = made
+            else
+                made = {a = a < b and a or b, b = a < b and b or a, result = rule.result, mod = true, place = #list + 1}
+                list[#list + 1] = made
+            end
+            at[k] = made
         end
     end
-    for _, edit in ipairs(edits) do
-        if edit.disc then
-            -- As the disc has it: a pair it does not fuse is taken out of the table altogether.
-            local e, result = entry(edit.a, edit.b), disc[pair_key(edit.a, edit.b)]
-            e.result, e.mod, e.gone, e.all, e.drop = result, false, result == nil, nil, edit.drop
-        else
-            put(edit.a, edit.b, edit.result, true)
-        end
+    -- Each entry's row, worked out once: the disc's entries have theirs already, only what a rule
+    -- made anew goes through fusion_row.
+    for i = 1, #list do
+        local e = list[i]
+        if e.row == nil then e.row = fusion_row(self, e) end
     end
+    self.fusion_ground_cache, self.fusion_ground_at, self.fusion_ground_disc = list, at, disc
     return list
 end
 
--- The table as the mod makes it: the file's rules and the screen's edits.
+-- The table as the mod makes it: a copy of the ground's list, one new entry an edit.
+-- self.fusion_cache_edit is the small index of the changed keys, before the ground's.
 function Project:fusion_table()
     if self.fusion_cache then return self.fusion_cache end
-    self.fusion_cache = fusion_made(self, self.fusion_screen)
-    return self.fusion_cache
+    local list = self:fusion_ground()
+    if #self.fusion_screen == 0 then
+        self.fusion_cache, self.fusion_cache_edit = list, {}
+        return list
+    end
+    local copy = table.move(list, 1, #list, 1, {})
+    local edited = {}
+    for _, edit in ipairs(self.fusion_screen) do
+        local a, b = edit.a, edit.b
+        local k = (a < b and a or b) .. ":" .. (a < b and b or a)
+        local before = edited[k] or self.fusion_ground_at[k]
+        local made = {a = a < b and a or b, b = a < b and b or a, place = before and before.place or #copy + 1}
+        if edit.disc then
+            -- As the disc has it: a pair it does not fuse is taken out of the table altogether.
+            local r = self.fusion_ground_disc[k]
+            made.result, made.mod, made.gone, made.drop = r, false, r == nil, edit.drop
+        else
+            made.result, made.mod, made.gone = edit.result, true, false
+        end
+        made.row = fusion_row(self, made)
+        copy[made.place] = made
+        edited[k] = made
+    end
+    self.fusion_cache, self.fusion_cache_edit = copy, edited
+    return copy
 end
 
--- The fusions shown: the mod's table, the disc's rows and the mod's, in its order. A pair the
--- disc does not fuse and the mod only forbids is not a fusion, so not a row. Kept until a rule
--- changes (fusion_touched): the screens ask for it on every draw.
+-- The fusions shown, in the table's order: one loop gathering each entry's row.
 function Project:fusion_rows()
     if self.fusion_rows_cache then return self.fusion_rows_cache end
-    local rows = {}
-    for _, e in ipairs(self:fusion_table()) do
-        -- A pair of the mod's own cards that the mod forbids is shown ("never"), so it can be put as on the disc.
-        local own = e.a > self.game.count or e.b > self.game.count
-        if not e.gone and not (e.result == nil and self:disc_result(e.a, e.b) == nil and not (own and e.mod)) then
-            -- The mod's only when the pair is not as the disc has it now, or for an own pair it forbids: both
-            -- results are nil there, and it must still be put as on the disc.
-            rows[#rows + 1] = {a = e.a, b = e.b, result = e.result,
-                               mod = e.mod and (e.result ~= self:disc_result(e.a, e.b) or (own and e.result == nil))}
+    local list, rows, n = self:fusion_table(), {}, 0
+    for i = 1, #list do
+        local r = list[i].row
+        if r then
+            n = n + 1
+            rows[n] = r
         end
     end
     self.fusion_rows_cache = rows
@@ -1463,10 +1526,17 @@ function Project:fusion_base(id)
     return self:card_name(item.base)
 end
 
+-- The entry of a pair in the table as the mod makes it, or nil: the edited index first, then the ground's.
+function Project:fusion_entry(a, b)
+    self:fusion_table()
+    local k = (a < b and a or b) .. ":" .. (a < b and b or a)
+    return self.fusion_cache_edit[k] or self.fusion_ground_at[k]
+end
+
+-- The row of a pair, or nil when it is no row: what the screen showed of it before.
 function Project:fusion_of(a, b)
-    for _, row in ipairs(self:fusion_rows()) do
-        if row.a == math.min(a, b) and row.b == math.max(a, b) then return row end
-    end
+    local e = self:fusion_entry(a, b)
+    return e and e.row or nil
 end
 
 -- Whether a pair is not as the disc has it.
@@ -1506,25 +1576,30 @@ function Project:fusion_edits()
         self.fusion_edit_cache = {}
         return self.fusion_edit_cache
     end
-    local eff, order = {}, {}
-    for _, e in ipairs(self:fusion_table()) do
-        local k = pair_key(e.a, e.b)
-        eff[k] = e
-        order[#order + 1] = k
-    end
+    self:fusion_ground()
+    self:fusion_table()
+    -- The table's entry of a pair: the screen's edit, or the ground's.
+    local function eff(k) return self.fusion_cache_edit[k] or self.fusion_ground_at[k] end
+    -- What the file alone makes of a pair: an edit that leaves it as it was is not written.
+    local function alone(k) return self.fusion_ground_at[k] end
     local disc = self:disc_fusion_rows()
-    local groups = {}
-    for _, row in ipairs(disc) do
-        groups[row.result] = groups[row.result] or {}
-        table.insert(groups[row.result], pair_key(row.a, row.b))
+    -- The disc's pair keys by result, made once for the project.
+    local groups = self.fusion_ground_groups
+    if not groups then
+        groups = {}
+        for _, row in ipairs(disc) do
+            local keys = groups[row.result]
+            if not keys then
+                keys = {}
+                groups[row.result] = keys
+            end
+            keys[#keys + 1] = pair_key(row.a, row.b)
+        end
+        self.fusion_ground_groups = groups
     end
     -- The pairs the screen edited: only those are written.
     local screen_at = {}
     for _, edit in ipairs(self.fusion_screen) do screen_at[pair_key(edit.a, edit.b)] = true end
-    -- What the file alone makes of a pair: an edit that leaves it as it was is not written. A pair
-    -- whose file rule the editor cannot read is not known, so its edit is.
-    local alone_at = {}
-    for _, f in ipairs(fusion_made(self, {})) do alone_at[pair_key(f.a, f.b)] = f end
     local function state(x)
         if not x or x.gone then return "none" end
         return x.result or "never"
@@ -1533,8 +1608,8 @@ function Project:fusion_edits()
         if self.fusion_unread[k] then return false end
         -- A pair with one of the mod's own cards: no rule, a forbidden one and a result are three answers, for a
         -- copy fuses as its base when no rule names it.
-        if e.a > self.game.count or e.b > self.game.count then return state(alone_at[k]) == state(e) end
-        local f = alone_at[k]
+        if e.a > self.game.count or e.b > self.game.count then return state(alone(k)) == state(e) end
+        local f = alone(k)
         if not f then return false end
         local f_shown = not f.gone and not (f.result == nil and self:disc_result(f.a, f.b) == nil)
         local e_shown = not e.gone and not (e.result == nil and self:disc_result(e.a, e.b) == nil)
@@ -1544,16 +1619,22 @@ function Project:fusion_edits()
         return f.result == e.result
     end
     -- The results whose every recipe is gone, and not by a "remove": "all", and one of whose
-    -- recipes the screen edited.
-    local removed, taken = {}, {}
-    for result, keys in pairs(groups) do
-        local gone, edited = true, false
-        for _, k in ipairs(keys) do
-            local e = eff[k]
-            if not e or not e.gone or e.all then gone = false end
-            if screen_at[k] then edited = true end
+    -- recipes the screen edited. Only the results an edited pair has on the disc are looked at.
+    local removed, taken, looked = {}, {}, {}
+    for k in pairs(screen_at) do
+        local result = self.fusion_ground_disc[k]
+        if result ~= nil and not looked[result] then
+            looked[result] = true
+            local keys = groups[result]
+            local gone, edited = true, false
+            for i = 1, #keys do
+                local key = keys[i]
+                local e = eff(key)
+                if not e or not e.gone or e.all then gone = false end
+                if screen_at[key] then edited = true end
+            end
+            if gone and edited then removed[#removed + 1] = result end
         end
-        if gone and edited then removed[#removed + 1] = result end
     end
     table.sort(removed)
     for _, result in ipairs(removed) do taken[result] = true end
@@ -1576,25 +1657,42 @@ function Project:fusion_edits()
     local function written(k, result)
         return file_named[k] == true and not self.fusion_unread[k] and file_result[k] == result
     end
-    for _, row in ipairs(disc) do
-        local k, e = pair_key(row.a, row.b), eff[pair_key(row.a, row.b)]
-        if screen_at[k] and not file_says(k, e) then
+    -- The edited pairs the disc has, in the disc's order (the ground's: its disc rows come first).
+    local on_disc = {}
+    for k in pairs(screen_at) do
+        local at = self.fusion_ground_at[k]
+        if at and self.fusion_ground_disc[k] ~= nil then on_disc[#on_disc + 1] = at end
+    end
+    table.sort(on_disc, function(one, other) return one.place < other.place end)
+    for i = 1, #on_disc do
+        local row = on_disc[i]
+        local a, b = row.a, row.b
+        local k, e = pair_key(a, b), eff(pair_key(a, b))
+        if not file_says(k, e) then
             if e.gone then
-                if not e.all and not taken[row.result] then out[#out + 1] = {with = {row.a, row.b}} end
+                if not e.all and not taken[self.fusion_ground_disc[k]] then out[#out + 1] = {with = {a, b}} end
             elseif not written(k, e.result) then
                 -- Back at the disc's answer too: the rule the file has is taken away by it.
-                out[#out + 1] = {with = {row.a, row.b}, result = e.result}
+                out[#out + 1] = {with = {a, b}, result = e.result}
             end
         end
     end
-    -- The pairs the disc does not fuse: a result the mod sets, and a rule of the file's taken back.
+    -- The edited pairs the disc does not fuse, in the table's order: a result the mod sets, and a
+    -- rule of the file's taken back.
     local named = {}
     for _, rule in ipairs(self.fusion_file) do
         if rule.a then named[pair_key(rule.a, rule.b)] = true end
     end
-    for _, k in ipairs(order) do
-        local e = eff[k]
-        if screen_at[k] and not file_says(k, e) and not self:disc_result(e.a, e.b) then
+    local off_disc = {}
+    for k in pairs(screen_at) do
+        local e = eff(k)
+        if e and not self:disc_result(e.a, e.b) then off_disc[#off_disc + 1] = e end
+    end
+    table.sort(off_disc, function(one, other) return one.place < other.place end)
+    for i = 1, #off_disc do
+        local e = off_disc[i]
+        local k = pair_key(e.a, e.b)
+        if not file_says(k, e) then
             if e.drop then
                 -- As on the disc: the pair's rules are taken away, and none written (a null would forbid them).
                 if named[k] or self.fusion_unread[k] then out[#out + 1] = {with = {e.a, e.b}, drop = true} end
@@ -1677,7 +1775,8 @@ function Project:fusion_saved(rules)
     self.fusion_screen = {}
     self.fusion_written = {}
     for _, rule in ipairs(self.fusion_file) do self.fusion_written[#self.fusion_written + 1] = rule end
-    self:fusion_touched()
+    -- The file's rules are what they were written as: the ground is made again.
+    self:fusion_ground_touched()
 end
 
 -- --- equips ---------------------------------------------------------------
@@ -1960,15 +2059,12 @@ end
 -- is out of it (Cards_KindChanged), the equip's and the monster's alike.
 function Project:disc_equips(equip, monster)
     -- as = (the card's type now is Equip and the disc type of its effect card is Equip) ? effect : 0
-    local effect, as = self:effect_of(equip), 0
-    local plays = self:disc(effect)
-    if self:type_of(equip) == self.names.equip_type and plays and plays.type == self.names.equip_type then
-        as = effect
-    end
+    local e, m = self:equip_fact(equip), self:equip_fact(monster)
+    local as = e.as
     -- fits = (as or not kind_changed(a)) and not kind_changed(b) and disc_table[as or base(a)][base(b)]
-    if not (as ~= 0 or not self:kind_changed(equip)) or self:kind_changed(monster) then return false end
-    local at = self:disc_equip_table()[as ~= 0 and as or self:base_of(equip)]
-    return at ~= nil and at[self:base_of(monster)] == true
+    if not (as ~= 0 or not e.changed) or m.changed then return false end
+    local at = self:disc_equip_table()[as ~= 0 and as or e.base]
+    return at ~= nil and at[m.base] == true
 end
 
 -- Something changed: what was worked out from the entries is worked out again. The disc's table is the disc's,
@@ -1979,6 +2075,7 @@ function Project:equip_touched()
         nil, nil, nil, nil, nil
     self.equip_monsters_cache, self.equip_by_base, self.equip_file_by_card = nil, nil, nil
     self.equip_all_ids_cache = nil
+    self.equip_facts, self.equip_read_cache = nil, nil
     self.bonus_steps_cache, self.bonus_cache = nil, nil
 end
 
@@ -2065,6 +2162,28 @@ function Project:kind_changed(card)
     return now ~= nil and was ~= nil and now ~= was
 end
 
+-- What is known of a card, worked out once: its type, base and effect, whether the mod changed its
+-- kind, and the id it plays as when it is an Equip whose effect card is typed Equip ("as", 0 for
+-- none: the disc's type, as disc_equips reads it) -- "seed_as", the same by the retail type
+-- equip_seed reads. Kept until the mod's cards or the file change (equip_touched), so a pair costs
+-- no card read.
+function Project:equip_fact(id)
+    local facts = self.equip_facts
+    if not facts then facts = {}; self.equip_facts = facts end
+    local fact = facts[id]
+    if fact then return fact end
+    local type_, base, effect = self:type_of(id), self:base_of(id), self:effect_of(id)
+    fact = {type = type_, base = base, effect = effect, changed = self:kind_changed(id), as = 0, seed_as = 0}
+    if type_ == self.names.equip_type then
+        local disc_plays = self:disc(effect)
+        if disc_plays and disc_plays.type == self.names.equip_type then fact.as = effect end
+        local plays = effect > self.game.count and self:card_of_id(effect) or disc_plays
+        if plays and plays.type == self.names.equip_type then fact.seed_as = effect end
+    end
+    facts[id] = fact
+    return fact
+end
+
 -- The ids a card's rules may be written for: itself, its base, and the card it plays as (Tables_Equip
 -- reads a rule for the equip, its base and its effect; effect_of is the mod's "effect").
 -- The card ids the equips' table goes over: the disc's, 1 to count, then the mod's own cards that have an id, in
@@ -2090,9 +2209,9 @@ function Project:equip_ids(equip)
     end
     -- base_of and effect_of read the disc, and the disc reads the mod's cards of the equips' graph: no more
     -- than the list needs, each added once.
-    local base = self:base_of(equip)
-    add(base)
-    add(self:effect_of(equip))
+    local fact = self:equip_fact(equip)
+    add(fact.base)
+    add(fact.effect)
     return out
 end
 
@@ -2104,19 +2223,16 @@ function Project:equip_seed(out)
     local disc = self:disc_equip_table()
     local by_base = {}
     for _, monster in ipairs(self:equip_all_ids()) do
-        local base = self:base_of(monster)
+        local base = self:equip_fact(monster).base
         by_base[base] = by_base[base] or {}
         by_base[base][#by_base[base] + 1] = monster
     end
     for _, equip in ipairs(self:equip_all_ids()) do
-        local effect, as = self:effect_of(equip), 0
+        local fact = self:equip_fact(equip)
         -- The game asks the RETAIL type of the card it plays as (Cards_RetailType of Cards_EffectId): a disc
         -- id is asked of the disc, own equip or not; only an own effect id goes by card_of_id.
-        local plays = effect > self.game.count and self:card_of_id(effect) or self:disc(effect)
-        if self:type_of(equip) == self.names.equip_type and plays and plays.type == self.names.equip_type then
-            as = effect
-        end
-        local monsters = disc[as ~= 0 and as or self:base_of(equip)]
+        local as = fact.seed_as
+        local monsters = disc[as ~= 0 and as or fact.base]
         if monsters then
             out[equip] = out[equip] or {}
             -- The disc's answer as the game gives it (base ids, a changed kind): the same one the file's answer
@@ -2149,7 +2265,14 @@ function Project:equip_table()
     local projected = self:equip_projected()
     -- A change Save refuses (equip_edits) is not the file's: the table is the file's entries, as they are.
     if not projected then projected = self.equip_items or {} end
-    for order, entry in ipairs(self:read_equip_list(projected)) do
+    -- The list read once: a pair added makes the table again, but the file Save writes is the same
+    -- until an edit changes it.
+    local read = self.equip_read_cache
+    if not read or read.list ~= projected then
+        read = {list = projected, entries = self:read_equip_list(projected)}
+        self.equip_read_cache = read
+    end
+    for order, entry in ipairs(read.entries) do
         entry.order = order
         entries[#entries + 1] = entry
     end
@@ -2172,7 +2295,7 @@ function Project:equip_table()
     -- The types of the monsters, and the monsters of each type, once.
     local types, by_type = {}, {}
     for _, monster in ipairs(self:equip_all_ids()) do
-        local type = self:type_of(monster)
+        local type = self:equip_fact(monster).type
         types[monster] = type
         if type ~= nil then
             by_type[type] = by_type[type] or {}
@@ -2233,7 +2356,7 @@ function Project:monsters_by_base()
     if self.equip_by_base then return self.equip_by_base end
     local out = {}
     for _, monster in ipairs(self:equip_all_ids()) do
-        local base = self:base_of(monster)
+        local base = self:equip_fact(monster).base
         out[base] = out[base] or {}
         out[base][#out[base] + 1] = monster
     end
@@ -2307,10 +2430,10 @@ function Project:equip_cards()
     local out = {}
     -- The mod's own cards that are Equips, first, in the added list's order: the disc's stand before them by the dozen.
     for _, item in ipairs(self:added_cards()) do
-        if item.id and self:type_of(item.id) == self.names.equip_type then out[#out + 1] = item.id end
+        if item.id and self:equip_fact(item.id).type == self.names.equip_type then out[#out + 1] = item.id end
     end
     for id = 1, self.game.count do
-        if self:type_of(id) == self.names.equip_type then out[#out + 1] = id end
+        if self:equip_fact(id).type == self.names.equip_type then out[#out + 1] = id end
     end
     self.equip_cards_cache = out
     return out
@@ -2525,8 +2648,8 @@ end
 -- What the file's entries make of one pair, over the disc: true or false, as Tables_Equip answers (the latest
 -- entry that says anything deciding, of any id the equip is read for: itself, its base, its effect).
 function Project:equip_file_answer(equip, monster)
-    local answer, monster_type = self:disc_equips(equip, monster), self:type_of(monster)
-    local base_monster = self:base_of(monster)
+    local m = self:equip_fact(monster)
+    local answer, monster_type, base_monster = self:disc_equips(equip, monster), m.type, m.base
     for _, entry in ipairs(self:equip_entries_for(equip)) do
         local said = entry_answer(entry, monster, monster_type, base_monster)
         if said ~= nil then answer = said end
@@ -3441,8 +3564,8 @@ end
 -- What the file says of a pair without the editor's own entry of the card (at `own`): its other entries, then
 -- the disc. An entry is skipped by its real place, not by where it stands among the readable ones.
 function Project:equip_answer_without(equip, monster, own, entries)
-    local answer, monster_type = self:disc_equips(equip, monster), self:type_of(monster)
-    local base_monster = self:base_of(monster)
+    local m = self:equip_fact(monster)
+    local answer, monster_type, base_monster = self:disc_equips(equip, monster), m.type, m.base
     -- The entries of the equip's ids, indexed by card (a list given instead is read as it is, in its order).
     local list = entries or self:equip_entries_for(equip)
     for at, entry in ipairs(list) do
@@ -3510,7 +3633,7 @@ function Project:equip_order()
     for _, edit in ipairs(self.equip_screen) do
         -- An own card removed since the last Save is no Equip any more (type_of -1), but its entry in the file
         -- must still be emptied: it is touched too.
-        if self:type_of(edit.card) == self.names.equip_type or self:equip_removed_own(edit.card) then touched[edit.card] = true end
+        if self:equip_fact(edit.card).type == self.names.equip_type or self:equip_removed_own(edit.card) then touched[edit.card] = true end
     end
     local equips = {}
     for equip in pairs(touched) do equips[#equips + 1] = equip end
@@ -3550,7 +3673,8 @@ end
 -- latest entry that says anything deciding), of the ids the equip reads as. `answer` is what came before the
 -- list, when the caller read it already (the disc's answer otherwise).
 function Project:equip_answer_in(list, equip, monster, answer)
-    local type_m, base_m = self:type_of(monster), self:base_of(monster)
+    local m = self:equip_fact(monster)
+    local type_m, base_m = m.type, m.base
     if answer == nil then answer = self:disc_equips(equip, monster) end
     local ids = {}
     for _, id in ipairs(self:equip_ids(equip)) do ids[id] = true end
@@ -3558,7 +3682,7 @@ function Project:equip_answer_in(list, equip, monster, answer)
         -- The ids first: an entry of another card says nothing, and its rules are not read (entry_answer).
         if ids[entry.card] then
             -- The game reads no entry of a card that is not an Equip (read_equips, "card" is not an equip card).
-            if math.type(entry.card) == "integer" and self:type_of(entry.card) == self.names.equip_type then
+            if math.type(entry.card) == "integer" and self:equip_fact(entry.card).type == self.names.equip_type then
                 local said = entry_answer(entry, monster, type_m, base_m)
                 if said ~= nil then answer = said end
             end
@@ -3580,7 +3704,8 @@ function Project:equip_screen_pairs(equip)
                 resolved.targets[#resolved.targets + 1] = {kind = target.kind, value = target.value, allow = allow}
             end
             for _, monster in ipairs(self:equip_all_ids()) do
-                local said = entry_answer(resolved, monster, self:type_of(monster), self:base_of(monster))
+                local m = self:equip_fact(monster)
+                local said = entry_answer(resolved, monster, m.type, m.base)
                 if said ~= nil then out[monster] = said end
             end
         end
@@ -3615,7 +3740,7 @@ function Project:equip_entries(order)
         -- reads: nothing of it is written. Its change is kept for a type given back -- but an own card removed
         -- since the last Save still has its entry in the file, which is emptied (add {}, remove {}), once.
         local removed_own = self:equip_removed_own(equip)
-        if self:type_of(equip) == self.names.equip_type or removed_own then
+        if self:equip_fact(equip).type == self.names.equip_type or removed_own then
             local own = self:written_equip(equip) or (removed_own and self:own_equip_at(equip)) or nil
             local old = own and self:equip_at(own) or nil
             local merged, keys = {}, {}

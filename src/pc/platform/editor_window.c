@@ -14,8 +14,9 @@
 #define WHITE 0xffffffffu
 #define GREY 0xff9aa3b2u
 #define ACCENT 0x356dd0u
-/* The scripts are the program's own: their budgets only end an endless loop. */
-#define CALL_BUDGET 5000000L
+/* The scripts are the program's own: their budgets only end an endless loop. A script that is ended takes the work not
+ * saved with it, so the budget is more than six times what tests/pc/editor_screens_test.lua lets a screen cost. */
+#define CALL_BUDGET 20000000L
 #define MEMORY_LIMIT ((size_t)64 << 20)
 
 static MemoriesLua *lua;
