@@ -352,4 +352,14 @@ int Panel_TextFocus(void)
 {
     return (shown == PANEL_MODS && ModsWindow_TextFocus()) || (shown == PANEL_EDITOR && EditorWindow_TextFocus());
 }
+/* Which field of the editor has the focus (0: none); the Mods window has no such number. */
+int Panel_TextField(void)
+{
+    return shown == PANEL_EDITOR ? EditorWindow_TextField() : 0;
+}
+/* The system took the on-screen keyboard away: the editor hears of it (nothing in the Mods window needs it). */
+int Panel_KeyboardHidden(void)
+{
+    return shown == PANEL_EDITOR && EditorWindow_KeyboardHidden();
+}
 int Panel_Tapped(void) { return tapped; }

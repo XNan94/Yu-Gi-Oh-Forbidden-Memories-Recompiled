@@ -102,6 +102,16 @@ each opens what the other saved.
   emptied author, version or description is taken out of `mod.json`. The folder and the id stay.
 - The first mod you open starts on the card the game showed behind the editor, and the bar says so ("Kuriboh is on the
   screen: open or name a mod to change it.").
+- **The pickers** (a fusion's three cards, an equip's monster, a ritual's tributes and result, a drop's card, a pack's,
+  a starter's, the tower's): the search field has the focus as the picker opens, so on a phone its keyboard comes up at
+  once. Enter takes the first card found, as a tap on its row would; with nothing found the search keeps the focus, and
+  its text. Escape (Back on a phone) first leaves the field, then closes the picker, and never clears a card picked
+  before: **Take out** or **As on the disc** is how a pick is put back. On a phone, while the keyboard is up, the
+  picker takes the window (no tabs, no bar) so that its search and rows stay above the keyboard; the field left, it is
+  drawn where it was. When the system hides the keyboard by itself (a phone's first Back), the field is left as one
+  Escape leaves it: `sdl.c` polls `SDL_TextInputActive` for the field it started the keyboard for, and hands the editor
+  a `keyboard` event. Hiding the keyboard with the phone's own button (not Back) is not seen by SDL, so the field keeps
+  its focus and the picker keeps the window until a tap on the search brings the keyboard back, or Back leaves the field.
 - **The drops**, under the Drops button: the opponents on the left, changed ones marked; on the right one of their pools
   (S/A-POW, B/C/D or S/A-TEC) as the mod makes it, its cards by weight with their chance in percent of 2048, followed
   by ", shared by N" when N cards take it: the mod's own cards won (or dealt) in that card's place have their even part
