@@ -19,6 +19,11 @@ typedef struct {
     void (*bonuses)(int equipment, int monster, int modifier, int defense_modifier, int *attack, int *defense);
 } FusionRules;
 int Fusion_Step(const FusionRules *, FusionCard first, FusionCard second, FusionCard *out);
+/* Whether `second` played after `first` does something, in either's order
+ * of the equip: FUSION_FITS_FUSION when they fuse, FUSION_FITS_EQUIP when one
+ * equips the other, 0 when the step would fail (or a card is missing). */
+enum { FUSION_FITS_FUSION = 1, FUSION_FITS_EQUIP = 2 };
+int Fusion_Fits(const FusionRules *, FusionCard first, FusionCard second);
 int Fusion_Attack(FusionCard card);
 int Fusion_Defense(FusionCard card);
 /* The caps Fusion_Attack and Fusion_Defense clamp to (9999 each until set):

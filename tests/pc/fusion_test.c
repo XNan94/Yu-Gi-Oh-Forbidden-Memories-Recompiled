@@ -55,6 +55,12 @@ int main(void)
     /* Failed spell/monster combinations keep the monster in either order;
      * two failed monsters or two failed spells leave the incoming card. */
     cards[300].type = 20;
+    assert(Fusion_Fits(&rules, card(1), card(2)) == FUSION_FITS_FUSION);
+    assert(Fusion_Fits(&rules, card(2), card(1)) == FUSION_FITS_FUSION);
+    assert(Fusion_Fits(&rules, card(1), card(657)) == FUSION_FITS_EQUIP);
+    assert(Fusion_Fits(&rules, card(657), card(1)) == FUSION_FITS_EQUIP);
+    assert(!Fusion_Fits(&rules, card(1), card(3)) && !Fusion_Fits(&rules, card(1), card(300)));
+    assert(!Fusion_Fits(&rules, card(657), card(301)) && !Fusion_Fits(&rules, (FusionCard){0}, card(1)));
     assert(!Fusion_Step(&rules, card(1), card(300), &out) && out.id == 1);
     assert(!Fusion_Step(&rules, card(300), card(1), &out) && out.id == 1);
     assert(!Fusion_Step(&rules, card(1), card(3), &out) && out.id == 3);

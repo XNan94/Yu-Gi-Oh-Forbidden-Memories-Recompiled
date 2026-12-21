@@ -54,6 +54,13 @@ int Fusion_Step(const FusionRules *rules, FusionCard a, FusionCard b, FusionCard
     return 0;
 }
 
+int Fusion_Fits(const FusionRules *rules, FusionCard first, FusionCard second)
+{
+    FusionCard out;
+    if (!first.id || !second.id || !Fusion_Step(rules, first, second, &out)) return 0;
+    return rules->fusion(first.id, second.id) ? FUSION_FITS_FUSION : FUSION_FITS_EQUIP;
+}
+
 static int better(const FusionLine *a, const FusionLine *b, int defense)
 {
     int av, bv;

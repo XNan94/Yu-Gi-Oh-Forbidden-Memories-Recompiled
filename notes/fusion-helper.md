@@ -30,6 +30,19 @@ blue just under them, green or red from the first pick, since one pick onto the
 monster is already a fusion. `Result in hand` and `Result onto
 <monster>` show what the picks make in each place.
 
+**What goes with the card being chosen.** The card being chosen is what the
+picks make so far, or with no pick the card under the hand's cursor
+(`hand_cursor_slot` of the side's hand record, which is played alone if
+confirmed). Every other hand card that does something after it
+(`Fusion_Fits`: a fusion, or an equip either way round) gets a glow just
+outside its picture: magenta for a fusion, green for an equip. Gold would
+vanish in the cards' own frames. The monsters of the field that the same
+cards go onto with no failed step (`Fusion_PlanOnto`'s own line for them)
+are named in the panel, `Fits onto: <monster>, ...`, in pink. The field
+is drawn in 3D behind the hand, mostly hidden by it, so the panel names
+them instead. The answers are kept with the search's, and the cursor is
+part of their key.
+
 The helper follows the human-controlled hand, including the second player in
 local two-player duels. It hides during other phases, card inspection and
 quit dialogs. It searches all ordered subsets of the five hand slots; two

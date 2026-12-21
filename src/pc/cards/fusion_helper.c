@@ -38,8 +38,14 @@ static struct {
     int onto, field_status;
     FusionLine field_target, field_route, field_current;
     FusionCard field_base;
+    /* What goes with the card being chosen (the picks', else the one under
+     * the cursor): per hand card FUSION_FITS_FUSION, FUSION_FITS_EQUIP or 0,
+     * and a bit per zone of the field whose monster the same cards go onto
+     * with no failed step. */
+    int glow[FUSION_HAND], fits;
     int card_x[FUSION_HAND], card_y[FUSION_HAND];
     char name[256], current_name[256], field_name[256], base_name[256], field_current_name[256];
+    char fits_names[512];
 } view;
 
 void FusionHelper_Viewport(int x, int y, int w, int h)
@@ -147,7 +153,7 @@ static void look(void)
     const FusionRules *rules = answered() ? &code : &tables;
     FusionCard hand[FUSION_HAND] = {{0}}, field[DUEL_FIELD_ROW_SIZE] = {{0}};
     int prefix[FUSION_HAND] = {-1, -1, -1, -1, -1};
-    int slot, picked = 0, count = 0, side = gDuel_bActiveSide;
+    int slot, picked = 0, count = 0, side = gDuel_bActiveSide, cursor;
     memset(&view, 0, sizeof(view));
     if (!Settings_Get(SET_FUSION_HELPER) || (gMain_bActiveModeState & 31) != 3 || gMain_bModeRunnerStep != 0x81 ||
         (gDuel_wSceneStateFlags & DUEL_SCENE_PHASE_MASK) != 4 ||
@@ -179,6 +185,9 @@ static void look(void)
     }
     if (!count) return;
     for (slot = 0; slot < picked; slot++) if (prefix[slot] < 0) return;
+    /* The hand's record of the side (DuelScene_UpdateHandActions). */
+    cursor = (s8)gDuel_abSelectionSides[side].records[0].hand_cursor_slot;
+    if (cursor < 0 || cursor >= FUSION_HAND || !hand[cursor].id) cursor = -1;
     /* The monster zones of the side playing: row 2 of its block of the
      * field grid, whose bytes are the record of each zone's card (as
      * ai_guard.c and DuelScene_UpdateFieldActions read it). */
@@ -215,20 +224,21 @@ static void look(void)
          * options. */
         static struct {
             FusionCard hand[FUSION_HAND], monsters[DUEL_FIELD_ROW_SIZE];
-            int prefix[FUSION_HAND], picked, caps[2], field, tower, boosts[FUSION_HELPER_TYPES];
+            int prefix[FUSION_HAND], picked, cursor, caps[2], field, tower, boosts[FUSION_HELPER_TYPES];
             unsigned tables, hooks, events;
             int code;
         } key, kept;
         static int have;
         static FusionLine target, current, route, field_target, field_current, field_route;
         static FusionCard field_base;
-        static int status, field_status;
+        static int status, field_status, glow[FUSION_HAND], fits;
         int type;
         memset(&key, 0, sizeof(key));
         memcpy(key.hand, hand, sizeof(key.hand));
         memcpy(key.monsters, field, sizeof(key.monsters));
         memcpy(key.prefix, prefix, sizeof(key.prefix));
         key.picked = picked;
+        key.cursor = cursor;
         key.caps[0] = Tables_StatCap(0);
         key.caps[1] = Tables_StatCap(1);
         key.field = Fields_Active();
@@ -264,6 +274,35 @@ static void look(void)
                 Fusion_PlanOnto(rules, field_base, hand, prefix, picked, 0, &field_current, &none_onto);
                 field_status = Fusion_TowardOnto(rules, field_base, hand, prefix, picked, field_target.card, &field_route);
             }
+            /* What goes with the card being chosen: the picks' card once
+             * there are picks, else the one under the cursor (played alone).
+             * Each other hand card that fuses with it or equips it (or that
+             * it equips), and each monster of the field that the same cards
+             * go onto with no failed step. */
+            memset(glow, 0, sizeof(glow));
+            fits = 0;
+            {
+                FusionCard from = {0};
+                int alone[1], plays = picked, *play = prefix;
+                if (picked) from = current.card;
+                else if (cursor >= 0) {
+                    from = hand[cursor];
+                    alone[0] = cursor;
+                    play = alone;
+                    plays = 1;
+                }
+                for (slot = 0; from.id && slot < FUSION_HAND; slot++) {
+                    int i, chosen = !picked && slot == cursor;
+                    for (i = 0; i < picked; i++) chosen |= prefix[i] == slot;
+                    if (!chosen) glow[slot] = Fusion_Fits(rules, from, hand[slot]);
+                }
+                for (slot = 0; from.id && slot < DUEL_FIELD_ROW_SIZE; slot++) {
+                    FusionLine mine, onto;
+                    if (!field[slot].id) continue;
+                    Fusion_PlanOnto(rules, field[slot], hand, play, plays, 0, &mine, &onto);
+                    if (mine.count == plays && !mine.failed) fits |= 1 << slot;
+                }
+            }
             memcpy(&kept, &key, sizeof(kept)); /* every byte, as memcmp reads them */
             have = 1;
         }
@@ -271,6 +310,8 @@ static void look(void)
         view.current = current;
         view.route = route;
         view.status = status;
+        memcpy(view.glow, glow, sizeof(view.glow));
+        view.fits = fits;
         /* Shown with the hand's whenever there is one: the most ATK is not
          * always the play that makes sense (an equip onto the field beside
          * a fusion in the hand). */
@@ -290,6 +331,13 @@ static void look(void)
         name(view.field_target.card.id, view.field_name);
         name(view.field_base.id, view.base_name);
         name(view.field_current.card.id, view.field_current_name);
+    }
+    for (slot = 0; slot < DUEL_FIELD_ROW_SIZE; slot++) {
+        char monster[256];
+        size_t used = strlen(view.fits_names);
+        if (!(view.fits & 1 << slot)) continue;
+        name(field[slot].id, monster);
+        snprintf(view.fits_names + used, sizeof(view.fits_names) - used, "%s%s", used ? ", " : "", monster);
     }
 }
 
@@ -327,8 +375,29 @@ static void fill(MenuCanvas *canvas, int x, int y, int w, int h, uint32_t color,
         for (col = x; col < x + w; col++) OverlayText_Blend(canvas, col, row, color, alpha);
 }
 
+/* Grows the bounds by a rectangle (left/top inclusive, right/bottom not). */
+static void include(int *x, int *y, int *w, int *h, int left, int top, int right, int bottom)
+{
+    if (*w <= 0 || *h <= 0) { *x = left; *y = top; *w = right - left; *h = bottom - top; return; }
+    if (left < *x) { *w += *x - left; *x = left; }
+    if (top < *y) { *h += *y - top; *y = top; }
+    if (right > *x + *w) *w = right - *x;
+    if (bottom > *y + *h) *h = bottom - *y;
+}
+
+/* A frame `thick` pixels wide inside the rectangle. */
+static void ring(MenuCanvas *canvas, int x, int y, int w, int h, int thick, uint32_t color, unsigned alpha)
+{
+    fill(canvas, x, y, w, thick, color, alpha);
+    fill(canvas, x, y + h - thick, w, thick, color, alpha);
+    fill(canvas, x, y + thick, thick, h - 2 * thick, color, alpha);
+    fill(canvas, x + w - thick, y + thick, thick, h - 2 * thick, color, alpha);
+}
+
 /* Game picture coordinates (320x240; 2D stays centred when widened) to window pixels. */
-enum { FIELD_BOX_LEFT = 13, FIELD_BOX_TOP = 24, HAND_CARD_WIDTH = 47 };
+/* A hand card's picture starts HAND_CARD_INSET right of and below its
+ * object's position (measured on the presented frame). */
+enum { FIELD_BOX_LEFT = 13, FIELD_BOX_TOP = 24, HAND_CARD_WIDTH = 47, HAND_CARD_HEIGHT = 56, HAND_CARD_INSET = 2 };
 static int screen_x(int x)
 { return viewport.x + viewport.w / 2 + (x - 160) * viewport.w / (Platform_Widescreen() ? 426 : 320); }
 static int screen_y(int y) { return viewport.y + y * viewport.h / 240; }
@@ -345,7 +414,7 @@ static void describe(char *out, size_t size, const char *label, const char *card
  * going ahead now gives. */
 void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
 {
-    char lines[4][512] = {"", "", "", ""};
+    char lines[5][512] = {"", "", "", "", ""};
     uint32_t color = 0xf2f6f8u, field_color = 0xf2f6f8u;
     int i, pass, rows = 1, font, badge, pad, row, width, height, margin, gap;
     *x = *y = *w = *h = 0;
@@ -385,6 +454,8 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
         snprintf(label, sizeof(label), "Result onto %s: ", view.base_name);
         describe(lines[rows++], sizeof(lines[0]), label, view.field_current_name, view.field_current.card);
     }
+    /* The monsters of the field the card being chosen goes onto. */
+    if (view.fits) snprintf(lines[rows++], sizeof(lines[0]), "Fits onto: %s", view.fits_names);
     if (view.other) {
         size_t used = strlen(lines[0]);
         snprintf(lines[0] + used, sizeof(lines[0]) - used, "   (%s may change it)", Mods_Name(view.other - 1));
@@ -413,7 +484,25 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
         fill(canvas, *x, *y, width, height, 0x0b0f18u, 150);
         for (i = 0; i < rows; i++)
             OverlayText_Draw(canvas, *x + pad, *y + font / 4 + row * i + row / 2, *x + width - pad, lines[i], font,
-                             !i ? color : view.onto && i == 1 ? field_color : 0xc4ccd2u);
+                             !i ? color : view.onto && i == 1 ? field_color :
+                             view.fits && i == rows - 1 ? 0xff9be3u : 0xc4ccd2u);
+    }
+    /* A glow round each hand card that goes with the card being chosen:
+     * magenta when they fuse, green when one equips the other (gold would
+     * vanish in the cards' own gold frames). A strong inner
+     * ring and a faint outer one, just outside the card. */
+    for (i = 0; i < FUSION_HAND; i++) {
+        int left, top, right, bottom, thick = viewport.h / 200 > 2 ? viewport.h / 200 : 2;
+        uint32_t tint;
+        if (!view.glow[i]) continue;
+        tint = view.glow[i] == FUSION_FITS_FUSION ? 0xff5fd2u : 0x6ff0a0u;
+        left = screen_x(view.card_x[i] + HAND_CARD_INSET) - thick;
+        top = screen_y(view.card_y[i] + HAND_CARD_INSET) - thick;
+        right = screen_x(view.card_x[i] + HAND_CARD_INSET + HAND_CARD_WIDTH) + thick;
+        bottom = screen_y(view.card_y[i] + HAND_CARD_INSET + HAND_CARD_HEIGHT) + thick;
+        ring(canvas, left, top, right - left, bottom - top, thick, tint, 235);
+        ring(canvas, left - thick, top - thick, right - left + 2 * thick, bottom - top + 2 * thick, thick, tint, 80);
+        include(x, y, w, h, left - thick, top - thick, right + thick, bottom + thick);
     }
     /* Pick-order badges in each hand card's top-right corner (the game's
      * own selection tags take the top-left one) while the card can still be
@@ -429,18 +518,13 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
             char number[8];
             int slot = route->slots[i], size = badge + badge / 2;
             int by = screen_y(view.card_y[slot] + 5) + (pass ? size + size / 6 : 0);
-            int bx, right = *x + *w, bottom = *y + *h;
+            int bx;
             snprintf(number, sizeof(number), "%d", i + 1);
             bx = screen_x(view.card_x[slot] + HAND_CARD_WIDTH - 3) - size;
-            if (!*w) { *x = bx; *y = by; right = bx; bottom = by; }
             fill(canvas, bx, by, size, size, 0x0b0f18u, 170);
             OverlayText_Draw(canvas, bx + (size - OverlayText_Width(number, badge)) / 2, by + size / 2,
                              bx + size, number, badge, pass ? 0x8cc8ffu : 0xf2f6f8u);
-            if (bx < *x) *x = bx;
-            if (by < *y) *y = by;
-            if (bx + size > right) right = bx + size;
-            if (by + size > bottom) bottom = by + size;
-            *w = right - *x; *h = bottom - *y;
+            include(x, y, w, h, bx, by, bx + size, by + size);
         }
     }
     /* Bounds are consumed by the platform's partial upload/clear path. */
