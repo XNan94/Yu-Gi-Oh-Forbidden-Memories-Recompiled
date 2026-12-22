@@ -151,6 +151,7 @@ local function start(options)
     cards.on_screen_duelist_own = options and options.on_screen_duelist_own or nil
     cards.on_screen_ui = options and options.on_screen_ui or nil
     cards.on_screen_pack = options and options.on_screen_pack or nil
+    cards.on_screen_place = options and options.on_screen_place or nil
     cards.edit_now = options and options.edit_now or nil
     cards.game = options and options.game or nil
     project.list = options and options.list or default_list
@@ -6351,6 +6352,17 @@ check("59k. edit_now with on_screen_pack opens Packs on the pack on screen", fun
            "on_screen_pack opens Packs with the second pack chosen")
     start({edit_now = true, on_screen_pack = "other-mod:second", mods = mods_on, manifests = manifests_on})
     assert(has("Editor") and not has("Second Pack"), "unlisted mod: the list shows")
+end)
+
+check("59l. edit_now with on_screen_place opens Map on the place on screen", function()
+    local mods_on = {{id = "map-mod", name = "Map Mod", folder = "map-mod", on = true, changed = 20, cards = true}}
+    local manifests_on = {["map-mod"] = {id = "map-mod", name = "Map Mod"}}
+    start({edit_now = true, on_screen_place = 4, mods = mods_on, manifests = manifests_on}) -- the game's place 3
+    assert(has("King's Valley is on the screen."), "Map opens on the place, and the bar names it")
+    start({edit_now = true, on_screen = 7, on_screen_place = 4, mods = mods_on, manifests = manifests_on})
+    assert(has("Kuriboh is on the screen."), "a card on the screen comes first")
+    start({edit_now = true, on_screen_place = 4, mods = {}, manifests = {}})
+    assert(has("Editor") and not has_part("is on the screen."), "no mod that fits: the list shows")
 end)
 
 check("59h. leaving a card opened by Edit this card goes back to the game, past the list of mods", function()

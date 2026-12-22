@@ -221,6 +221,7 @@ void DuelUi_Refresh(void) {}
 int PackShop_CanRefresh(char *why, size_t size) { (void)why; (void)size; return 1; }
 void PackShop_Refresh(void) {}
 const char *PackShop_OnScreen(void) { return NULL; }
+int Cards_OnScreenPlace(void) { return -1; }
 int Cards_NameUtf8(int id, char *out, size_t size) { snprintf(out, size, "Card %d", id); return 1; }
 void Cards_OnScreenRefresh(void) {}
 int Mods_Validate(const int *enabled, char *why, size_t size) { (void)enabled, (void)why, (void)size; return 1; }

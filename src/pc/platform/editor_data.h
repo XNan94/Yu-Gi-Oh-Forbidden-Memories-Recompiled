@@ -17,6 +17,9 @@
  *   yfm.cards.on_screen_duelist_own "mod-id:id" of the duelist on screen when a mod added it and gave it an id
  *                                   (duelists.h Duelists_OwnIdentity), or nil: the editor knows such a duelist
  *                                   by that, not by the game's number, which the installed mods settle
+ *   yfm.cards.on_screen_place       the campaign map's place under the cursor (1 to 16, i.e. place + 1), or nil
+ *                                   for none: when no element, pack, card or duelist is on screen
+ *                                   (cards_on_screen.h Cards_OnScreenPlace)
  *   yfm.cards.edit_now              true when Platform_EditCard opened the editor, nil else (a one-shot flag)
  *   yfm.cards.game(card)            {attack =, defense =, level =} as the running game holds them, read from its
  *                                   own tables: `card` a disc card id (1..722) or a card identity

@@ -20,6 +20,7 @@ local app = {
     on_screen_duelist_own = yfm.cards.on_screen_duelist_own,
     on_screen_ui = yfm.cards.on_screen_ui,
     on_screen_pack = yfm.cards.on_screen_pack,
+    on_screen_place = yfm.cards.on_screen_place,
     edit_now = yfm.cards.edit_now,
     copies = {},     -- the pictures chosen into this mod's folder: {path = , saved = bool}
 }
@@ -211,6 +212,15 @@ function app.start_pack()
     local pack = start_pack
     start_pack = nil
     return pack
+end
+
+-- The campaign map's place (1 to 16, i.e. 0..15 + 1) the first mod opened starts on, then nil.
+local start_place = app.on_screen_place
+function app.start_place()
+    if not app.project or app.project ~= first_project then return nil end
+    local place = start_place
+    start_place = nil
+    return place
 end
 
 -- The editor opened by "Edit this card" opens the card's or the duelist's mod by itself (mods.lua). Last of the
