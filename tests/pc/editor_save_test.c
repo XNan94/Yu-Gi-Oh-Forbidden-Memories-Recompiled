@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stddef.h>
 #include <sys/stat.h>
 
 /* --- the game, as far as the editor reads it --------------------------------- */
@@ -85,8 +86,11 @@ int Cards_OnScreen(void) { return 0; }
 int Cards_BaseId(int id) { return id; }
 int Cards_EffectId(int id) { return id; }
 
-/* Stand-ins for cards_on_screen.c Cards_OnScreenId and cards.h Cards_Identity / Cards_FindIdentity. */
+/* Stand-ins for cards_on_screen.c Cards_OnScreenId / Cards_OnScreenDuelist and cards.h Cards_Identity / Cards_FindIdentity. */
 int Cards_OnScreenId(void) { return 0; }
+int Cards_OnScreenDuelist(void) { return 0; }
+/* Stand-in for duelists.h Duelists_OwnIdentity. */
+int Duelists_OwnIdentity(int duelist, char *out, size_t size) { (void)duelist; (void)out; (void)size; return 0; }
 int Cards_Valid(int id) { return id >= 1 && id <= CARDS; }
 const char *Cards_Identity(int id) { (void)id; return NULL; }
 int Cards_FindIdentity(const char *identity) { (void)identity; return 0; }

@@ -1,5 +1,6 @@
 #ifndef MEMORIES_PC_FREE_DUEL_DUELISTS_H
 #define MEMORIES_PC_FREE_DUEL_DUELISTS_H
+#include <stddef.h>
 /* More duelists than the disc has (notes/more-duelists.md).
  *
  * A mod's "duelists" adds opponents after the retail thirty-nine. Each new
@@ -55,6 +56,9 @@ const char *Duelists_Name(int duelist);
 /* "mod-id:key", stable across runs and load orders, for what a save keeps of
  * a duelist. NULL for the retail ones, which their id identifies. */
 const char *Duelists_Identity(int duelist);
+/* The same of a duelist a mod adds and gave an id, copied into out: 1, or 0 for one of the disc's, an entry
+ * named by its place alone, or no duelist. */
+int Duelists_OwnIdentity(int duelist, char *out, size_t size);
 /* The id an identity has this run, or -1. */
 int Duelists_Find(const char *identity);
 /* The duelist a mod names in a manifest or a filename, or -1: an id, a name

@@ -12,10 +12,12 @@ local app = {
     project = nil,   -- the mod open now
     message = "",    -- one line at the bar's middle
     asking = nil,    -- the question up: "leave" or "play"
-    -- The card the game shows behind the editor, read once as it opens (cards_on_screen.h): the first
-    -- mod opened starts on it, and is the last to.
+    -- The card or duelist the game shows behind the editor, read once as it opens (cards_on_screen.h): the
+    -- first mod opened starts on it, and is the last to.
     on_screen = yfm.cards.on_screen,
     on_screen_own = yfm.cards.on_screen_own,
+    on_screen_duelist = yfm.cards.on_screen_duelist,
+    on_screen_duelist_own = yfm.cards.on_screen_duelist_own,
     edit_now = yfm.cards.edit_now,
     copies = {},     -- the pictures chosen into this mod's folder: {path = , saved = bool}
 }
@@ -64,6 +66,12 @@ function app.show(name)
     screen = name
     app.w:focus(nil)
     if screens[name].shown then screens[name].shown() end
+end
+
+-- The first mod opened in this run of the editor: only it starts on the opponent the game showed (mods.lua open).
+local first_project
+function app.first_mod_opened()
+    if not first_project then first_project = app.project end
 end
 
 -- The pictures chosen are copied into the mod as they are chosen (app.copies, {path =, saved =}): one that is not kept
@@ -177,8 +185,17 @@ function app.start_card()
     return card
 end
 
--- The editor opened by "Edit this card" opens the card's own mod by itself (mods.lua). Last of the opening: open() shows
--- the Cards screen at once, which says which card is on the screen, and calls app.start_card.
+-- The opponent the first mod opened starts on, as the Decks and Drops tabs know one (Project:opponent_list): the
+-- number of one of the disc's, the "mod-id:id" of one a mod adds. nil for none, and in any other mod.
+function app.start_opponent()
+    if not app.project or app.project ~= first_project then return nil end
+    local number, own = app.on_screen_duelist, app.on_screen_duelist_own
+    if own then return app.project:added_row(own) and own or nil end
+    return number and number <= app.project:stock_count() and number or nil
+end
+
+-- The editor opened by "Edit this card" opens the card's or the duelist's mod by itself (mods.lua). Last of the
+-- opening: open() shows the Cards or Decks screen at once, which says what is on the screen, and calls its shown().
 if app.edit_now then screens.mods.open_on_screen() end
 
 local function bar(width)

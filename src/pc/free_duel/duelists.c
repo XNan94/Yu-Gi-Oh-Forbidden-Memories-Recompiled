@@ -61,6 +61,7 @@ typedef struct {
     short ranks[TABLES_RANK_RULE_COUNT * TABLES_RANK_STEPS * 2];
     unsigned char rank_given[TABLES_RANK_RULE_COUNT];
     unsigned char *glyphs;         /* the name in the game's codes, or NULL */
+    unsigned char keyed;           /* it has an id of its own, not its place */
     /* "unlock" (duelists.h). The duelist and the card are kept as they were
      * written and looked up when they are tested: either may belong to a mod
      * that loads after this one, and the card list is not built yet when a
@@ -171,6 +172,16 @@ const char *Duelists_Identity(int duelist)
 {
     const Duelist *one = duelist < DUELISTS_RETAIL_COUNT ? NULL : entry_at(duelist);
     return one ? one->identity : NULL;
+}
+
+/* The "<mod>:<id>" of a duelist a mod adds, the spelling the editor lists it by (added_row), copied into
+ * out: 1, or 0 for one of the disc's, an entry that has no id of its own but its place, or no duelist. */
+int Duelists_OwnIdentity(int duelist, char *out, size_t size)
+{
+    const Duelist *one = duelist >= DUELISTS_RETAIL_COUNT ? entry_at(duelist) : NULL;
+    if (!one || !one->keyed) return 0;
+    snprintf(out, size, "%s", one->identity);
+    return 1;
 }
 
 int Duelists_Find(const char *identity)
@@ -986,6 +997,7 @@ static void read_one_duelist(const char *mod, const char *mod_directory, const J
     }
     /* An entry without an id of its own is identified by its place, which
      * moves when the list is edited; saves are the reason to give one. */
+    one.keyed = key != NULL;
     if (key) snprintf(one.identity, sizeof one.identity, "%s:%s", mod, key);
     else snprintf(one.identity, sizeof one.identity, "%s:#%d", mod, index);
     if (taken_identity(one.identity)) {

@@ -32,6 +32,8 @@
 #include "game/library_graphics.h"
 #include "game/main_mode_state.h"
 #include "game/main_modes.h"
+#include "overlays/free_duel/free_duel.h"
+#include "pc/free_duel/duelists.h"
 #include <string.h>
 
 /* A card id as the disc knows it (1 to CARD_COUNT), or 0. */
@@ -141,6 +143,30 @@ int Cards_OnScreenId(void)
 int Cards_OnScreen(void)
 {
     return disc_card(Cards_OnScreenId());
+}
+
+/* The duelist the player is looking at now, as the game numbers one: 1 up for an opponent, 0 for none. A card on
+ * screen wins: the editor opens on it instead. */
+int Cards_OnScreenDuelist(void)
+{
+    int mode, row, column, cell, duelist;
+    if (Cards_OnScreen() || Cards_OnScreenId()) return 0;
+    mode = gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK;
+    if (mode == MAIN_MODE_FREE_DUEL) {
+        /* As the progress view reads the grid: only once the screen is up, and a cell stands for a duelist the
+         * player may duel (a page past the first has somebody in cell 0). */
+        if (!(gMain_bActiveModeState & MAIN_MODE_STATE_STARTED)) return 0;
+        column = gFreeDuel_bCursorColumn;
+        row = gFreeDuel_bCursorRow;
+        if (column < 0 || column >= FREE_DUEL_GRID_COLUMN_COUNT || row < 0 || row >= FREE_DUEL_GRID_ROW_COUNT) return 0;
+        cell = row * FREE_DUEL_GRID_COLUMN_COUNT + column;
+        duelist = Duelists_AtCell(cell);
+        if (duelist < FREE_DUEL_STORY_OPPONENT_FIRST_INDEX || !Duelists_Available(duelist)) return 0;
+        return duelist;
+    }
+    if (!Cards_InDuel()) return 0;
+    /* Against the CPU the opponent is the AI's; with two players gDuel_bOpponentID is negative. */
+    return gDuel_bOpponentID > 0 ? (int)gDuel_bOpponentID : 0;
 }
 
 /* --- the numbers a screen keeps of its cards --------------------------- */
