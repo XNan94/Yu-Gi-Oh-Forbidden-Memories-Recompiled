@@ -2666,6 +2666,8 @@ int Cards_Refresh(char *why, size_t why_size)
     }
 
     free(snap);
+    /* The alphabetical order is the names' again, as main.c has it after the build: the keys above are the disc's. */
+    Text_SortCards();
     library_built = 0;
     refreshes++;
     Mods_CardsRelease();

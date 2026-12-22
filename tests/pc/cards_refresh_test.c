@@ -148,6 +148,27 @@ void Tables_Build(void) {}
 long Tables_Limit(const char *name) { (void)name; return -1; }
 int Tables_StatCapEither(void) { return 9999; }
 int Text_Overridden(int id) { (void)id; return 0; }
+/* As translation.c's: once a disc card has a name of a mod's, every card is put in the order of the names, over the
+ * disc's keys. The game runs it after the build (main.c) and Cards_Refresh after its own. */
+static int by_shown_name(const void *left, const void *right)
+{
+    const int a = *(const int *)left, b = *(const int *)right;
+    const unsigned char *x = Cards_NameText(a), *y = Cards_NameText(b);
+    for (; x && y && *x == *y && *x != 0xFF; x++, y++) {}
+    if (x && y && *x != *y) return *x < *y ? -1 : 1;
+    if (!x != !y) return x ? -1 : 1;
+    return a - b;
+}
+void Text_SortCards(void)
+{
+    static int order[CARD_TABLE_ID_END];
+    int id, renamed = 0;
+    for (id = 1; id <= CARD_COUNT; id++) renamed |= Cards_NameText(id) != NULL;
+    if (!renamed) return;
+    for (id = 0; id < gCard_nCount; id++) order[id] = id + 1;
+    qsort(order, (size_t)gCard_nCount, sizeof(order[0]), by_shown_name);
+    for (id = 0; id < gCard_nCount; id++) gCard_asNameSortKey[order[id] - 1] = (short)(id + 1);
+}
 const unsigned char *Text_Resolve(int id, const unsigned char *retail) { (void)id; return retail; }
 void TextureDump_Written(const void *destination, unsigned bytes) { (void)destination; (void)bytes; }
 int TexturePack_AddMade(const void *pixels, int words, int rows, int bpp, const void *clut, int clut_entries,
@@ -328,7 +349,7 @@ static FILE *open_dump(const char *path)
 
 #define T_MAX_ENTRIES 8
 #define T_KEYS 5
-#define T_EXTRAS 7
+#define T_EXTRAS 8
 
 enum { T_OTHER_NONE, T_OTHER_NAME, T_OTHER_TYPE, T_OTHER_ENTRY, T_OTHER_COUNT, T_OTHER_MANIFEST, T_OTHER_FUSIONS };
 
@@ -341,7 +362,8 @@ enum {
     T_EXTRA_TAGS,
     T_EXTRA_TRAP_THRESHOLD,
     T_EXTRA_FUSION_GROUPS,
-    T_EXTRA_PASSWORD
+    T_EXTRA_PASSWORD,
+    T_EXTRA_NAME
 };
 
 typedef struct {
@@ -491,7 +513,7 @@ static void build_case(TCase *c, unsigned seed)
         for (k = 0; k < T_EXTRAS; k++) if (t_rnd(3) == 0) e->extra |= 1u << k;
         /* A password on a card two entries make is the same password twice,
          * which the password table refuses: a replace's only. */
-        if (e->kind) e->extra &= ~(1u << T_EXTRA_PASSWORD);
+        if (e->kind) e->extra &= ~(1u << T_EXTRA_PASSWORD | 1u << T_EXTRA_NAME);   /* a copy has a name already */
         for (k = 0; k < T_KEYS; k++) e->v1[k] = t_rnd(2) ? t_value(k) : 0;
     }
     /* F2: in each entry, each of the five keys is kept, changed, added or
@@ -861,6 +883,9 @@ static size_t extra_json(char *out, size_t size, size_t at, const TEntry *e, int
         at = t_put(out, size, at, ",\"fusion_groups\":[\"%s\"]", t_fusion_groups[index % 2]);
     if (e->extra & (1u << T_EXTRA_PASSWORD))
         at = t_put(out, size, at, ",\"password\":\"12345678\"");
+    /* A disc card renamed: the alphabetical order is the names' then (Text_SortCards), after a refresh too. */
+    if (e->extra & (1u << T_EXTRA_NAME))
+        at = t_put(out, size, at, ",\"name\":\"%c disc card\"", 'A' + (index * 7) % 26);
     return at;
 }
 
@@ -870,6 +895,7 @@ static size_t entry_json(char *out, size_t size, size_t at, const TCase *c, int 
     const int *keys = second ? e->v2 : e->v1;
     int count = second ? e->count2 : e->count;
     int named = e->kind != 0;
+    TEntry keep;
     if (second && c->other == T_OTHER_NAME && c->other_entry == index) named = 2;
     if (e->kind && e->copy_is_string) {
         at = t_put(out, size, at, "{\"copy\":\"%s\"", e->copy_str);
@@ -888,7 +914,9 @@ static size_t entry_json(char *out, size_t size, size_t at, const TCase *c, int 
     if (!e->kind && !e->extra) { /* plain */ }
     else if (e->base == 5) at = t_put(out, size, at, ",\"ai_effect\":5");
     else if (e->base == 6) at = t_put(out, size, at, ",\"ai_effect\":6");
-    at = extra_json(out, size, at, e, index);
+    keep = *e;
+    if (named) keep.extra &= ~(1u << T_EXTRA_NAME);   /* it has one */
+    at = extra_json(out, size, at, &keep, index);
     at = key_json(out, size, at, keys);
     return t_put(out, size, at, "}");
 }
@@ -1032,6 +1060,7 @@ static int mode_fresh(const char *dir, const char *out)
     set_test_stats();
     load_mods(dir);
     Cards_Build();
+    Text_SortCards();
     file = open_dump(out);
     dump_tables(file);
     assert(!fclose(file));
@@ -1049,6 +1078,7 @@ static int mode_refresh(const char *dir, const char *next, const char *out)
     load_mods(dir);
     load_mods(dir);
     Cards_Build();
+    Text_SortCards();
     count = Mods_Count();
     assert(count > 0 && count <= (int)(sizeof(accepted) / sizeof(accepted[0])));
     for (index = 0; index < count; index++) accepted[index] = 0;
