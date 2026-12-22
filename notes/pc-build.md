@@ -5435,8 +5435,11 @@ bit-identical. How (details in `src/pc/guest/state.h`):
   left as it is), and the mods' own rand seed (chunk `mod-rng`, the one
   sequence `mod_libc.c` gives every mod), the cards whose art went out last
   (chunk `card-art-shown`), the Build Deck cursor row's scroll (chunk
-  `row-scroll`, cards.h) and the folded chest's picks (`deck-fold`,
-  build_deck_fold.h). A chunk whose layout changed is
+  `row-scroll`, cards.h), the folded chest's picks (`deck-fold`,
+  build_deck_fold.h) and the letters a text box has still to type, when the
+  text is the port's own (`text-streams`, text_state.h: the Library types a
+  card's text a letter at a time, and the address of the next one means
+  nothing in another run). A chunk whose layout changed is
   reported and skipped, leaving that subsystem as it is. Nothing native is
   stored by address; timers, the disc file, the window and the audio device
   belong to the process. The exception is text the port compiles (a
