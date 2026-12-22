@@ -10,7 +10,27 @@ return function(app)
 
     function screen.shown()
         group, row, open, typed = 1, 1, false, nil
-        w:scroll_to("numbers", 1)
+        local ui_name = app.start_ui()
+        if ui_name then
+            for i, each in ipairs(Numbers.GROUPS) do
+                if each.title == "Duel screen" then
+                    group = i
+                    break
+                end
+            end
+            for i, field in ipairs(fields()) do
+                if field.path and field.path[3] == ui_name then
+                    row = i
+                    break
+                end
+            end
+            if ui_name == "field" then
+                app.message = "The FIELD box on the screen."
+            else
+                app.message = "The LP on the screen."
+            end
+        end
+        w:scroll_to("numbers", row)
     end
 
     -- Escape leaves the number, then the screen.

@@ -62,4 +62,5 @@
 int EditorData_Install(lua_State *L);
 int EditorData_TakeEditNow(void);
 void EditorData_SetEditNow(int on);
+void EditorData_SetClickedUi(int element);
 #endif

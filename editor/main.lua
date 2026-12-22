@@ -18,6 +18,7 @@ local app = {
     on_screen_own = yfm.cards.on_screen_own,
     on_screen_duelist = yfm.cards.on_screen_duelist,
     on_screen_duelist_own = yfm.cards.on_screen_duelist_own,
+    on_screen_ui = yfm.cards.on_screen_ui,
     edit_now = yfm.cards.edit_now,
     copies = {},     -- the pictures chosen into this mod's folder: {path = , saved = bool}
 }
@@ -192,6 +193,14 @@ function app.start_opponent()
     local number, own = app.on_screen_duelist, app.on_screen_duelist_own
     if own then return app.project:added_row(own) and own or nil end
     return number and number <= app.project:stock_count() and number or nil
+end
+
+-- The duel UI element the first mod opened starts on, then none.
+local start_ui = app.on_screen_ui
+function app.start_ui()
+    local ui_name = start_ui
+    start_ui = nil
+    return ui_name
 end
 
 -- The editor opened by "Edit this card" opens the card's or the duelist's mod by itself (mods.lua). Last of the

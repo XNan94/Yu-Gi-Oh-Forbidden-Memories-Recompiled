@@ -66,7 +66,7 @@ int Mods_Loaded(int index) { return index; }
 int Mods_Active(int mod) { return mod >= 0; }
 const char *Mods_Id(int mod) { (void)mod; return ""; }
 const JsonValue *Mods_Manifest(int mod) { (void)mod; return NULL; }
-const JsonValue *Mods_PoolsManifest(int mod) { (void)mod; return NULL; }
+const JsonValue *Mods_LiveManifest(int mod) { (void)mod; return NULL; }
 
 /* The disc: WA_MRG from sector 1000, its drop blocks where the retail file
  * has them. */

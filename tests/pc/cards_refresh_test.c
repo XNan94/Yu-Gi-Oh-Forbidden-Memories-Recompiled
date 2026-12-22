@@ -379,8 +379,8 @@ static void dump_tables(FILE *file)
     /* What a save state checks: made after a Save, it loads in the next run. */
     fprintf(file, "signature=%08x\n", Mods_Signature());
     for (i = 0; i < Mods_Count(); i++) {
-        fprintf(file, "drops[%s]=%08x\n", Mods_Id(i), Json_Hash(1, Json_Member(Mods_PoolsManifest(i), "drops")));
-        fprintf(file, "decks[%s]=%08x\n", Mods_Id(i), Json_Hash(1, Json_Member(Mods_PoolsManifest(i), "decks")));
+        fprintf(file, "drops[%s]=%08x\n", Mods_Id(i), Json_Hash(1, Json_Member(Mods_LiveManifest(i), "drops")));
+        fprintf(file, "decks[%s]=%08x\n", Mods_Id(i), Json_Hash(1, Json_Member(Mods_LiveManifest(i), "decks")));
     }
     for (i = 0; i < Mods_Count(); i++) fprintf(file, "cards_hash[%s]=%08x\n", Mods_Id(i), Mods_CardsHash(i));
 }

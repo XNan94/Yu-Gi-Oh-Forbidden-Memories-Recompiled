@@ -3542,6 +3542,7 @@ static int picture_place(int window_x, int window_y, int *x, int *y)
  * the mouse took never comes here (pump), and the button must have gone down here too: a menu, a notice or a panel that
  * opened or closed over the card in between is no click on it. A mod that asks where the pointer is keeps its clicks,
  * one second after it last asked, and while a replay plays the screen is the recording's. */
+int DuelUi_ElementAt(int x, int y); /* duel_ui.h, whose game types are not for a file with the system's own */
 static void card_click(int down, int window_x, int window_y)
 {
     const int pressed = card_pressed;
@@ -3551,15 +3552,29 @@ static void card_click(int down, int window_x, int window_y)
         !DeckMenu_Active() && !TouchPad_Editing() && !mouse_relative && !text_taken && !Recorder_PlayingReplay() &&
         (!pointer_asked || SDL_GetTicks() - pointer_asked > 1000) &&
         (!menu_visible || window_y >= Menu_Height()) && /* the bar may lie over the picture */
-        picture_place(window_x, window_y, &x, &y))
+        picture_place(window_x, window_y, &x, &y)) {
         on = Cards_OnScreenAt(x, y);
+        if (!on) {
+            int ui = DuelUi_ElementAt(x, y);
+            if (ui >= 0) on = -1 - ui;
+        }
+    }
     if (down) card_pressed = on;
     else if (on && on == pressed) {
-        LOG(LOG_MENU, "the card on screen was clicked: the editor opens on it");
-        show_cursor();
-        Cards_SetClicked(on); /* the editor reads its card while it opens (editor_data.c EditorData_Install) */
-        open_panel(PANEL_EDITOR);
-        Cards_SetClicked(0);
+        if (on > 0) {
+            LOG(LOG_MENU, "the card on screen was clicked: the editor opens on it");
+            show_cursor();
+            Cards_SetClicked(on); /* the editor reads its card while it opens (editor_data.c EditorData_Install) */
+            open_panel(PANEL_EDITOR);
+            Cards_SetClicked(0);
+        } else {
+            int ui = -1 - on;
+            LOG(LOG_MENU, "the duel UI element on screen (%d) was clicked: the editor opens on it", ui);
+            show_cursor();
+            EditorData_SetClickedUi(ui);
+            open_panel(PANEL_EDITOR);
+            EditorData_SetClickedUi(-1);
+        }
     }
 }
 

@@ -4,6 +4,7 @@
  * stand-ins: the disc's cards are a few, and MEMORIES_USER_DIR is a folder made here.
  *
  *     memories_editor_save_test tests/pc/editor_save_test.c ... editor/   (the folder of the Lua) */
+#include "pc/platform/ui_config.h"
 #include "pc/compat/fs.h" /* mkdir takes a mode on POSIX and not on Windows */
 #include "pc/cards/cards.h" /* CardDiscFacts, CARD_PASSWORD_NONE */
 #include "pc/cards/disc_equips.h"
@@ -215,6 +216,8 @@ int Cards_Refresh(char *why, size_t size) { snprintf(why, size, "test"); return 
 /* The screens already drawn: nothing is drawn in a test. */
 void Cards_OnScreenHold(void) {}
 void Tables_RefreshPools(void) {}
+const char *const UiConfig_ElementNames[UI_ELEMENTS] = {"lp_opponent", "lp_player", "field"};
+void DuelUi_Refresh(void) {}
 int Cards_NameUtf8(int id, char *out, size_t size) { snprintf(out, size, "Card %d", id); return 1; }
 void Cards_OnScreenRefresh(void) {}
 int Mods_Validate(const int *enabled, char *why, size_t size) { (void)enabled, (void)why, (void)size; return 1; }
