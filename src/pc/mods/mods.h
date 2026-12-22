@@ -344,12 +344,16 @@ int Mods_CodeAsAtStart(char *which, size_t size);
  * Json_Frees it. */
 unsigned Mods_CardsHash(int mod); /* 0 with none */
 /* Re-read mod `index`'s mod.json exactly as the scan reads it, and accept it only when nothing
- * but its cards list changed: the newly parsed manifest (the scan's document, which leaves the
- * deferred lists out) must hash like the held one, and the held fusions span hash must match
- * the new one. On accept replace the held cards span with the new one and free the new manifest
- * copy; return 1. On refusal change nothing, write why into `why` (example: "more than cards
- * changed") and return 0. Refused when the mod is not active, broken or replay-held. */
+ * but its cards list, its drops and its decks changed: the newly parsed manifest (the scan's
+ * document, which leaves the deferred lists out) must hash like the held one without those two,
+ * and the held fusions span hash must match the new one. On accept replace the held cards span
+ * with the new one, keep the new manifest for Mods_PoolsManifest and return 1. On refusal change
+ * nothing, write why into `why` (example: "more than cards, drops and decks changed") and return
+ * 0. Refused when the mod is not active, broken or replay-held. */
 int Mods_RereadCards(int index, char *why, size_t why_size);
+/* The manifest's root to read "drops" and "decks" from: the last one Mods_RereadCards took, else
+ * Mods_Manifest's, which stays the start's (its strings are held in many places). */
+const struct JsonValue *Mods_PoolsManifest(int mod);
 struct JsonDocument *Mods_CardsDocument(int mod, int *no_memory); /* NULL, and *no_memory if that is why */
 void Mods_CardsRelease(void);
 long Mods_FusionsSize(int mod); /* bytes in the file, 0 for none */
@@ -619,7 +623,7 @@ long Mods_Limit(const char *name, long fallback);
 /* Add a duel StarChip prize to *balance (cap 999999, or a mod's "limits"). Dispatches
  * MEMORIES_EVENT_STARCHIP; returns the resulting balance. */
 int Mods_AwardStarchips(unsigned *balance, int prize);
-/* Puts back the cards/fusions spans and file metadata saved by the last
+/* Puts back the cards/fusions spans, the pools' manifest and file metadata saved by the last
  * Mods_RereadCards accept if `index` matches it, and forgets them. */
 void Mods_RereadUndo(int index);
 #endif

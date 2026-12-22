@@ -376,6 +376,12 @@ static void dump_tables(FILE *file)
         fprintf(file, "\n");
     }
     fprintf(file, "card_signature=%08x\n", Mods_CardSignature());
+    /* What a save state checks: made after a Save, it loads in the next run. */
+    fprintf(file, "signature=%08x\n", Mods_Signature());
+    for (i = 0; i < Mods_Count(); i++) {
+        fprintf(file, "drops[%s]=%08x\n", Mods_Id(i), Json_Hash(1, Json_Member(Mods_PoolsManifest(i), "drops")));
+        fprintf(file, "decks[%s]=%08x\n", Mods_Id(i), Json_Hash(1, Json_Member(Mods_PoolsManifest(i), "decks")));
+    }
     for (i = 0; i < Mods_Count(); i++) fprintf(file, "cards_hash[%s]=%08x\n", Mods_Id(i), Mods_CardsHash(i));
 }
 
@@ -421,6 +427,7 @@ typedef struct {
 typedef struct {
     int entries;
     TEntry entry[T_MAX_ENTRIES];
+    int pools[2][2];                   /* per file and mod: which "drops" and "decks" it has, 0 for none */
     unsigned painted[2];               /* per mod: 1 << n, the pictures painted over between the two files */
     int other, other_entry, other_mod; /* the seed kind 4's change that is no number */
     int seed_kind;         /* 0-2: numbers only, 3: refused as now, 4-5: plain, 6: noid */
@@ -577,6 +584,8 @@ static void build_case(TCase *c, unsigned seed)
         for (k = 0; k < T_KEYS; k++) e->v1[k] = t_rnd(2) ? t_value(k) : 0;
     }
     for (i = 0; i < 2; i++) c->painted[i] = t_rnd(1u << T_FILES);
+    /* The opponents' pools change with no refusal of their own; whoever reads them has a test of its own (tables_test.c). */
+    for (i = 0; i < 4; i++) c->pools[i / 2][i % 2] = (int)t_rnd(4);
     /* F2: in each entry, each of the keys is kept, changed, added or
      * removed on its own. */
     for (i = 0; i < c->entries; i++) {
@@ -995,6 +1004,8 @@ static void mod_json(char *out, size_t size, const TCase *c, int mod, int second
      * only the fusions' own hash sees. */
     if (c->other == T_OTHER_FUSIONS && c->other_mod == mod)
         at = t_put(out, size, at, ",\"fusions\":[{\"with\":1,\"result\":%d}]", second ? 3 : 2);
+    if (c->pools[second][mod] & 1) at = t_put(out, size, at, ",\"drops\":{\"2\":{\"pow\":{\"%d\":500}}}", 10 + second);
+    if (c->pools[second][mod] & 2) at = t_put(out, size, at, ",\"decks\":{\"all\":{\"%d\":700}}", 20 + second);
     at = t_put(out, size, at, ",\"cards\":[");
     for (i = 0; i < c->entries; i++) {
         if (c->entry[i].mod != mod) continue;

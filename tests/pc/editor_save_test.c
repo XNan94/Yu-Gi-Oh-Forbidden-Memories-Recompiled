@@ -214,6 +214,7 @@ int Cards_RefreshCheck(char *why, size_t size) { snprintf(why, size, "test"); re
 int Cards_Refresh(char *why, size_t size) { snprintf(why, size, "test"); return 0; }
 /* The screens already drawn: nothing is drawn in a test. */
 void Cards_OnScreenHold(void) {}
+void Tables_RefreshPools(void) {}
 int Cards_NameUtf8(int id, char *out, size_t size) { snprintf(out, size, "Card %d", id); return 1; }
 void Cards_OnScreenRefresh(void) {}
 int Mods_Validate(const int *enabled, char *why, size_t size) { (void)enabled, (void)why, (void)size; return 1; }
