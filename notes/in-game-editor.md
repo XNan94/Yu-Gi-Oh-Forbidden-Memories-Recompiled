@@ -152,26 +152,29 @@ each opens what the other saved.
   shows what the card it plays as makes, and the screen says so; a change gives it a rule of its own, and **As its
   base** (the button's name there) deletes that rule. In the game a copy also counts as its base when it is a tribute,
   but a rule that names the copy takes only the copy.
-- **Save** writes the mod. When the mod is on and only cards' numbers (ATK, DEF, level, attribute, guardian stars), names
-  and texts changed, the running game takes them at once, on the screen that is up too, and the bar says so. Any other
+- **Save** writes the mod. When the mod is on and only cards' numbers (ATK, DEF, level, attribute, guardian stars), names,
+  texts and pictures changed, the running game takes them at once, on the screen that is up too, and the bar says so. Any other
   change waits for the next start, and the bar says why. When another mod sets the same card, the bar gives the ATK and
   DEF the game shows, or the name it calls the card by (which is also another one when the game has no letter of it).
   **Play it** saves, turns the mod on and restarts the game with it.
   - `yfm.project.apply` reads the mod.json again (`Mods_RereadCards`) and runs the card build's passes again over the
-    numeric tables, the names, the texts and the name plates only (`Cards_Refresh`): pictures, effects and identities
+    numeric tables, the names, the texts, the name plates and the pictures only (`Cards_Refresh`): effects and identities
     stay as the start made them. A name or a text whose letters changed gets a new block, and the old one is never
     freed: the paused game may be reading it.
+  - A picture (`"art"`, `"thumbnail"`, `"art_transparent"`, `"field_art"`, `"title"`) is told by its path, size and times:
+    one painted over in the same file is a new one at the next Save, and one that is as it was is not read again. The
+    art cache has room for 1024 new ones in a run; past that a Save waits for the next start.
   - `Cards_RefreshCheck` refuses whatever that cannot follow. An entry with only a disc card's number under "replace",
-    those five numbers, a name and a text may come, go or move, except for a card another entry replaces and for a
-    piece of Exodia: at a start such an entry also clears what the other one gave the card, or its Exodia rules. A
-    plate that is a PNG of the mod's (`"title"`) stays, whatever the name.
+    those five numbers, a name, a text and pictures may come, go or move, except for a card another entry replaces and
+    for a piece of Exodia: at a start such an entry also clears what the other one gave the card, or its Exodia rules.
   - In a duel the cards of the hand and the field take the new numbers and keep their bonuses; one an effect gave other
     base numbers keeps those. A save state made before such a Save does not load after it. A list sorted by ATK, DEF or
     name is not sorted again until it is opened again. An applied Save ends a recording, and is refused while a replay
     plays.
   - The screen that is up is drawn again by the game itself, in its next frame (`Cards_OnScreenPoll`, from `Main_Loop`):
     the big card's plate and pictures, the card viewer's and the Library's text, Build Deck's rows, the line under the
-    grid or the hand. With the viewer open over a duel, the line under the hand follows when the viewer closes.
+    grid or the hand. With the viewer open over a duel, the line under the hand follows when the viewer closes. So do
+    the small pictures of the two decks, which a duel copies when it begins: those of the changed cards are made again.
   - `tests/pc/cards_refresh_test.c` compares the tables with those of a fresh start, in two processes, after one Save and
     after a second one that takes the first back.
 - What a screen costs: the game ends an editor script past 20,000,000 Lua instructions in one call, or past 64 MB

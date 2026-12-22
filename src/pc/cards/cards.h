@@ -47,9 +47,9 @@ void Cards_Build(void);
 /* Asks whether Cards_Refresh would take the mods' cards as they are on disk
  * now, changing nothing; the editor asks it before it stops a recording. */
 int Cards_RefreshCheck(char *why, size_t why_size);
-/* Re-runs the card reader after an editor Save so numeric card tables match
- * a fresh start, without allocating or repeating notes. Refuses if anything
- * other than a card's numbers or identities changed. Caller rereads the mods'
+/* Re-runs the card reader after an editor Save so that the cards' numbers, names,
+ * texts and pictures are a fresh start's, without repeating notes. Refuses if
+ * anything else changed. Caller rereads the mods'
  * cards first with Mods_RereadCards. */
 int Cards_Refresh(char *why, size_t why_size);
 /* How many times it did: part of the key of whatever keeps an answer worked out from the cards' numbers (fusion_helper.c). */
@@ -298,6 +298,9 @@ int Cards_ArtOverridden(void);
 int Cards_ArtOverrideFired(void);
 /* Whether the card's name plate is a picture a mod gave ("title"). */
 int Cards_HasTitlePicture(int id);
+/* Whether the last Cards_Refresh gave the card another picture, its own or its base's:
+ * what the game drew of it is made again (cards_on_screen.c). */
+int Cards_PictureChanged(int id);
 void Cards_PatchThumbnail(int id, unsigned char *block);
 
 /* "field_art" (notes/more-cards.md): a card's picture for its cutout on the

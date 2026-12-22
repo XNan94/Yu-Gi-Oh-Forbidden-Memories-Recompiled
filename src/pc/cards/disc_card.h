@@ -15,4 +15,6 @@ int DiscCard_Record(int id, unsigned char *record);
  * disc's, and told to the texture packs as a delivery to the game (disc.h, Memories_DiscReadSectors). At once, beside
  * whatever the drive is doing. 1, or 0 as above. */
 int DiscCard_Sectors(int id, unsigned char *sectors);
+/* The sector that starts with the card's thumbnail as a duel copies it (DuelCardThumbnailBlock), read at once too. */
+int DiscCard_ThumbnailSector(int id, unsigned char *sector);
 #endif

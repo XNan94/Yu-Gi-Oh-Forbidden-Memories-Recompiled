@@ -32,6 +32,7 @@
 #include "game/library_graphics.h"
 #include "game/main_mode_state.h"
 #include "game/main_modes.h"
+#include <string.h>
 
 /* A card id as the disc knows it (1 to CARD_COUNT), or 0. */
 static int disc_card(int id)
@@ -158,7 +159,8 @@ int Cards_InDuel(void)
 /* What Cards_OnScreenRefresh asked for and Cards_OnScreenPoll has not done yet: the card whose record is to be read
  * again, by its place (0: none), and the texts. */
 static s16 read_again[PREVIEW_RECORDS];
-static u8 write_texts, write_panel;
+static u8 write_texts, write_panel, write_thumbnails;
+static u8 thumbnail_again[COMBINED_DECK_SIZE]; /* by gDuel_aDeckCardRecords */
 #define BUILD_DECK_ROWS 8 /* a page of a list (build_deck.h) */
 
 /* Which of them show their card's PRINTED numbers, before the tables changed: a record a duel boosted holds
@@ -227,6 +229,8 @@ void Cards_OnScreenRefresh(void)
         read_again[i] = entry->primary_object && Cards_Valid(entry->card_id) ? entry->card_id : 0;
     }
     write_texts = write_panel = 1;
+    for (int i = 0; i < COMBINED_DECK_SIZE; i++)
+        if (Cards_PictureChanged((s16)gDuel_aDeckCardRecords[i].id)) thumbnail_again[i] = write_thumbnails = 1;
     for (int i = 0; i < PREVIEW_RECORDS; i++) {
         DuelEffectResourceRecord *entry = &gCardPreview_Resources[i];
         const int id = entry->card_id;
@@ -449,6 +453,29 @@ static void read_card_again(int slot, int id)
     gFile_TransferBufferBase = buffer;
 }
 
+/* The duel's small pictures: the two decks' blocks made again as Duel_PopulateCombinedDeckData makes them, and those of
+ * the cards in the hands and on the field put in their place again, as Duel_SetupCardRecord does. */
+static void write_thumbnails_again(void)
+{
+    static u32 sector[2048 / sizeof(u32)];
+    for (int i = 0; i < COMBINED_DECK_SIZE; i++) {
+        const DuelDeckCardRecord *card = &gDuel_aDeckCardRecords[i];
+        const int id = (s16)card->id, block = card->data_block_index;
+        if (!thumbnail_again[i]) continue;
+        thumbnail_again[i] = 0;
+        if (!Cards_Valid(id) || block >= COMBINED_DECK_SIZE) continue;
+        if (!DiscCard_ThumbnailSector(Cards_BaseId(id), (unsigned char *)sector)) continue;
+        memcpy(&gDuel_aCardThumbnailBlocks[block], sector, sizeof(gDuel_aCardThumbnailBlocks[block]));
+        Cards_PatchThumbnail(id, (unsigned char *)&gDuel_aCardThumbnailBlocks[block]);
+        for (int slot = 0; slot < DUEL_CARD_RECORD_COUNT; slot++) {
+            const DuelCardRecord *record = &gDuel_aCardRecords[slot];
+            if (!(record->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) || record->data != card) continue;
+            LoadImage(&gDuel_aCardUploadRects[slot * 2], gDuel_aCardThumbnailBlocks[block].words);
+            LoadImage(&gDuel_aCardUploadRects[slot * 2 + 1], (u32 *)gDuel_aCardThumbnailBlocks[block].image.clut);
+        }
+    }
+}
+
 void Cards_OnScreenPoll(void)
 {
     const int mode = gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK;
@@ -468,6 +495,16 @@ void Cards_OnScreenPoll(void)
         } else if (cursor && duel_waits(FIELD_PHASE, FIELD_WAITS)) {
             write_panel = 0;
             DuelField_RefreshCursorCardInfo(cursor);
+        }
+    }
+    /* The same wait: in between, a 3D battle or an effect has that part of VRAM. */
+    if (write_thumbnails) {
+        if (!Cards_InDuel()) {
+            write_thumbnails = 0;
+            memset(thumbnail_again, 0, sizeof(thumbnail_again));
+        } else if (duel_waits(HAND_PHASE, HAND_WAITS) || duel_waits(FIELD_PHASE, FIELD_WAITS)) {
+            write_thumbnails = 0;
+            write_thumbnails_again();
         }
     }
     for (int i = 0; i < PREVIEW_RECORDS; i++) {

@@ -365,6 +365,8 @@ static int art_handles[CARD_TABLE_ID_END]; /* card_art_cache.h: read when the ca
 static int art_bigger; /* some PNG is bigger than the console's picture (add_full_picture) */
 static unsigned char art_parts[CARD_TABLE_ID_END];
 static unsigned char *plates[CARD_TABLE_ID_END];
+static unsigned field_art_says[CARD_TABLE_ID_END];   /* what tells its PNG from another (file_says) */
+static unsigned char art_changed[CARD_TABLE_ID_END]; /* 1: the last Cards_Refresh gave the card another picture */
 static unsigned plate_says[CARD_TABLE_ID_END];   /* a hash of the name a plate was drawn from; 0: none was */
 static unsigned char plate_pictures[CARD_TABLE_ID_END];   /* 1: the plate is a "title" PNG, not a name set here */
 /* Field-only artwork ("field_art"): a card's picture and CLUT (art.h's
@@ -1365,7 +1367,8 @@ typedef struct {
 } BuildContext;
 
 static int refresh_identity_bad;
-static int refresh_no_memory;                   /* a name or a text the refresh could not encode */
+static int refresh_no_memory;                   /* a name, a text or a plate the refresh had no memory for */
+static int refresh_no_room;                     /* a new picture past the cache's room (ArtCache_Add) */
 static int library_built;   /* defined with the Library's entries below; a refresh clears it */
 
 typedef struct {
@@ -1407,8 +1410,18 @@ static void shape_list_push(ShapeList *list, unsigned hash)
     list->hashes[list->count++] = hash;
 }
 
-/* Recursive hash of a card entry object with its numeric fields, name and text left out,
- * so Cards_Refresh can tell whether only a card's numbers, name and text changed. */
+/* What Cards_Refresh gives a card again: its numbers, name, text and pictures. */
+static int refreshed_key(const char *name)
+{
+    static const char *const keys[] = {"attack", "defense", "level", "attribute", "stars", "name", "description",
+                                       "art", "thumbnail", "art_transparent", "field_art", "title"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++)
+        if (!strcmp(name, keys[i])) return 1;
+    return 0;
+}
+
+/* Recursive hash of a card entry object without what a refresh gives again (refreshed_key),
+ * so Cards_Refresh can tell whether anything else changed. */
 static unsigned entry_shape_hash(const JsonValue *entry)
 {
     unsigned h = 2166136261u;
@@ -1417,11 +1430,7 @@ static unsigned entry_shape_hash(const JsonValue *entry)
     for (member = Json_At(entry, 0); member; member = Json_Next(member)) {
         const char *name = Json_Name(member);
         unsigned mh;
-        if (!strcmp(name, "attack") || !strcmp(name, "defense") ||
-            !strcmp(name, "level") || !strcmp(name, "attribute") ||
-            !strcmp(name, "stars") || !strcmp(name, "name") ||
-            !strcmp(name, "description"))
-            continue;
+        if (refreshed_key(name)) continue;
         for (; *name; name++) h = (h ^ (unsigned char)*name) * 16777619u;
         h = (h ^ 0xFFu) * 16777619u;
         mh = Json_Hash(2166136261u, member);
@@ -1431,8 +1440,8 @@ static unsigned entry_shape_hash(const JsonValue *entry)
 }
 
 /* A plain replace is an entry whose "replace" is a card number and which
- * names nothing but that card's numbers, name and text: what the editor writes
- * the first time it changes a disc card's attack or the like. Both lists of shapes
+ * names nothing but that card's numbers, name, text and pictures: what the editor
+ * writes the first time it changes a disc card's attack or the like. Both lists of shapes
  * leave these out, so that the editor may add, remove or move one without a
  * restart; what they set is compared through their card numbers instead. */
 static int plain_replace(const JsonValue *entry)
@@ -1444,9 +1453,7 @@ static int plain_replace(const JsonValue *entry)
     if (!replace || Json_TypeOf(replace) != JSON_NUMBER) return 0;
     for (member = Json_At(entry, 0); member; member = Json_Next(member)) {
         const char *name = Json_Name(member);
-        if (strcmp(name, "replace") && strcmp(name, "attack") && strcmp(name, "defense") && strcmp(name, "level") &&
-            strcmp(name, "attribute") && strcmp(name, "stars") && strcmp(name, "name") && strcmp(name, "description"))
-            return 0;
+        if (strcmp(name, "replace") && !refreshed_key(name)) return 0;
     }
     base = narrow(Json_Number(replace, 0));
     return base >= 1 && base <= CARD_COUNT;
@@ -1766,6 +1773,10 @@ typedef struct RefreshSnapshot {
     unsigned char *plates[CARD_TABLE_ID_END];
     unsigned char plate_pictures[CARD_TABLE_ID_END];
     unsigned plate_says[CARD_TABLE_ID_END];
+    int art_handles[CARD_TABLE_ID_END];
+    unsigned char art_parts[CARD_TABLE_ID_END];
+    unsigned char *field_art_records[CARD_TABLE_ID_END];
+    unsigned field_art_says[CARD_TABLE_ID_END];
 } RefreshSnapshot;
 
 static const RefreshSnapshot *refresh_was;   /* during the refresh's passes, else NULL */
@@ -1798,6 +1809,24 @@ static unsigned char *kept_text(unsigned char *made, unsigned char *was)
     }
 }
 
+/* What tells an entry's PNG from another, and from itself before it was painted over: never 0. */
+static unsigned file_says(const char *path)
+{
+    const uint64_t key = ArtCache_FileKey(path);
+    return (unsigned)(key ^ (key >> 32)) | 1u;
+}
+
+/* The path of a PNG the entry names, in the mod: 1, or 0 for none or one outside it. */
+static int entry_file(const JsonValue *entry, const char *key, const char *directory, char *path, size_t size)
+{
+    const char *file = Json_String(Json_Member(entry, key), NULL);
+    path[0] = 0;
+    if (!file || !*file) return 0;
+    if (Paths_Contained(file) && snprintf(path, size, "%s/%s", directory, file) < (int)size) return 1;
+    path[0] = 0;
+    return 0;
+}
+
 static void add_entry(const char *mod, const char *directory, int index, const JsonValue *entry, BuildContext *context)
 {
     const JsonValue *replace = Json_Member(entry, "replace");
@@ -1806,7 +1835,8 @@ static void add_entry(const char *mod, const char *directory, int index, const J
     const char *name = Json_String(Json_Member(entry, "name"), NULL);
     const char *setting = Json_String(Json_Member(entry, "count_setting"), NULL);
     const char *description = Json_String(Json_Member(entry, "description"), NULL);
-    const char *title_file = Json_String(Json_Member(entry, "title"), NULL);   /* its PNG; read in the build only */
+    char title_path[1200] = "", field_path[1200] = ""; /* in a refresh: the PNGs read only for a card that had another */
+    unsigned title_says = 0, field_says = 0;
     const JsonValue *password_value = Json_Member(entry, "password");
     int art_handle = 0;
     unsigned char *title = NULL, *named_plate = NULL, *field_art_record = NULL;
@@ -2135,10 +2165,18 @@ static void add_entry(const char *mod, const char *directory, int index, const J
     }
     /* Artwork: PNGs relative to the mod's directory, shared by the entry's
      * cards; a card with a name of its own gets a title plate that says it. */
-    if (!cards_refreshing) {
+    {
         static const char *const keys[] = {"art", "thumbnail", "title"};
         char full[2][1200] = {"", ""}; /* the art's and the thumbnail's PNGs, as used */
-        int k, see_through = Json_Bool(Json_Member(entry, "art_transparent"), 0);
+        int k, known = 0, see_through = Json_Bool(Json_Member(entry, "art_transparent"), 0);
+        if (cards_refreshing && count) {
+            /* The pictures it has already, looked at when they came: as they are, and not read again. */
+            const int art = entry_file(entry, keys[0], directory, full[0], sizeof(full[0]));
+            const int thumbnail = entry_file(entry, keys[1], directory, full[1], sizeof(full[1]));
+            if (art || thumbnail) known = ArtCache_Find(art ? full[0] : NULL, thumbnail ? full[1] : NULL, see_through);
+            if (known) parts = art ? ART_PICTURE | ART_THUMBNAIL : ART_THUMBNAIL;
+            full[0][0] = full[1][0] = 0;
+        }
         for (k = 0; k < 3 && count; k++) {
             const char *file = Json_String(Json_Member(entry, keys[k]), NULL);
             char path[1200], why[1300];
@@ -2148,7 +2186,13 @@ static void add_entry(const char *mod, const char *directory, int index, const J
                 NOTE(mod, "cards[%d]: \"%s\": %s is outside the mod", index, keys[k], file);
                 continue;
             }
+            if (k < 2 && known) continue;
             if (k == 2) {
+                title_says = file_says(path);
+                if (cards_refreshing) {
+                    snprintf(title_path, sizeof(title_path), "%s", path);
+                    continue;
+                }
                 if (!title) title = calloc(1, CARD_TITLE_BYTES);
                 ok = title && CardArt_TitleFromImage(path, title, why, sizeof(why));
             } else {
@@ -2163,9 +2207,12 @@ static void add_entry(const char *mod, const char *directory, int index, const J
             }
             if (!ok) NOTE(mod, "cards[%d]: \"%s\": %s", index, keys[k], why);
         }
-        if (parts) {
+        if (known) {
+            art_handle = known;
+        } else if (parts) {
             art_handle = ArtCache_Add(mod, index, full[0][0] ? full[0] : NULL, full[1][0] ? full[1] : NULL, see_through);
             if (!art_handle) parts = 0;
+            if (!art_handle && cards_refreshing) refresh_no_room = 1;
         }
     }
     /* Field-only artwork: its own PNG, never shared with "art" and never
@@ -2173,13 +2220,16 @@ static void add_entry(const char *mod, const char *directory, int index, const J
      * shows it. Its own transparency-preserving loader (art.h), not
      * CardArt_FromImage's: a background-removed PNG draws as a cutout of
      * its own shape, not a rectangle. */
-    if (!cards_refreshing) {
+    if (cards_refreshing) {
+        if (count && entry_file(entry, "field_art", directory, field_path, sizeof(field_path))) field_says = file_says(field_path);
+    } else {
         const char *file = Json_String(Json_Member(entry, "field_art"), NULL);
         char path[1200], why[1300];
         if (file && *file && count) {
             if (!Paths_Contained(file) || snprintf(path, sizeof(path), "%s/%s", directory, file) >= (int)sizeof(path)) {
                 NOTE(mod, "cards[%d]: \"field_art\": %s is outside the mod", index, file);
             } else {
+                field_says = file_says(path);
                 field_art_record = calloc(1, CARD_ART_RECORD);
                 if (!field_art_record) {
                     NOTE(mod, "cards[%d]: \"field_art\": out of memory", index);
@@ -2187,6 +2237,7 @@ static void add_entry(const char *mod, const char *directory, int index, const J
                     NOTE(mod, "cards[%d]: \"field_art\": %s", index, why);
                     free(field_art_record);
                     field_art_record = NULL;
+                    field_says = 0;
                 }
             }
         }
@@ -2338,19 +2389,37 @@ static void add_entry(const char *mod, const char *directory, int index, const J
          * the same card without one does not keep an earlier mod's. */
         own_password[id] = (unsigned char)(has_password != 0);
         if (has_password) passwords[id] = password;
-        if (!cards_refreshing) {
-            art_handles[id] = parts ? art_handle : variant_of_mod_card ? art_handles[base] : 0;
-            art_parts[id] = (unsigned char)(parts ? parts : variant_of_mod_card ? art_parts[base] : 0);
-            field_art_records[id] = field_art_record ? field_art_record : variant_of_mod_card ? field_art_records[base] : NULL;
+        art_handles[id] = parts ? art_handle : variant_of_mod_card ? art_handles[base] : 0;
+        art_parts[id] = (unsigned char)(parts ? parts : variant_of_mod_card ? art_parts[base] : 0);
+        if (field_path[0] && !field_art_record) {
+            if (refresh_was->field_art_says[id] == field_says) {
+                field_art_records[id] = refresh_was->field_art_records[id];   /* the PNG it was made from */
+            } else {
+                char why[1300];
+                field_art_record = calloc(1, CARD_ART_RECORD);
+                if (!field_art_record) refresh_no_memory = 1;
+                else if (!CardArt_FieldArtFromImage(field_path, field_art_record, why, sizeof(why))) {
+                    free(field_art_record);
+                    field_art_record = NULL;
+                    field_path[0] = 0;   /* no PNG it could read: as at a start, none */
+                    field_says = 0;
+                }
+            }
+        }
+        if (field_art_record) field_art_records[id] = field_art_record;
+        else if (!field_path[0]) field_art_records[id] = variant_of_mod_card ? field_art_records[base] : NULL;
+        field_art_says[id] = field_says ? field_says : variant_of_mod_card ? field_art_says[base] : 0;
+        if (title_path[0] && !title && !(refresh_was->plate_pictures[id] && refresh_was->plate_says[id] == title_says)) {
+            char why[1300];
+            title = calloc(1, CARD_TITLE_BYTES);
+            if (!title) refresh_no_memory = 1;
+            else CardArt_TitleFromImage(title_path, title, why, sizeof(why));
         }
         plate_says[id] = 0;
-        if (title) {
-            plates[id] = title;
+        if (title || title_path[0]) {
+            plates[id] = title ? title : refresh_was->plates[id];   /* made from the PNG as it is */
             plate_pictures[id] = 1;
-        } else if (title_file && *title_file && refresh_was && refresh_was->plate_pictures[id]) {
-            /* The plate the entry's "title" PNG gave it: a changed "title" waits for the next start. */
-            plates[id] = refresh_was->plates[id];
-            plate_pictures[id] = 1;
+            plate_says[id] = title_says;
         } else if (name && *name) {
             /* The name as it will read, "{n}" and all, on the card's plate:
              * one plate for the entry's cards unless the name numbers them. */
@@ -2366,7 +2435,8 @@ static void add_entry(const char *mod, const char *directory, int index, const J
             text[length] = '\0';
             for (p = text; *p; p++) says = (says ^ (unsigned char)*p) * 16777619u;
             says |= 1u;
-            if (refresh_was && refresh_was->plates[id] && refresh_was->plate_says[id] == says) {
+            if (refresh_was && refresh_was->plates[id] && !refresh_was->plate_pictures[id] &&
+                refresh_was->plate_says[id] == says) {
                 plates[id] = refresh_was->plates[id];   /* it says this name already */
             } else {
                 if (!named_plate || strstr(name, "{n}") || strstr(name, "{id}")) {
@@ -2385,6 +2455,7 @@ static void add_entry(const char *mod, const char *directory, int index, const J
              * picture too, not an earlier mod's plate. A variant of a card a mod added has its plate. */
             plates[id] = variant_of_mod_card ? plates[base] : NULL;
             plate_pictures[id] = variant_of_mod_card ? plate_pictures[base] : 0;
+            plate_says[id] = variant_of_mod_card ? plate_says[base] : 0;
         }
         if (replace) {
             if (Json_Member(entry, "variant_permille") || Json_Member(entry, "variant_label"))
@@ -2563,6 +2634,10 @@ static void snapshot_take(RefreshSnapshot *s)
     memcpy(s->plates, plates, sizeof(s->plates));
     memcpy(s->plate_pictures, plate_pictures, sizeof(s->plate_pictures));
     memcpy(s->plate_says, plate_says, sizeof(s->plate_says));
+    memcpy(s->art_handles, art_handles, sizeof(s->art_handles));
+    memcpy(s->art_parts, art_parts, sizeof(s->art_parts));
+    memcpy(s->field_art_records, field_art_records, sizeof(s->field_art_records));
+    memcpy(s->field_art_says, field_art_says, sizeof(s->field_art_says));
 }
 
 static void snapshot_restore(const RefreshSnapshot *s)
@@ -2601,6 +2676,10 @@ static void snapshot_restore(const RefreshSnapshot *s)
     memcpy(plates, s->plates, sizeof(s->plates));
     memcpy(plate_pictures, s->plate_pictures, sizeof(s->plate_pictures));
     memcpy(plate_says, s->plate_says, sizeof(s->plate_says));
+    memcpy(art_handles, s->art_handles, sizeof(s->art_handles));
+    memcpy(art_parts, s->art_parts, sizeof(s->art_parts));
+    memcpy(field_art_records, s->field_art_records, sizeof(s->field_art_records));
+    memcpy(field_art_says, s->field_art_says, sizeof(s->field_art_says));
 }
 
 int Cards_RefreshCheck(char *why, size_t why_size)
@@ -2625,13 +2704,13 @@ int Cards_RefreshCheck(char *why, size_t why_size)
     if (visit.shapes.count != build_shapes.count ||
         (visit.shapes.count &&
          memcmp(visit.shapes.hashes, build_shapes.hashes, visit.shapes.count * sizeof(unsigned)) != 0)) {
-        if (why && why_size) snprintf(why, why_size, "more than numbers, names and texts changed");
+        if (why && why_size) snprintf(why, why_size, "more than numbers, names, texts and pictures changed");
         free(visit.shapes.hashes);
         free(visit.plain.entries);
         free(visit.other_replaces_retail);
         return 0;
     }
-    /* A plain replace sets the card's numbers, name and text only: a fresh start
+    /* A plain replace sets the card's numbers, name, text and pictures only: a fresh start
      * would take away the pictures, the plate and the password another entry
      * gave it, and would stop a piece of Exodia having its rules. So a card
      * whose plain replaces changed -- in number or in place -- may not have
@@ -2706,11 +2785,15 @@ int Cards_Refresh(char *why, size_t why_size)
     memset(plates, 0, sizeof(plates));
     memset(plate_pictures, 0, sizeof(plate_pictures));
     memset(plate_says, 0, sizeof(plate_says));
+    memset(art_handles, 0, sizeof(art_handles));
+    memset(art_parts, 0, sizeof(art_parts));
+    memset(field_art_records, 0, sizeof(field_art_records));
+    memset(field_art_says, 0, sizeof(field_art_says));
 
     context->refresh = 1;
     cards_refreshing = 1;
     refresh_identity_bad = 0;
-    refresh_no_memory = 0;
+    refresh_no_memory = refresh_no_room = 0;
     refresh_was = snap;
     context->pass = 0;
     if (!Mods_VisitCardsChecked(add_mod, context, why, why_size)) {
@@ -2738,12 +2821,12 @@ int Cards_Refresh(char *why, size_t why_size)
     refresh_was = NULL;
     free(context);
 
-    if (refresh_no_memory) {
+    if (refresh_no_memory || refresh_no_room) {
         snapshot_restore(snap);
         Stars_SetNoStar(had_no_star);
         free(snap);
         Mods_CardsRelease();
-        if (why && why_size) snprintf(why, why_size, "out of memory");
+        if (why && why_size) snprintf(why, why_size, refresh_no_memory ? "out of memory" : "too many new pictures in one run");
         return 0;
     }
 
@@ -2756,7 +2839,10 @@ int Cards_Refresh(char *why, size_t why_size)
         return 0;
     }
 
+    for (id = 0; id < CARD_TABLE_ID_END; id++) art_changed[id] = art_handles[id] != snap->art_handles[id];
     free(snap);
+    /* The first picture bigger than the console's may be one of these. */
+    if (art_bigger) TexturePack_PrepareMade();
     /* The alphabetical order is the names' again, as main.c has it after the build: the keys above are the disc's. */
     Text_SortCards();
     library_built = 0;
@@ -3498,6 +3584,11 @@ void Cards_PatchArtRecord(int id, unsigned char *record)
         override_fired = 1;
         memcpy(record + CARD_TITLE_PIXELS, override_plate, CARD_TITLE_BYTES);
     }
+}
+
+int Cards_PictureChanged(int id)
+{
+    return Cards_Valid(id) && (art_changed[id] || art_changed[variant_base[id]] || art_changed[Cards_BaseId(id)]);
 }
 
 void Cards_PatchThumbnail(int id, unsigned char *block)
