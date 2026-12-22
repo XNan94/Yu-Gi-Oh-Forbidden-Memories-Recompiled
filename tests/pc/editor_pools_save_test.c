@@ -101,6 +101,18 @@ int CardPassword_DiscValues(int id, unsigned *password, unsigned *price)
 int Cards_BaseId(int id) { return id; }
 int Cards_EffectId(int id) { return id; }
 
+/* Stand-ins for cards_on_screen.c Cards_OnScreenId and cards.h Cards_Identity / Cards_FindIdentity. */
+int Cards_OnScreenId(void) { return 0; }
+int Cards_Valid(int id) { return id >= 1 && id <= CARDS; }
+const char *Cards_Identity(int id) { (void)id; return NULL; }
+int Cards_FindIdentity(const char *identity) { (void)identity; return 0; }
+
+/* The running game's tables for yfm.cards.game (cards.h): attack/defense packed in gDuel_adwCardStats
+ * (attack = (v & 0x1FF) * 10, defense = ((v >> 9) & 0x1FF) * 10), level/attribute in gDuel_abCardLevelAttr
+ * (level = low nibble). */
+int gDuel_adwCardStats[CARDS] = {0};
+unsigned char gDuel_abCardLevelAttr[CARDS + 1] = {0};
+
 /* No disc table this test uses: no fusion, no equip, no ritual. */
 /* The editor reads the disc itself, never through the mods of the run: these would be a defect. */
 int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size) { (void)path; (void)lba; (void)size; abort(); }
@@ -184,6 +196,14 @@ const char *Duelists_Name(int duelist)
 int Mods_Count(void) { return 0; }
 const char *Mods_Id(int mod) { (void)mod; return ""; }
 int Mods_Enabled(int mod) { (void)mod; return 0; }
+int Mods_Active(int index) { (void)index; return 0; }
+int Mods_RereadCards(int index, char *why, size_t size) { (void)index; snprintf(why, size, "test"); return 0; }
+void Mods_RereadUndo(int index) { (void)index; }
+int Cards_RefreshCheck(char *why, size_t size) { snprintf(why, size, "test"); return 0; }
+int Cards_Refresh(char *why, size_t size) { snprintf(why, size, "test"); return 0; }
+/* The screens already drawn: nothing is drawn in a test. */
+void Cards_OnScreenHold(void) {}
+void Cards_OnScreenRefresh(void) {}
 int Mods_Validate(const int *enabled, char *why, size_t size) { (void)enabled, (void)why, (void)size; return 1; }
 int Mods_ReplayHeld(void) { return 0; }
 const char *Mods_ReplayLockMessage(void) { return ""; }

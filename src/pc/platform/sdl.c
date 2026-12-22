@@ -22,6 +22,7 @@
 #include "controls_linux.h"
 #include "panel.h"
 #include "editor_window.h"
+#include "editor_data.h"
 #include "quit_prompt.h"
 #include "host_actions.h"
 #include "loading.h"
@@ -702,6 +703,13 @@ static int mods_read_clipboard(char *out, size_t capacity)
 }
 static int mods_write_clipboard(const char *text) { return SDL_SetClipboardText(text); }
 void HERE(Platform_OpenEditor)(void) { open_panel(PANEL_EDITOR); }
+/* While a replay plays the screen is the recording's (card_click): the editor then opens as Game > Editor... does. */
+void HERE(Platform_EditCard)(void)
+{
+    EditorData_SetEditNow(!Recorder_PlayingReplay());
+    open_panel(PANEL_EDITOR);
+    EditorData_SetEditNow(0);
+}
 void HERE(Platform_OpenMods)(void)
 {
     sigset_t previous;
@@ -3060,14 +3068,15 @@ static void pump(void)
     /* A pad set to hide shows while its layout is edited. */
     if (TouchPad_SetMode(TouchPad_Editing() ? TOUCH_PAD_SHOW : Settings_Get(SET_TOUCH_PAD))) menu_dirty = 1;
     if (TouchPad_SetStyle(Settings_Get(SET_TOUCH_STYLE))) menu_dirty = 1;
+    if (TouchPad_SetCardButton(Settings_Get(SET_CARD_CLICK_EDIT))) menu_dirty = 1;
     /* Once per pump, after every event of it: SDL delivers a tap as finger
      * events and mouse events made of them, and the pad yielding or coming
      * back between the two would hand one half to the menu and the other to
      * the pad. MENU opens the first menu (Game's style) or the Game menu
      * (Simple's), and STATES the File menu (save and load a state, its
      * slot); SPEED steps Game speed through x1 to x4, back to x1 after x4 or
-     * from any other speed, and saves it as the menu does. While a menu, a
-     * notice or the bar drawn over the picture is up, the pad steps aside
+     * from any other speed, and saves it as the menu does; EDIT opens the editor
+     * on the card on the screen. While a menu, a notice or the bar drawn over the picture is up, the pad steps aside
      * (touch_pad.h). While the layout is edited nothing else fires: the pad is
      * the edit's, and the game is paused under it. */
     if (!TouchPad_Editing() && TouchPad_TakeMenu()) {
@@ -3077,6 +3086,10 @@ static void pump(void)
     }
     if (!TouchPad_Editing() && TouchPad_TakeStates()) {
         Menu_OpenAt(MENU_BAR_FILE);
+        menu_dirty = 1;
+    }
+    if (!TouchPad_Editing() && TouchPad_TakeCard()) {
+        HERE(Platform_EditCard)();
         menu_dirty = 1;
     }
     if (!TouchPad_Editing() && TouchPad_TakeSpeed()) {
@@ -4573,6 +4586,7 @@ static void open_folder_on_host(void *call)
 static void copy_text_on_host(void *call) { ((HostCall *)call)->result = Platform_CopyText_here(((HostCall *)call)->text); }
 static void open_mods_on_host(void *call) { (void)call; Platform_OpenMods_here(); }
 static void open_editor_on_host(void *call) { (void)call; Platform_OpenEditor_here(); }
+static void open_edit_on_host(void *call) { (void)call; Platform_EditCard_here(); }
 static void open_controls_on_host(void *call) { (void)call; Platform_OpenControls_here(); }
 static void present_on_host(void *call)
 {
@@ -4630,6 +4644,7 @@ int Platform_CopyText(const char *text)
 }
 void Platform_OpenMods(void) { Memories_OnHostStack(open_mods_on_host, NULL); }
 void Platform_OpenEditor(void) { Memories_OnHostStack(open_editor_on_host, NULL); }
+void Platform_EditCard(void) { Memories_OnHostStack(open_edit_on_host, NULL); }
 void Platform_OpenControls(void) { Memories_OnHostStack(open_controls_on_host, NULL); }
 
 void Platform_Present(const uint16_t *vram, int stride, int x, int y, int w, int h, int rgb24)

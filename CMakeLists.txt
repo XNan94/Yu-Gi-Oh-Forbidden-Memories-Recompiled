@@ -1128,6 +1128,20 @@ if(BUILD_TESTING)
     add_test(NAME pc_cards_order_found COMMAND memories_cards_order_test found)
     add_test(NAME pc_cards_order_moved COMMAND memories_cards_order_test b-first)
     add_test(NAME pc_cards_order_gone COMMAND memories_cards_order_test gone)
+    # An editor Save's re-read of a mod's card numbers (Mods_RereadCards and
+    # Cards_Refresh): random cases in separate processes, where a refresh must
+    # leave the tables exactly as a fresh start with the new mod.json does, and
+    # a change to anything but a card's numbers must be refused.
+    add_executable(memories_cards_refresh_test tests/pc/cards_refresh_test.c src/pc/guest/state_io.c src/pc/cards/fusion_table.c src/pc/cards/card_art_cache.c tests/pc/battle_models_stub.c tests/pc/attribute_icons_stub.c tests/pc/fields_texture_pack_stub.c src/pc/cards/stars.c src/pc/cards/attributes.c src/pc/cards/fields.c ${MOD_TEST_SOURCES}
+                   src/pc/cards/monster_effects.c tests/pc/effect_groups_stub.c)
+    target_link_libraries(memories_cards_refresh_test PRIVATE Threads::Threads)
+    target_include_directories(memories_cards_refresh_test PRIVATE src)
+    target_compile_definitions(memories_cards_refresh_test PRIVATE MEMORIES_PC)
+    target_link_libraries(memories_cards_refresh_test PRIVATE m Threads::Threads PNG::PNG)
+    if(NOT MSVC)
+        target_compile_options(memories_cards_refresh_test PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME pc_cards_refresh COMMAND memories_cards_refresh_test)
     # A card's variants (cards.c, notes/more-cards.md): the family index, the
     # roll by each variant's own chance, the deck limit's family count, and the
     # Build Deck row's scroll through a save state's chunk (state_io.c).
@@ -2135,7 +2149,7 @@ if(BUILD_TESTING)
     # (src/pc/guest/low_memory.h): real functions in a 64-bit clang build,
     # malloc and free elsewhere, where low_memory.c compiles to nothing.
     foreach(target memories_duelists_test memories_stars_test memories_cards_stars_test memories_cards_order_test
-                   memories_cards_identity_test memories_card_notes_test memories_card_types_test)
+                   memories_cards_refresh_test memories_cards_identity_test memories_card_notes_test memories_card_types_test)
         if(TARGET ${target})
             target_sources(${target} PRIVATE src/pc/guest/low_memory.c)
         endif()

@@ -152,7 +152,20 @@ each opens what the other saved.
   shows what the card it plays as makes, and the screen says so; a change gives it a rule of its own, and **As its
   base** (the button's name there) deletes that rule. In the game a copy also counts as its base when it is a tribute,
   but a rule that names the copy takes only the copy.
-- **Save** writes the mod. **Play it** saves, turns the mod on and restarts the game with it.
+- **Save** writes the mod. When the mod is on and only cards' numbers changed (ATK, DEF, level, attribute, guardian
+  stars), the running game takes them at once, the card on the screen and Build Deck's rows included, and the bar says
+  so. Any other change waits for the next start, and the bar says why. When another mod sets the same card, the bar gives the ATK and DEF
+  the game shows. **Play it** saves, turns the mod on and restarts
+  the game with it.
+  - `yfm.project.apply` reads the mod.json again (`Mods_RereadCards`) and runs the card build's passes again over the
+    numeric tables only (`Cards_Refresh`): names, pictures, effects and identities stay as the start made them.
+  - `Cards_RefreshCheck` refuses whatever that cannot follow. An entry with only a disc card's number under "replace"
+    and those five keys may come, go or move, except for a card another entry replaces and for a piece of Exodia: at a
+    start such an entry also clears what the other one gave the card, or its Exodia rules.
+  - In a duel the cards of the hand and the field take the new numbers and keep their bonuses; one an effect gave other
+    base numbers keeps those. The line under the hand follows when the cursor moves. A save state made before such a Save does not load after it. A list sorted by ATK or DEF is not sorted again until it is
+    opened again. An applied Save ends a recording, and is refused while a replay plays.
+  - `tests/pc/cards_refresh_test.c` compares the tables with those of a fresh start, in two processes.
 - What a screen costs: the game ends an editor script past 20,000,000 Lua instructions in one call, or past 64 MB
   (`editor_window.c`), and the work not saved goes with it. The disc's fusion table has 25,146 pairs, so the fusions
   are kept as a ground (the disc's table and the file's rules, made once) with the screen's edits over it, and an edit
@@ -485,6 +498,17 @@ Each step ends with the FM Editor still working and able to open what this one s
 
 Until then the FM Editor gets fixes, not new screens. What this editor needs of Lua that is safe for any mod (buttons,
 lists, fields) is to be offered to script mods once it has settled here.
+
+## Edit this card
+
+F9 (Controls > Game), Game > Edit this card, and the EDIT button of the touch controls open the editor on the card on
+the screen, without its list of mods, and Close goes straight back to the game. EDIT shows while Game > Edit a card by
+clicking it is on, right of MENU, or in the top row of the Simple style (below it in a narrow window). A layout the
+player made before keeps its places, and EDIT moves like the others (View > Touch controls > Edit touch layout).
+
+A card a mod adds opens in that mod, on that card (`yfm.cards.on_screen_own`, its identity). A card of the disc opens in
+the player's mod that is on, has cards already and was changed last (`yfm.project.list`). With none, or a card of a mod
+that is not in the player's folder, the list of mods shows, as Game > Editor... does.
 
 ## A click on the card
 

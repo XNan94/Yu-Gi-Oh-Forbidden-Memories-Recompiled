@@ -135,6 +135,8 @@ end
 
 yfm = {ui = ui, cards = cards, project = project, pools = pools}
 
+local default_list, default_read = project.list, project.read
+
 -- A fresh editor, drawn once; `options` may give the mods and their manifests.
 local function start(options)
     texts, closed, saved, played, save_fails = {}, false, {}, {}, false
@@ -144,6 +146,12 @@ local function start(options)
     dropped = {}
     mods, manifests = {}, {}
     cards.on_screen = options and options.on_screen or nil
+    cards.on_screen_own = options and options.on_screen_own or nil
+    cards.edit_now = options and options.edit_now or nil
+    cards.game = options and options.game or nil
+    project.list = options and options.list or default_list
+    project.read = options and options.read or default_read
+    project.apply = options and options.apply or nil
     if options then
         mods = options.mods or {}
         manifests = options.manifests or {}
@@ -6164,6 +6172,162 @@ local function cost_test()
     assert(#over == 0, "a screen costs more than " .. MOST .. " instructions: " .. table.concat(over, "; "))
 end
 if counted then check("57. every screen is far below the game's limit for a script, on a disc of the real size", cost_test) end
+
+check("59a. edit_now opens the newest mod that is on and has cards, on the card on screen", function()
+    start({
+        edit_now = true,
+        on_screen = 7,
+        mods = {
+            {id = "off-new", name = "Off New", folder = "off-new", on = false, changed = 400, cards = true},
+            {id = "on-old", name = "On Old", folder = "on-old", on = true, changed = 100, cards = true},
+            {id = "on-new", name = "On New", folder = "on-new", on = true, changed = 300, cards = true},
+            {id = "pack", name = "Pack", folder = "pack", on = true, changed = 500, cards = false},
+        },
+        manifests = {
+            ["off-new"] = {name = "Off New"},
+            ["on-old"] = {name = "On Old"},
+            ["on-new"] = {name = "On New"},
+            ["pack"] = {name = "Pack"},
+        },
+    })
+    assert(has("On New"), "the newer mod that is on and has cards opens")
+    assert(has("Kuriboh is on the screen."), "the bar names the card on screen")
+    assert(after("Name") == "Kuriboh", "card 7 is chosen")
+end)
+
+check("59b. edit_now with no mod that is on and has cards shows the list of mods", function()
+    start({
+        edit_now = true,
+        on_screen = 7,
+        mods = {
+            {id = "off", name = "Off", folder = "off", on = false, changed = 200, cards = true},
+            {id = "pack", name = "Pack", folder = "pack", on = true, changed = 300, cards = false},
+        },
+        manifests = {off = {name = "Off"}, pack = {name = "Pack"}},
+    })
+    assert(has("Editor"), "the list of mods shows")
+    assert(has("Off") and has("Pack"), "the mods are listed")
+    assert(not has("Kuriboh is on the screen."), "no mod opened")
+end)
+
+check("59c. edit_now with on_screen_own opens that mod on its added card, even if another mod is newer", function()
+    for _, place in ipairs({1, 2}) do -- the entry makes two cards, one row for both
+    start({
+        edit_now = true,
+        on_screen = 7,
+        on_screen_own = "owner:ding:" .. place,
+        mods = {
+            {id = "owner", name = "Owner", folder = "owner", on = true, changed = 100, cards = true},
+            {id = "newer", name = "Newer", folder = "newer", on = true, changed = 500, cards = true},
+        },
+        manifests = {
+            owner = {name = "Owner", cards = {{copy = 7, id = "ding", name = "Ding", count = 2}}},
+            newer = {name = "Newer"},
+        },
+    })
+    assert(has("Owner"), "the owning mod opens")
+    assert(has("Ding is on the screen."), "the bar names the added card")
+    assert(has('It makes more than one card ("count")'), "the added card is chosen: its row says what it is")
+    end
+    start({edit_now = true, on_screen = 7, mods = {{id = "bad", name = "Bad", folder = "bad", on = true, changed = 1, cards = true}},
+           manifests = {}})
+    assert(has("Editor") and has("cannot read bad"), "a mod that cannot be read: the list, and why")
+end)
+
+check("59d. edit_now with an own card of a mod not in the list shows the list of mods", function()
+    start({
+        edit_now = true,
+        on_screen = 7,
+        on_screen_own = "missing:ding:1",
+        mods = {
+            {id = "other", name = "Other", folder = "other", on = true, changed = 100, cards = true},
+        },
+        manifests = {other = {name = "Other"}},
+    })
+    assert(has("Editor"), "the list of mods shows")
+    assert(has("Other"), "the listed mod is shown")
+    assert(not has("Ding is on the screen."), "no mod opened")
+end)
+
+check("59e. without edit_now, the list shows and opening the owner by hand starts on on_screen_own", function()
+    start({
+        on_screen = 7,
+        on_screen_own = "owner:ding:1",
+        mods = {
+            {id = "owner", name = "Owner", folder = "owner", on = true, changed = 100, cards = true},
+        },
+        manifests = {
+            owner = {name = "Owner", cards = {{copy = 7, id = "ding", name = "Ding"}}},
+        },
+    })
+    assert(has("Editor") and has("Owner"), "the list of mods shows first")
+    press("Owner")
+    assert(has("Ding is on the screen."), "opening the owner starts on its added card")
+    assert(after("Name") == "Ding", "the added card is chosen")
+end)
+
+check("59f. edit_now with no card on screen shows the list of mods", function()
+    start({
+        edit_now = true,
+        mods = {
+            {id = "on-new", name = "On New", folder = "on-new", on = true, changed = 100, cards = true},
+        },
+        manifests = {["on-new"] = {name = "On New"}},
+    })
+    assert(has("Editor") and has("On New"), "the list of mods shows")
+end)
+
+check("59h. leaving a card opened by Edit this card goes back to the game, past the list of mods", function()
+    local one = {list = function()
+        return {{id = "on-one", name = "On One", folder = "on-one", on = true, changed = 1, cards = true}}
+    end, read = function() return {name = "On One"} end, on_screen = 7, edit_now = true}
+    start(one)
+    assert(has("Close") and not has("Back"), "the button says it closes the editor")
+    press("Close")
+    assert(closed, "the editor is closed")
+    one.edit_now = nil
+    start(one)
+    press("On One")
+    press("Back")
+    assert(not closed and has("Editor"), "opened by hand, Back shows the list")
+end)
+
+check("59g. save reports whether the running game shows the card or another mod sets it", function()
+    start({
+        apply = function() return true end,
+        game = function() return {attack = 1500, defense = 500} end,
+    })
+    create_mod("Save Check")
+    press("007  Kuriboh")
+    press("1000")
+    type("1500")
+    press("Save")
+    assert(has("Saved. The game shows it now."), "matching numbers say the game shows it now")
+
+    press("1500")
+    type("1600")
+    cards.game = function() return {attack = 3500, defense = 2500} end
+    press("Save")
+    assert(has("Saved, but another mod sets it: 3500 / 2500."),
+           "different numbers report what the game shows")
+    press("1600")
+    type("1650")
+    cards.game = function() return {attack = 3500, defense = 500} end
+    press("Save")
+    assert(has("Saved, but another mod sets it: 3500 / 500."), "ATK alone is enough")
+
+    press("1650")
+    type("1700")
+    cards.game = nil
+    press("Save")
+    assert(has("Saved. The game shows it now."), "absent game function still says the game shows it now")
+
+    press("1700")
+    type("1800")
+    cards.game = function() error("game unavailable") end
+    press("Save")
+    assert(has("Saved. The game shows it now."), "raising game function still says the game shows it now")
+end)
 
 for _, c in ipairs(checks) do
     local ok, why = pcall(c.f)

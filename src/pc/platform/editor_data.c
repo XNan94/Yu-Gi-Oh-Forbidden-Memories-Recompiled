@@ -47,10 +47,52 @@
 
 /* --- yfm.cards --------------------------------------------------------- */
 
+/* The running game's tables the editor reads the card's current numbers from. */
+extern int gDuel_adwCardStats[];
+extern unsigned char gDuel_abCardLevelAttr[];
+
+/* yfm.cards.edit_now is a one-shot flag: Platform_EditCard sets it before its panel opens, and
+ * EditorData_Install reads it here, clearing it as it is read. */
+static int edit_now_flag = 0;
+
+void EditorData_SetEditNow(int on) { edit_now_flag = on; }
+int EditorData_TakeEditNow(void)
+{
+    int flag = edit_now_flag;
+    edit_now_flag = 0;
+    return flag;
+}
+
 static void set_integer(lua_State *L, const char *name, int value)
 {
     lua_pushinteger(L, value);
     lua_setfield(L, -2, name);
+}
+
+/* yfm.cards.game(card): the card's numbers as the running game holds them, read
+ * from its own tables (card_storage.c), where a mod's changes live. `card` is a
+ * disc card id (1..722) or a card identity (cards.h Cards_FindIdentity); nil when
+ * there is no such card. The editor's own facts (yfm.cards.disc) come from the
+ * mod being edited, not the mods this run has on. */
+static int cards_game(lua_State *L)
+{
+    int id;
+    unsigned v;
+    if (lua_type(L, 1) == LUA_TSTRING) {
+        id = Cards_FindIdentity(lua_tostring(L, 1));
+        if (id <= 0) return 0;
+    } else {
+        id = (int)luaL_checkinteger(L, 1);
+        if (id < CARD_ID_FIRST || id > CARD_COUNT) return 0;
+    }
+    /* No such card: outside what this run has (Cards_Valid, cards.h). */
+    if (!Cards_Valid(id)) return 0;
+    v = (unsigned)gDuel_adwCardStats[id - 1];
+    lua_createtable(L, 0, 3);
+    set_integer(L, "attack", (int)((v & 0x1FF) * 10));
+    set_integer(L, "defense", (int)(((v >> 9) & 0x1FF) * 10));
+    set_integer(L, "level", gDuel_abCardLevelAttr[id] & 0xF);
+    return 1;
 }
 
 static int cards_disc(lua_State *L)
@@ -480,7 +522,7 @@ static int manifest_path(lua_State *L, char *out, const char *folder)
 
 static int project_list(lua_State *L)
 {
-    typedef struct Found { char id[200], name[200], folder[FOLDER_MAX]; } Found;
+    typedef struct Found { char id[200], name[200], folder[FOLDER_MAX]; int cards; } Found;
     char root[PATH_SIZE], path[PATH_SIZE], error[200];
     struct dirent *entry;
     int count = 0;
@@ -501,19 +543,39 @@ static int project_list(lua_State *L)
             snprintf(mod->id, sizeof(mod->id), "%s", Json_String(Json_Member(manifest, "id"), entry->d_name));
             snprintf(mod->name, sizeof(mod->name), "%s", Json_String(Json_Member(manifest, "name"), mod->id));
             snprintf(mod->folder, sizeof(mod->folder), "%s", entry->d_name);
+            mod->cards = Json_Count(Json_Member(manifest, "cards")) > 0;
             count++;
         }
         Json_Free(document);
     }
     closedir(directory);
     for (int i = 0; i < count; i++) {
-        lua_createtable(L, 0, 3);
+        lua_createtable(L, 0, 6);
         lua_pushstring(L, found[i].id);
         lua_setfield(L, -2, "id");
         lua_pushstring(L, found[i].name);
         lua_setfield(L, -2, "name");
         lua_pushstring(L, found[i].folder);
         lua_setfield(L, -2, "folder");
+        /* on: whether the mod with this id is active in this run; changed: its mod.json st_mtime. */
+        {
+            int j;
+            int on = 0, changed = 0;
+            struct stat st;
+            for (j = 0; j < Mods_Count(); j++)
+                if (!strcmp(Mods_Id(j), found[i].id)) {
+                    on = Mods_Active(j);
+                    break;
+                }
+            snprintf(path, sizeof(path), "%s/%s/mod.json", root, found[i].folder);
+            if (stat(path, &st) == 0) changed = (int)st.st_mtime;
+            lua_pushboolean(L, on);
+            lua_setfield(L, -2, "on");
+            lua_pushinteger(L, changed);
+            lua_setfield(L, -2, "changed");
+            lua_pushboolean(L, found[i].cards);
+            lua_setfield(L, -2, "cards");
+        }
         lua_rawseti(L, -2, i + 1);
     }
     return 1;
@@ -1618,6 +1680,75 @@ static int project_play(lua_State *L)
     return 2;
 }
 
+/* yfm.project.apply(folder), after a Save: the running game takes the mod's changed card numbers (Cards_Refresh),
+ * or nothing changes and the reason comes back: the mod off or unknown, a replay, or a change that needs a start.
+ * Recorder_HostAction only runs once Cards_RefreshCheck says the apply will go ahead, so a refused apply does not
+ * end a recording. The screens already drawn keep copies of the numbers they read when they were drawn, and are
+ * given the new ones around the change (cards_on_screen.h): held before it, refreshed after it. */
+static int project_apply(lua_State *L)
+{
+    const char *folder = luaL_checkstring(L, 1);
+    char id[200];
+    char path[PATH_SIZE], why[300];
+    JsonDocument *document;
+    int i, count, found = -1;
+    if (!manifest_path(L, path, folder)) return 2;
+    document = Json_ParseFile(path, why, sizeof(why));
+    if (!document) {
+        lua_pushnil(L);
+        lua_pushstring(L, why);
+        return 2;
+    }
+    snprintf(id, sizeof(id), "%s", Json_String(Json_Member(Json_Root(document), "id"), folder));
+    Json_Free(document);
+
+    count = Mods_Count();
+    for (i = 0; i < count; i++) {
+        if (strcmp(Mods_Id(i), id) == 0) {
+            found = i;
+            break;
+        }
+    }
+    if (found < 0) {
+        lua_pushnil(L);
+        lua_pushstring(L, "the game has not read this mod yet");
+        return 2;
+    }
+    if (!Mods_Active(found)) {
+        lua_pushnil(L);
+        lua_pushstring(L, "the mod is off");
+        return 2;
+    }
+    if (Mods_ReplayHeld()) {
+        lua_pushnil(L);
+        lua_pushstring(L, Mods_ReplayLockMessage());
+        return 2;
+    }
+    if (!Mods_RereadCards(found, why, sizeof(why))) {
+        lua_pushnil(L);
+        lua_pushstring(L, why);
+        return 2;
+    }
+    if (!Cards_RefreshCheck(why, sizeof(why))) {
+        Mods_RereadUndo(found);
+        lua_pushnil(L);
+        lua_pushstring(L, why);
+        return 2;
+    }
+    Recorder_HostAction("Applying an edited mod");
+    /* What the screens already drawn show of their cards, before the tables change and after. */
+    Cards_OnScreenHold();
+    if (!Cards_Refresh(why, sizeof(why))) {
+        Mods_RereadUndo(found);
+        lua_pushnil(L);
+        lua_pushstring(L, why);
+        return 2;
+    }
+    Cards_OnScreenRefresh();
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 static int install_pools(lua_State *L)
 {
     static const luaL_Reg pools[] = {{"disc", pools_disc}, {NULL, NULL}};
@@ -1638,9 +1769,9 @@ static int install_pools(lua_State *L)
 int EditorData_Install(lua_State *L)
 {
     static const luaL_Reg cards[] = {{"disc", cards_disc}, {"fusions", fusions_disc}, {"equips", equips_disc},
-                                    {"rituals", rituals_disc}, {"map", map_disc}, {NULL, NULL}};
+                                    {"rituals", rituals_disc}, {"map", map_disc}, {"game", cards_game}, {NULL, NULL}};
     static const luaL_Reg project[] = {
-        {"id_used", project_id_used}, {"list", project_list}, {"play", project_play}, {"read", project_read}, {"save", project_save}, {NULL, NULL}
+        {"apply", project_apply}, {"id_used", project_id_used}, {"list", project_list}, {"play", project_play}, {"read", project_read}, {"save", project_save}, {NULL, NULL}
     };
     lua_getglobal(L, "yfm");
     luaL_newlib(L, cards);
@@ -1653,6 +1784,20 @@ int EditorData_Install(lua_State *L)
         if (on_screen > 0) lua_pushinteger(L, on_screen);
         else lua_pushnil(L);
         lua_setfield(L, -2, "on_screen");
+    }
+    /* The card's own id, when the screen holds a mod's card: its identity, not its base. */
+    {
+        int id = Cards_OnScreenId();
+        const char *identity = id > CARD_COUNT ? Cards_Identity(id) : NULL;
+        if (identity && *identity) lua_pushstring(L, identity);
+        else lua_pushnil(L);
+        lua_setfield(L, -2, "on_screen_own");
+    }
+    /* A one-shot: Platform_EditCard set the flag before the editor's panel opened. */
+    {
+        if (EditorData_TakeEditNow()) lua_pushboolean(L, 1);
+        else lua_pushnil(L);
+        lua_setfield(L, -2, "edit_now");
     }
     lua_setfield(L, -2, "cards");
     install_pools(L);

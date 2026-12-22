@@ -88,6 +88,8 @@ int Stars_Value(const struct JsonValue *value);
 /* [none, X] to [X, none]: 1 when it swapped. */
 int Stars_Normalize(int *first, int *second);
 void Stars_NoteNoStar(void);
+/* for cards.c's refresh, which works the flag out again from the cards */
+void Stars_SetNoStar(int used);
 int Stars_NoStarUsed(void);
 /* The same two for card `card_id` summoned now by the side whose turn it
  * is, against the duel's records (stars_duel.c). */

@@ -44,9 +44,15 @@ static int players_side(int side)
     return gDuel_bOpponentID >= 0 ? side == 0 : side == gDuel_bActiveSide;
 }
 
-/* A gDuel_aCardRecords entry as the player sees it: its id, or 0 for an index no record
- * has (an empty hand slot's table entry may be anything), an empty slot, or a face-down
- * card of the other side, which the player cannot know. */
+/* A card id as this run knows it (1 to gCard_nCount), or 0. */
+static int own_card(int id)
+{
+    return id >= CARD_ID_FIRST && id <= gCard_nCount ? id : 0;
+}
+
+/* A card record's card id as this run knows it: occupied and, face-down, only of the
+ * player's own side; 0 when the player cannot know it. The caller maps it through
+ * disc_card where it needs the disc's base instead (Cards_OnScreen does). */
 static int record_card(int index)
 {
     DuelCardRecord *record;
@@ -57,23 +63,23 @@ static int record_card(int index)
     if (!(flags & DUEL_CARD_FLAG_OCCUPIED)) return 0;
     if ((flags & DUEL_CARD_FLAG_FACE_DOWN) && !players_side(index / DUEL_CARD_SIDE_RECORD_COUNT))
         return 0;
-    return disc_card(record->card_id);
+    return own_card(record->card_id);
 }
 
 static int library_card(void)
 {
     LibraryState *state = &gLibrary_State;
     int id;
-    if ((state->motion.state & 0xF) == 2) return disc_card((u16)state->motion.selected_card_id);
+    if ((state->motion.state & 0xF) == 2) return own_card((u16)state->motion.selected_card_id);
     id = Library_GetGridCursorCardId(state);
     if (!(Library_GetCardFlags(state, id) & LIBRARY_CARD_FLAG_KNOWN)) return 0;
-    return disc_card(id);
+    return own_card(id);
 }
 
 static int build_deck_card(void)
 {
     if (!gBuildDeck_pState) return 0;
-    return disc_card(BuildDeck_GetActiveCardID(&gBuildDeck_pState->lists[gBuildDeck_pState->pane_index]));
+    return own_card(BuildDeck_GetActiveCardID(&gBuildDeck_pState->lists[gBuildDeck_pState->pane_index]));
 }
 
 /* The side of the duel a selection record is in, from the record itself: the cursor may
@@ -108,13 +114,14 @@ static int duel_card(void)
 static int clicked;
 void Cards_SetClicked(int card) { clicked = card; }
 
-int Cards_OnScreen(void)
+/* The card on screen by its own id: a mod's card above CARD_COUNT, a disc card up to it, 0 for none. */
+int Cards_OnScreenId(void)
 {
     int mode, effect = gDuel_bEffectState & DUEL_EFFECT_STATE_INDEX_MASK;
     if (clicked) return clicked;
     /* The byte holds the effect's id in its low bits and flags above them (0x80 while
      * it is up), so the id is what is compared. */
-    if (effect == DUEL_EFFECT_STATE_CARD_VIEWER) return disc_card((u16)gDuel_wViewerCardID);
+    if (effect == DUEL_EFFECT_STATE_CARD_VIEWER) return own_card((u16)gDuel_wViewerCardID);
     mode = gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK;
     if (mode == MAIN_MODE_LIBRARY) return library_card();
     if (mode == MAIN_MODE_BUILD_DECK) return build_deck_card();
@@ -123,6 +130,124 @@ int Cards_OnScreen(void)
         if (effect == 0) return duel_card();
     }
     return 0;
+}
+
+int Cards_OnScreen(void)
+{
+    return disc_card(Cards_OnScreenId());
+}
+
+/* --- the numbers a screen keeps of its cards --------------------------- */
+
+int Cards_InDuel(void)
+{
+    /* As Cards_OnScreen tells the duel from the chest that reuses Build Deck: the mode, and a runner step that
+     * is not that chest's. The duel's own cards, which Cards_OnScreenHold marks, are rewritten only there. */
+    if ((gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK) != MAIN_MODE_DUEL) return 0;
+    return gMain_bModeRunnerStep != 0x80;
+}
+
+/* The big card's records (gCardPreview_Resources): the card viewer's, the Library's, the duel's. */
+#define PREVIEW_RECORDS 4
+
+/* Which of them show their card's PRINTED numbers, before the tables changed: a record a duel boosted holds
+ * numbers of its own, which a Save does not touch. */
+static u8 preview_printed[PREVIEW_RECORDS];
+
+/* The attack and defense CardPreview_CreateResourceObjects works out for a card asked for the printed stats (a -1
+ * override), in the same casts: the default stat path of card_preview.c, which is the one a card's record takes. */
+static int printed_attack(int id)
+{
+    return (int)(STAT16)((gDuel_adwCardStats[id - 1] & CARD_STAT_VALUE_MASK) * CARD_STAT_SCALE);
+}
+
+static int printed_defense(int id)
+{
+    return (int)(STAT16)(((gDuel_adwCardStats[id - 1] >> CARD_STAT_DEFENSE_SHIFT) & CARD_STAT_VALUE_MASK) * CARD_STAT_SCALE);
+}
+
+/* The duel's own cards (gDuel_aCardRecords) whose attack and defense are their card's PRINTED numbers, before the
+ * tables changed: one an effect gave other base numbers has its own, and a Save leaves it. */
+static u8 record_printed[DUEL_CARD_RECORD_COUNT];
+
+/* Whether the big card shows a monster's attack and defense: the type is the one card_preview.c picks the resource
+ * by, and 0x14 to 0x17 (magic, trap, ritual, equip) are no monster's. */
+static int preview_monster(int id)
+{
+    const int type = (int)((gDuel_adwCardStats[id - 1] >> CARD_STAT_TYPE_SHIFT) & CARD_STAT_TYPE_MASK);
+    return type < CARD_TYPE_MAGIC || type > CARD_TYPE_EQUIP;
+}
+
+/* Marks the numbers a Save must leave alone, as a screen draws them now: the duel's own cards (only in a duel) and the
+ * big card's records that show the printed numbers. A card of the hand or the field whose base numbers are the printed
+ * ones is marked, and takes the new ones and keeps its bonuses; one an effect gave other base numbers is left. */
+void Cards_OnScreenHold(void)
+{
+    for (int i = 0; i < DUEL_CARD_RECORD_COUNT; i++) {
+        const DuelCardRecord *record = &gDuel_aCardRecords[i];
+        const int id = record->card_id;
+        record_printed[i] = 0;
+        if (!Cards_InDuel() || !(record->status.f.flags & DUEL_CARD_FLAG_OCCUPIED)) continue;
+        if (!Cards_Valid(id) || !preview_monster(id)) continue;
+        /* A card the duel gave other base numbers is the duel's, not the card's: the Save leaves it. */
+        if ((int)record->attack != printed_attack(id) || (int)record->defense != printed_defense(id)) continue;
+        record_printed[i] = 1;
+    }
+    for (int i = 0; i < PREVIEW_RECORDS; i++) {
+        const DuelEffectResourceRecord *entry = &gCardPreview_Resources[i];
+        const int id = entry->card_id;
+        preview_printed[i] = 0;
+        if (!entry->primary_object || !Cards_Valid(id) || !preview_monster(id)) continue;
+        /* A record the duel gave numbers of its own is the duel's, not the card's: the Save leaves it. */
+        if ((int)entry->attack != printed_attack(id) || (int)entry->defense != printed_defense(id)) continue;
+        preview_printed[i] = 1;
+    }
+}
+
+/* Writes the tables' numbers into what the screen keeps of its cards: the duel's marked cards and the big card's
+ * records take their card's new printed attack and defense, the big card also its level and attribute icon, and Build
+ * Deck's rows the new attack and defense of every card the tables have. The bonuses a card of the duel already has, and
+ * the numbers an effect gave it, stay; the big card's records in a duel may show base and bonuses, and stay as they are
+ * handled. Nothing is sorted again: a row keeps its place. */
+void Cards_OnScreenRefresh(void)
+{
+    for (int i = 0; i < PREVIEW_RECORDS; i++) {
+        DuelEffectResourceRecord *entry = &gCardPreview_Resources[i];
+        const int id = entry->card_id;
+        if (!preview_printed[i]) continue;
+        preview_printed[i] = 0;
+        if (!entry->primary_object || !Cards_Valid(id)) continue;
+        entry->attack = (STAT16)printed_attack(id);
+        entry->defense = (STAT16)printed_defense(id);
+        entry->level = (u8)(gDuel_abCardLevelAttr[id] & 0xF);
+        entry->attribute_icon = (u8)Cards_Attribute(id);
+    }
+    /* The duel's own cards, before Build Deck's part: they are the hand's and the field's, and a Save leaves the duel
+     * without it. Only the base numbers are the card's: its stat modifier, defense modifier and terrain modifier are
+     * the duel's bonuses, and stay as they are. */
+    for (int i = 0; i < DUEL_CARD_RECORD_COUNT; i++) {
+        DuelCardRecord *record = &gDuel_aCardRecords[i];
+        const int id = record->card_id;
+        if (!record_printed[i]) continue;
+        record_printed[i] = 0;
+        if (!(record->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) || !Cards_Valid(id)) continue;
+        record->attack = (STAT16)printed_attack(id);
+        record->defense = (STAT16)printed_defense(id);
+    }
+    if (!gBuildDeck_pState) return;
+    /* Build Deck's two panes, as build_deck.c fills them: the chest's list and the deck's. A row keeps its place:
+     * the screen's cursor is a row, and sorting the lists again here would move the card under it. */
+    for (int pane = 0; pane < 2; pane++) {
+        CardList *list = &gBuildDeck_pState->lists[pane];
+        const int rows = list->row_count < 0 ? 0 : list->row_count > CARD_TABLE_ID_END ? CARD_TABLE_ID_END : list->row_count;
+        for (int row = 0; row < rows; row++) {
+            CardEntry *entry = &list->entries[row];
+            const int id = entry->id;
+            if (!Cards_Valid(id)) continue;
+            entry->attack = (s16)((gDuel_adwCardStats[id - 1] & CARD_STAT_VALUE_MASK) * CARD_STAT_SCALE);
+            entry->defense = (s16)(((gDuel_adwCardStats[id - 1] >> CARD_STAT_DEFENSE_SHIFT) & CARD_STAT_VALUE_MASK) * CARD_STAT_SCALE);
+        }
+    }
 }
 
 /* The viewer's state (gDuel_bEffectHandlerFlags): 0x20 once the card is in its place, 0x10 while it closes
@@ -243,5 +368,5 @@ int Cards_OnScreenAt(int x, int y)
     }
     x -= card->xy.s.x;
     y -= card->xy.s.y;
-    return x >= 0 && x < BIG_CARD_W && y >= 0 && y < BIG_CARD_H ? Cards_OnScreen() : 0;
+    return x >= 0 && x < BIG_CARD_W && y >= 0 && y < BIG_CARD_H ? Cards_OnScreenId() : 0;
 }
