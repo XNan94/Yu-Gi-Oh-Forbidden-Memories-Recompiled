@@ -1685,7 +1685,7 @@ static int project_play(lua_State *L)
     return 2;
 }
 
-/* yfm.project.apply(folder), after a Save: the running game takes the mod's changed card numbers (Cards_Refresh),
+/* yfm.project.apply(folder), after a Save: the running game takes the mod's changed cards (Cards_Refresh), drops and decks,
  * or nothing changes and the reason comes back: the mod off or unknown, a replay, or a change that needs a start.
  * Recorder_HostAction only runs once Cards_RefreshCheck says the apply will go ahead, so a refused apply does not
  * end a recording. The screens already drawn keep copies of the numbers they read when they were drawn, and are
@@ -1750,6 +1750,8 @@ static int project_apply(lua_State *L)
         return 2;
     }
     Cards_OnScreenRefresh();
+    /* After the cards, and always: a pool names its cards, and one of them may have another name now. */
+    Tables_RefreshPools();
     lua_pushboolean(L, 1);
     return 1;
 }

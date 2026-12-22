@@ -140,6 +140,7 @@ typedef struct {
     MemoriesMod hooks;
     MemoriesModHost host;
     JsonDocument *manifest;
+    JsonDocument *pools_manifest; /* what "drops" and "decks" are read from after a Save; NULL: the manifest */
     JsonDeferred fusions; /* "fusions", read from the file as it is used */
     const JsonValue *data;       /* the "data" array, applied when enabled */
     long long file_size, file_time; /* of mod.json: what a refusal names */
@@ -4329,6 +4330,7 @@ static int scan(const char *root, const char *origin)
              * own mods, the user directory's over both. */
             say("%s in %s replaces the one in %s", candidate.id, path, mods[existing].directory);
             Json_Free(mods[existing].manifest);
+            Json_Free(mods[existing].pools_manifest);
             candidate.enabled = mods[existing].enabled;
             mods[existing] = candidate;
             here[existing] = 1;
@@ -6696,17 +6698,42 @@ long Mods_EachFusion(const char *id, int (*each)(const JsonValue *, long, void *
 unsigned Mods_FusionsHash(int index) { return at(index) && mods[index].fusions.filled ? mods[index].fusions.hash : 0; }
 unsigned Mods_CardsHash(int index) { return at(index) && mods[index].cards.filled ? mods[index].cards.hash : 0; }
 long Mods_FusionsSize(int index) { return at(index) && mods[index].fusions.found ? mods[index].fusions.end - mods[index].fusions.start : 0; }
-/* Previous spans and file metadata kept per mod by Mods_RereadCards for Mods_RereadUndo. */
+/* FNV over a manifest root's members in order, leaving out the pools ("drops" and "decks"):
+ * Mods_RereadCards lets those change, because a Save rewrites them for the mods that build them.
+ * cards.c entry_shape_hash hashes member by member the same way. */
+static unsigned hash_without_pools(const JsonValue *root)
+{
+    unsigned h = 2166136261u;
+    const JsonValue *member;
+
+    for (member = Json_At(root, 0); member; member = Json_Next(member)) {
+        const char *name = Json_Name(member);
+        unsigned mh;
+        if (!strcmp(name, "drops") || !strcmp(name, "decks")) continue;
+        for (; *name; name++) h = (h ^ (unsigned char)*name) * 16777619u;
+        h = (h ^ 0xFFu) * 16777619u;
+        mh = Json_Hash(2166136261u, member);
+        h = (h ^ mh) * 16777619u;
+    }
+    return h;
+}
+
+/* Previous spans, manifest and file metadata kept per mod by Mods_RereadCards for Mods_RereadUndo. */
 static int reread_undo_has[MODS_MAX];
-static struct { JsonDeferred cards, fusions; long long file_size, file_time; } reread_undo_mod[MODS_MAX];
+static struct {
+    JsonDeferred cards, fusions;
+    JsonDocument *pools_manifest;
+    long long file_size, file_time;
+} reread_undo_mod[MODS_MAX];
 
 /* Re-read mod `index`'s mod.json exactly as the scan reads it, and accept it only when nothing
- * but its cards list changed: the newly parsed manifest (the scan's document, which leaves the
- * deferred lists out) must hash like the held one, and the held fusions span hash must match
- * the new one. On accept replace the held cards span (found/filled/start/end/hash) with the new
- * one and free the new manifest copy; return 1. On refusal change nothing, write why into
- * `why` (example: "more than cards changed") and return 0. Refused when the mod is not active,
- * broken or replay-held. */
+ * but its cards list and its pools changed: the newly parsed manifest (the scan's document, which
+ * leaves the deferred lists out) must hash like the held one with "drops" and "decks" left out
+ * (hash_without_pools), and the held fusions span hash must match the new one. On accept replace
+ * the held cards span (found/filled/start/end/hash) with the new one and keep the new manifest as
+ * the pools' document, since its strings are held elsewhere; return 1. On refusal change nothing,
+ * write why into `why` (example: "more than cards, drops and decks changed") and return 0. Refused
+ * when the mod is not active, broken or replay-held. */
 int Mods_RereadCards(int index, char *why, size_t why_size)
 {
     Mod temp;
@@ -6751,10 +6778,10 @@ int Mods_RereadCards(int index, char *why, size_t why_size)
         return 0;
     }
 
-    hash = Json_Hash(2166136261u, root);
-    new_hash = Json_Hash(2166136261u, new_root);
+    hash = hash_without_pools(root);
+    new_hash = hash_without_pools(new_root);
     if (hash != new_hash) {
-        snprintf(why, why_size, "more than cards changed");
+        snprintf(why, why_size, "more than cards, drops and decks changed");
         Json_Free(temp.manifest);
         return 0;
     }
@@ -6780,19 +6807,23 @@ int Mods_RereadCards(int index, char *why, size_t why_size)
         Json_Free(cards);
     }
 
-    /* Accept: keep the previous spans and file metadata for Mods_RereadUndo,
-     * replace the held cards span with the new one and free the new manifest
-     * copy. The fusions deferred is replaced too (its hash matched). */
+    /* Accept: keep the previous spans, pools document and file metadata for Mods_RereadUndo,
+     * replace the held cards span with the new one and keep the new manifest as the pools'
+     * document: its strings are held in many places, so it is never freed or replaced here.
+     * The one the undo record held before is used by nobody now. The fusions deferred is
+     * replaced too (its hash matched). */
     reread_undo_has[index] = 1;
     reread_undo_mod[index].cards = mods[index].cards;
     reread_undo_mod[index].fusions = mods[index].fusions;
     reread_undo_mod[index].file_size = mods[index].file_size;
     reread_undo_mod[index].file_time = mods[index].file_time;
+    if (reread_undo_mod[index].pools_manifest) Json_Free(reread_undo_mod[index].pools_manifest);
+    reread_undo_mod[index].pools_manifest = mods[index].pools_manifest;
     mods[index].cards = temp.cards;
     mods[index].fusions = temp.fusions;
+    mods[index].pools_manifest = temp.manifest;
     mods[index].file_size = temp.file_size;
     mods[index].file_time = temp.file_time;
-    Json_Free(temp.manifest);
     return 1;
 }
 
@@ -6803,9 +6834,21 @@ void Mods_RereadUndo(int index)
     mods[index].fusions = reread_undo_mod[index].fusions;
     mods[index].file_size = reread_undo_mod[index].file_size;
     mods[index].file_time = reread_undo_mod[index].file_time;
+    /* Put the previous pools document back and free the refused one: nothing reads it now. */
+    if (mods[index].pools_manifest && mods[index].pools_manifest != reread_undo_mod[index].pools_manifest)
+        Json_Free(mods[index].pools_manifest);
+    mods[index].pools_manifest = reread_undo_mod[index].pools_manifest;
+    reread_undo_mod[index].pools_manifest = NULL;
     reread_undo_has[index] = 0;
 }
 const JsonValue *Mods_Manifest(int index) { return at(index) ? Json_Root(mods[index].manifest) : NULL; }
+/* The root "drops" and "decks" are read from: the document the last accepted Save left, else the manifest's. */
+const JsonValue *Mods_PoolsManifest(int index)
+{
+    if (!at(index)) return NULL;
+    if (mods[index].pools_manifest) return Json_Root(mods[index].pools_manifest);
+    return Mods_Manifest(index);
+}
 const char *Mods_Metadata(int index, const char *key) { return Json_String(Json_Member(Mods_Manifest(index), key), ""); }
 const char *Mods_Directory(int index) { return at(index) ? mods[index].directory : ""; }
 const char *Mods_Origin(int index) { return at(index) ? mods[index].origin : ""; }

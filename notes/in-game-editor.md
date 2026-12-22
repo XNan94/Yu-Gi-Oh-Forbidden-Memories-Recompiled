@@ -153,7 +153,7 @@ each opens what the other saved.
   base** (the button's name there) deletes that rule. In the game a copy also counts as its base when it is a tribute,
   but a rule that names the copy takes only the copy.
 - **Save** writes the mod. When the mod is on and only cards' numbers (ATK, DEF, level, attribute, guardian stars), names,
-  texts and pictures changed, the running game takes them at once, on the screen that is up too, and the bar says so. Any other
+  texts and pictures, and the opponents' decks and drops changed, the running game takes them at once, on the screen that is up too, and the bar says so. Any other
   change waits for the next start, and the bar says why. When another mod sets the same card, the bar gives the ATK and
   DEF the game shows, or the name it calls the card by (which is also another one when the game has no letter of it).
   **Play it** saves, turns the mod on and restarts the game with it.
@@ -164,6 +164,10 @@ each opens what the other saved.
   - A picture (`"art"`, `"thumbnail"`, `"art_transparent"`, `"field_art"`, `"title"`) is told by its path, size and times:
     one painted over in the same file is a new one at the next Save, and one that is as it was is not read again. The
     art cache has room for 1024 new ones in a run; past that a Save waits for the next start.
+  - A deck counts from the next duel, one already dealt stays; drops count from the next reward, of the duel being played
+    too. `Mods_RereadCards` lets `"drops"` and `"decks"` differ and keeps the new manifest for them (`Mods_PoolsManifest`;
+    the start's stays, as its strings are held in many places), and `Tables_RefreshPools` reads the pools again in a
+    start's order, the mods' folders and the player's included. `tests/pc/tables_test.c` compares them with a fresh read.
   - `Cards_RefreshCheck` refuses whatever that cannot follow. An entry with only a disc card's number under "replace",
     those five numbers, a name, a text and pictures may come, go or move, except for a card another entry replaces and
     for a piece of Exodia: at a start such an entry also clears what the other one gave the card, or its Exodia rules.
