@@ -24,6 +24,7 @@ int Platform_SelectDisc(char *path, size_t size, char *why, size_t why_size);
 void Platform_OpenMods(void);
 /* The in-game editor's panel (editor_window.h): inside the window on every platform. */
 void Platform_OpenEditor(void);
+void Platform_EditCard(void);
 /* Android only (android.c; sdl.c hands them to ModsWindow_SetImport there):
  * a mod's .zip through the system's file picker, for the Mods panel's
  * Import mod... Platform_PickModZip opens the picker and returns at once (0,

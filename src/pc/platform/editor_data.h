@@ -8,11 +8,21 @@
  *                                   it, whatever mods this run has; types, attributes and stars are numbers
  *   yfm.cards.on_screen             the card the game shows as the editor opens (1 to 722, a mod's card by its
  *                                   base), or nil for none (cards_on_screen.h)
+ *   yfm.cards.on_screen_own         the card's own identity, when the screen holds a mod's card: its id above
+ *                                   CARD_COUNT with one (cards.h Cards_Identity); nil else (cards_on_screen.h
+ *                                   Cards_OnScreenId)
+ *   yfm.cards.edit_now              true when Platform_EditCard opened the editor, nil else (a one-shot flag)
+ *   yfm.cards.game(card)            {attack =, defense =, level =} as the running game holds them, read from its
+ *                                   own tables: `card` a disc card id (1..722) or a card identity
+ *                                   (Cards_FindIdentity); nil when there is no such card
  *   yfm.cards.fusions(limit)        the disc's fusion rules, one {low, high, result} a pair, a pair's first record
  *                                   winning (disc_fusions.h)
  *   yfm.cards.equips(limit)          the disc's equip pairs, one {equip, monster}, an equip's first record being
  *                                   the one the game reads (disc_equips.h)
- *   yfm.project.list()              the mods in the player's own mods folder: {{id =, name =, folder =}, ...}
+ *   yfm.project.list()              the mods in the player's own mods folder: {{id =, name =, folder =, on =, changed =, cards =}, ...}
+ *                                   on: whether the mod with that id is active in this run (Mods_Count, Mods_Id, Mods_Active)
+ *                                   changed: the mod.json's st_mtime (integer; 0 when stat fails)
+ *                                   cards: whether it has any "cards"
  *   yfm.project.id_used(id)         whether a mod of this run, the player's or the game's own, has that id
  *   yfm.project.read(folder)        a mod's mod.json as tables and values, or nil and why
  *   yfm.project.save(folder, name, cards, drops, fusions, equips, rituals, duelists, info, passwords,
@@ -44,4 +54,6 @@
 
 /* A lua_CFunction (MemoriesLua_Extend). */
 int EditorData_Install(lua_State *L);
+int EditorData_TakeEditNow(void);
+void EditorData_SetEditNow(int on);
 #endif

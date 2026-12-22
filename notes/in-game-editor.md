@@ -154,7 +154,8 @@ each opens what the other saved.
   but a rule that names the copy takes only the copy.
 - **Save** writes the mod. When the mod is on and only cards' numbers changed (ATK, DEF, level, attribute, guardian
   stars), the running game takes them at once, the card on the screen and Build Deck's rows included, and the bar says
-  so. Any other change waits for the next start, and the bar says why. **Play it** saves, turns the mod on and restarts
+  so. Any other change waits for the next start, and the bar says why. When another mod sets the same card, the bar gives the ATK and DEF
+  the game shows. **Play it** saves, turns the mod on and restarts
   the game with it.
   - `yfm.project.apply` reads the mod.json again (`Mods_RereadCards`) and runs the card build's passes again over the
     numeric tables only (`Cards_Refresh`): names, pictures, effects and identities stay as the start made them.
@@ -497,6 +498,17 @@ Each step ends with the FM Editor still working and able to open what this one s
 
 Until then the FM Editor gets fixes, not new screens. What this editor needs of Lua that is safe for any mod (buttons,
 lists, fields) is to be offered to script mods once it has settled here.
+
+## Edit this card
+
+F9 (Controls > Game), Game > Edit this card, and the EDIT button of the touch controls open the editor on the card on
+the screen, without its list of mods, and Close goes straight back to the game. EDIT shows while Game > Edit a card by
+clicking it is on, right of MENU, or in the top row of the Simple style (below it in a narrow window). A layout the
+player made before keeps its places, and EDIT moves like the others (View > Touch controls > Edit touch layout).
+
+A card a mod adds opens in that mod, on that card (`yfm.cards.on_screen_own`, its identity). A card of the disc opens in
+the player's mod that is on, has cards already and was changed last (`yfm.project.list`). With none, or a card of a mod
+that is not in the player's folder, the list of mods shows, as Game > Editor... does.
 
 ## A click on the card
 

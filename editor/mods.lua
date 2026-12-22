@@ -24,6 +24,38 @@ return function(app)
         app.show("cards")
     end
 
+    -- The editor opened by "Edit this card" opens the mod of the card on the screen by itself, instead of the list:
+    -- a. yfm.cards.on_screen_own ("mod-id:key:1") names a mod's own card: that mod opens, and cards.lua's shown() starts
+    --    on the card and says its name.
+    -- b. else with a disc card on the screen: among the listed mods that are on and have cards already, the one changed
+    --    last opens on that card. A pack of pictures has none, however new it is.
+    -- c. no mod found: nothing opens, the list shows as today.
+    function screen.open_on_screen()
+        if not app.edit_now or not yfm.cards.on_screen then return end
+        local own = type(app.on_screen_own) == "string" and app.on_screen_own:match("^([^:]+)") or nil
+        local mod
+        if own then
+            for _, each in ipairs(list) do
+                if each.id == own then
+                    mod = each
+                    break
+                end
+            end
+        else
+            for _, each in ipairs(list) do
+                if each.on and each.cards and (not mod or (each.changed or 0) > (mod.changed or 0)) then mod = each end
+            end
+        end
+        if not mod then return end
+        local manifest, why = yfm.project.read(mod.folder)
+        if not manifest then
+            app.message = why
+            return
+        end
+        open(mod.folder, mod.name, manifest)
+        app.direct = true -- main.lua's leave() goes straight back to the game
+    end
+
     local function create()
         local folder = folder_of(name)
         if folder == "" then
