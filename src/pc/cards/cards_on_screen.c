@@ -12,15 +12,20 @@
  * A card a mod added is given by the disc card it is a copy of, Cards_BaseId. */
 #include "cards_on_screen.h"
 #include "cards.h"
+#include "disc_card.h"
+#include "stars.h"
 #include "types.h"
 #include "game/ai_script.h"
 #include "game/build_deck.h"
+#include "game/card_preview.h"
 #include "game/card_constants.h"
 #include "game/duel_card.h"
 #include "game/duel_card_viewer.h"
 #include "game/duel_card_layout.h"
 #include "game/duel_effect_object_pool.h"
 #include "game/duel_effect_states.h"
+#include "game/duel_effect_text.h"
+#include "game/file_transfer.h"
 #include "game/duel_grid.h"
 #include "game/duel_scene.h"
 #include "game/library.h"
@@ -150,6 +155,12 @@ int Cards_InDuel(void)
 /* The big card's records (gCardPreview_Resources): the card viewer's, the Library's, the duel's. */
 #define PREVIEW_RECORDS 4
 
+/* What Cards_OnScreenRefresh asked for and Cards_OnScreenPoll has not done yet: the card whose record is to be read
+ * again, by its place (0: none), and the texts. */
+static s16 read_again[PREVIEW_RECORDS];
+static u8 write_texts, write_panel;
+#define BUILD_DECK_ROWS 8 /* a page of a list (build_deck.h) */
+
 /* Which of them show their card's PRINTED numbers, before the tables changed: a record a duel boosted holds
  * numbers of its own, which a Save does not touch. */
 static u8 preview_printed[PREVIEW_RECORDS];
@@ -211,6 +222,11 @@ void Cards_OnScreenHold(void)
  * handled. Nothing is sorted again: a row keeps its place. */
 void Cards_OnScreenRefresh(void)
 {
+    for (int i = 0; i < PREVIEW_RECORDS; i++) {
+        const DuelEffectResourceRecord *entry = &gCardPreview_Resources[i];
+        read_again[i] = entry->primary_object && Cards_Valid(entry->card_id) ? entry->card_id : 0;
+    }
+    write_texts = write_panel = 1;
     for (int i = 0; i < PREVIEW_RECORDS; i++) {
         DuelEffectResourceRecord *entry = &gCardPreview_Resources[i];
         const int id = entry->card_id;
@@ -369,4 +385,98 @@ int Cards_OnScreenAt(int x, int y)
     x -= card->xy.s.x;
     y -= card->xy.s.y;
     return x >= 0 && x < BIG_CARD_W && y >= 0 && y < BIG_CARD_H ? Cards_OnScreenId() : 0;
+}
+
+/* --- what only the game can draw again ----------------------------------- */
+
+/* A text box of one card's, set again where it is, all its letters at once. The layout is the one the screens that
+ * have it pick (card_browse.c show, Library_UpdateCardView): 3, or 4 for a card with no guardian star to name. */
+static void set_box_again(DuelEffectChannel *box, int id)
+{
+    const int channel = box->channel_index, x = box->rect_x, y = box->rect_y, w = box->rect_width, h = box->rect_height;
+    const int depth = box->depth_offset;
+    if (!(box->status.f.flags & DUEL_EFFECT_CHANNEL_FLAG_ACTIVE) || !Cards_Valid(id)) return;
+    TextBox_Destroy(box);
+    gDuel_wSelectedCardID = (s16)id;
+    box = TextBox_Create(channel, preview_monster(id) && !Stars_NoStarCard(id) ? 3 : 4, x, y, w, h);
+    box->color_index = 0;
+    box->glyph_delay = 1;
+    box->depth_offset = (u8)depth;
+    TextBox_BuildBlocking(box);
+}
+
+/* The rows of Build Deck's two panes, first: they leave gDuel_wSelectedCardID on their last one. */
+static void set_texts_again(int mode)
+{
+    const s16 selected = gDuel_wSelectedCardID;
+    const int build_deck = mode == MAIN_MODE_BUILD_DECK || (mode == MAIN_MODE_DUEL && gMain_bModeRunnerStep == 0x80);
+    if (build_deck && gBuildDeck_pState) {
+        CardList_CreateSlotTextBoxes(&gBuildDeck_pState->lists[0], BUILD_DECK_ROWS);
+        CardList_CreateSlotTextBoxes(&gBuildDeck_pState->lists[1], BUILD_DECK_ROWS);
+    }
+    if (mode == MAIN_MODE_LIBRARY && (gMain_bActiveModeState & MAIN_MODE_STATE_STARTED)) {
+        /* The card in the view is out of the grid (Library_UpdateCardView takes its flag), and the line under it says
+         * its name all the same: it was set before. */
+        const int view = (gLibrary_State.motion.state & 0xF) == LIBRARY_CARD_VIEW;
+        const int out = view ? own_card((u16)gLibrary_State.motion.selected_card_id) : 0;
+        const u8 flags = gLibrary_State.cards[out].flags;
+        if (out) gLibrary_State.cards[out].flags |= LIBRARY_CARD_FLAG_KNOWN;
+        Library_RefreshSelectedCardText(&gLibrary_State);
+        if (out) gLibrary_State.cards[out].flags = flags;
+        gDuel_wSelectedCardID = selected;
+        if (view) set_box_again(&gText_aChannels[0], selected);
+    }
+    if ((gDuel_bEffectState & (DUEL_EFFECT_STATE_INDEX_MASK | DUEL_EFFECT_STATE_FLAG_INITIALIZED)) ==
+            (DUEL_EFFECT_STATE_CARD_VIEWER | DUEL_EFFECT_STATE_FLAG_INITIALIZED) && gDuel_pCardViewerTextBox)
+        set_box_again(gDuel_pCardViewerTextBox, (u16)gDuel_wViewerCardID);
+    gDuel_wSelectedCardID = selected;
+}
+
+/* The big card's pictures and plate put in their place again, by the game's own end of its read
+ * (CardPreview_HandleResourceTransfer), which takes the record from the transfer buffer: here from sectors of our own,
+ * read at once. A request to the drive would do the same some frames later, and a card opened meanwhile would find the
+ * drive taken, which the game does not look at (CardPreview_RequestResourceTransfer). */
+static void read_card_again(int slot, int id)
+{
+    static u32 sectors[DISC_CARD_SECTORS * 2048 / sizeof(u32)];
+    FileTransferDescriptor read = {0};
+    u8 *buffer = gFile_TransferBufferBase;
+    Cards_PrepareArt(id);
+    if (!DiscCard_Sectors(Cards_BaseId(id), (unsigned char *)sectors)) return;
+    read.callback_data = (void *G32)slot;
+    gFile_TransferBufferBase = (u8 *)sectors;
+    CardPreview_HandleResourceTransfer(&read, 1);
+    gFile_TransferBufferBase = buffer;
+}
+
+void Cards_OnScreenPoll(void)
+{
+    const int mode = gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK;
+    if (write_texts) {
+        write_texts = 0;
+        set_texts_again(mode);
+    }
+    /* The duel's panel, once the duel waits for the player: with the viewer over it, when the viewer is gone. */
+    if (write_panel) {
+        DuelSelectionRecord *cursor = gDuel_pActiveSelectionRecord;
+        if (!Cards_InDuel()) {
+            write_panel = 0;
+        } else if (cursor && duel_waits(HAND_PHASE, HAND_WAITS)) {
+            write_panel = 0;
+            DuelField_CreateCardInfoTextBox(
+                cursor, gDuel_abHandCardRecordIndices[(s8)cursor->hand_cursor_slot + gDuel_bActiveSide * HAND_SIZE]);
+        } else if (cursor && duel_waits(FIELD_PHASE, FIELD_WAITS)) {
+            write_panel = 0;
+            DuelField_RefreshCursorCardInfo(cursor);
+        }
+    }
+    for (int i = 0; i < PREVIEW_RECORDS; i++) {
+        const DuelEffectResourceRecord *entry = &gCardPreview_Resources[i];
+        /* A card that is gone, or another by now, was read since. The Password screen may have a pack's own picture and
+         * plate on its cover's record (Cards_OverrideArt): there, a card shows the change when it is next up. */
+        if (read_again[i] && entry->primary_object && entry->card_id == read_again[i] &&
+            (mode == MAIN_MODE_LIBRARY || mode == MAIN_MODE_BUILD_DECK || mode == MAIN_MODE_DUEL))
+            read_card_again(i, read_again[i]);
+        read_again[i] = 0;
+    }
 }

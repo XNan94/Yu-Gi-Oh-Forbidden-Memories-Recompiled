@@ -29,21 +29,42 @@ int Memories_DiscReadOriginal(int lba, int sectors, void *out)
     return short_read ? sectors - 1 : sectors;
 }
 
+/* What the game reads in this run: a mod's "data" may have moved the file and changed it, so another place and other
+ * bytes. */
+int Memories_DiscFileInfo(const char *path, int *lba, unsigned *size)
+{
+    const int found = Memories_DiscOriginalFileInfo(path, lba, size);
+    *lba += 5000;
+    return found;
+}
+int Memories_DiscReadSectors(int lba, int sectors, void *out)
+{
+    const int count = Memories_DiscReadOriginal(lba - 5000, sectors, out);
+    int i;
+    for (i = 0; i < sectors * 2048; i++) ((unsigned char *)out)[i] ^= 0x80;
+    return count;
+}
+
 int main(void)
 {
-    static unsigned char record[CARD_ART_RECORD + 1];
+    static unsigned char record[CARD_ART_RECORD + 1], whole[DISC_CARD_SECTORS * 2048 + 1];
     assert(DISC_CARD_SECTORS == 7);
     record[CARD_ART_RECORD] = 0xA5;
     assert(DiscCard_Record(1, record) && record[0] == (unsigned char)(722 * 3)); /* after the 722 thumbnails */
     assert(record[0x3000] == (unsigned char)((722 + 6) * 3) && record[CARD_ART_RECORD] == 0xA5); /* its last sector, and no byte more */
     assert(DiscCard_Record(722, record) && record[1] == (unsigned char)((722 + 721 * 7) * 3 + 1));
     assert(!DiscCard_Record(0, record) && !DiscCard_Record(723, record) && !DiscCard_Record(1, NULL));
+    whole[sizeof(whole) - 1] = 0xA5;
+    assert(DiscCard_Sectors(1, whole) && whole[0] == (unsigned char)(722 * 3 ^ 0x80)); /* the file of this run */
+    assert(whole[6 * 2048 + 2046] == (unsigned char)((722 + 6) * 3 ^ 0x80) && whole[sizeof(whole) - 1] == 0xA5);
+    assert(!DiscCard_Sectors(0, whole) && !DiscCard_Sectors(723, whole) && !DiscCard_Sectors(1, NULL));
     file_size--; /* the last card's record is not whole */
+    assert(!DiscCard_Sectors(722, whole) && DiscCard_Sectors(721, whole));
     assert(!DiscCard_Record(722, record) && DiscCard_Record(721, record));
     short_read = 1;
-    assert(!DiscCard_Record(1, record));
+    assert(!DiscCard_Record(1, record) && !DiscCard_Sectors(1, whole));
     short_read = disc_ok = 0;
-    assert(!DiscCard_Record(1, record));
+    assert(!DiscCard_Record(1, record) && !DiscCard_Sectors(1, whole));
     puts("disc card: passed");
     return 0;
 }

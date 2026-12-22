@@ -121,10 +121,16 @@ int CardArt_FieldArtFromImage(const char *path, unsigned char *record, char *why
 }
 int CardArt_TitleFromImage(const char *path, unsigned char *plate, char *why, size_t why_size)
 {
-    (void)path; (void)plate; (void)why; (void)why_size;
-    return 0;
+    (void)why; (void)why_size;
+    snprintf((char *)plate, CARD_TITLE_BYTES, "PNG %s", strrchr(path, '/') + 1);
+    return 1;
 }
-int CardArt_TitleFromName(const char *name, unsigned char *plate) { (void)name; (void)plate; return 0; }
+/* A plate is the words it says, so that one drawn from another name shows in the dump. */
+int CardArt_TitleFromName(const char *name, unsigned char *plate)
+{
+    snprintf((char *)plate, CARD_TITLE_BYTES, "%s", name);
+    return 1;
+}
 int CardLayout_FullBleed(void) { return 0; }
 int CardLayout_StyleOf(int card_id, CardLayoutStyle *style) { (void)card_id; (void)style; return 0; }
 void CardLayoutArt_Prewarm(void) {}
@@ -135,7 +141,8 @@ int CardNotes_Tag(const char *text, const char *key, char *out, size_t size)
 }
 void Duelists_Build(void) {}
 uint32_t Glyphs_Character(int code) { return (uint32_t)code; }
-int Glyphs_Code(uint32_t character) { return character < 0x80 ? (int)character : -1; }
+/* '~' and '`' are glyphs of the port's, of the same first byte; the second one of '~' is 0xFF, the byte that ends a text; '^' is one the game has not. */
+int Glyphs_Code(uint32_t character) { return character == '~' ? 0x1FF : character == '`' ? 0x1FE : character < 0x80 && character != '^' ? (int)character : -1; }
 uint32_t Glyphs_NextCharacter(const char **text) { return (unsigned char)*(*text)++; }
 void Library_UpdateCardUsedFlag(int flag) { (void)flag; }
 int Memories_Rand(void) { return 0; }
@@ -242,7 +249,12 @@ static void t_text(FILE *file, const char *what, int id, const unsigned char *te
     size_t i;
     fprintf(file, "%s[%d]=", what, id);
     if (!text) fprintf(file, "-");
-    else for (i = 0; i < 256 && text[i] != 0xFF; i++) fprintf(file, "%02x", text[i]);
+    else for (i = 0; i < 256 && text[i] != 0xFF; i++) {
+        /* The bytes after a code may be 0xFF themselves: one after F0 to F5, two after F8. */
+        int more = text[i] >= 0xF0 && text[i] <= 0xF5 ? 1 : text[i] == 0xF8 ? 2 : 0;
+        fprintf(file, "%02x", text[i]);
+        while (more--) fprintf(file, "%02x", text[++i]);
+    }
     fprintf(file, "\n");
 }
 
@@ -348,12 +360,12 @@ static FILE *open_dump(const char *path)
 /* --- the random cases ---------------------------------------------------- */
 
 #define T_MAX_ENTRIES 8
-#define T_KEYS 5
+#define T_KEYS 7     /* the five numbers, the name and the text */
 #define T_EXTRAS 8
 
-enum { T_OTHER_NONE, T_OTHER_NAME, T_OTHER_TYPE, T_OTHER_ENTRY, T_OTHER_COUNT, T_OTHER_MANIFEST, T_OTHER_FUSIONS };
+enum { T_OTHER_NONE, T_OTHER_TITLE, T_OTHER_TYPE, T_OTHER_ENTRY, T_OTHER_COUNT, T_OTHER_MANIFEST, T_OTHER_FUSIONS };
 
-/* The keys outside the five numbers: always the same in the two files, so a
+/* The keys outside those seven: always the same in the two files, so a
  * refresh has to keep them. */
 enum {
     T_EXTRA_EFFECT,
@@ -363,7 +375,7 @@ enum {
     T_EXTRA_TRAP_THRESHOLD,
     T_EXTRA_FUSION_GROUPS,
     T_EXTRA_PASSWORD,
-    T_EXTRA_NAME
+    T_EXTRA_TITLE
 };
 
 typedef struct {
@@ -402,6 +414,16 @@ static const char *const t_stars[] = {"", "Mars", "Jupiter", "Saturn", "Uranus",
                                       "Neptune", "Mercury", "Sun", "Moon", "Venus"};
 static const int t_pairs[7][2] = {{8, 9}, {1, 10}, {2, 7}, {3, 4}, {5, 8}, {6, 9}, {0, 0}};
 
+/* Names and texts, as the "name" and "description" keys have them: one that numbers its cards, an empty one (as if left
+ * out), one of a letter the game has not (the codes of two of them are the same, their plates are not), and codes whose
+ * bytes are the end's (0xFF). */
+#define T_NAMES 9
+#define T_TEXTS 7
+static const char *const t_names[T_NAMES] = {"Ant", "Bee {n} of {id}", "", "Cat", "Cat^", "Dog~", "Dog`",
+                                             "Dog~s", "Zebra {n}"};
+static const char *const t_texts[T_TEXTS] = {"A short one.", "", "{f8 0A FF}Red", "{f8 0A FE}Red", "{f8 0A FF}Blue", "Wide ~ and ~~",
+                                             "One that runs past twenty letters, and so takes a second line."};
+
 static unsigned long t_rng;
 
 static unsigned t_rnd(unsigned below)
@@ -416,7 +438,9 @@ static int t_value(int key)
     case 0: case 1: return 1 + (int)t_rnd(401);   /* attack and defense: 0 to 4000, in tens */
     case 2: return 1 + (int)t_rnd(12);            /* level */
     case 3: return 1 + (int)t_rnd(6);             /* an attribute */
-    default: return 1 + (int)t_rnd(7);            /* a pair of stars, or none */
+    case 4: return 1 + (int)t_rnd(7);             /* a pair of stars, or none */
+    case 5: return 1 + (int)t_rnd(T_NAMES);
+    default: return 1 + (int)t_rnd(T_TEXTS);
     }
 }
 
@@ -507,16 +531,16 @@ static void build_case(TCase *c, unsigned seed)
         e->base = 1 + (int)t_rnd(e->kind == 2 ? 16 : 8);
         e->count = e->kind && t_rnd(4) == 0 ? 2 : 1;
         e->count2 = e->count;
-        /* The keys outside the five numbers, chosen once and written the
+        /* The keys outside those seven, chosen once and written the
          * same in both files: each bit with one chance in three. */
         e->extra = 0;
         for (k = 0; k < T_EXTRAS; k++) if (t_rnd(3) == 0) e->extra |= 1u << k;
         /* A password on a card two entries make is the same password twice,
          * which the password table refuses: a replace's only. */
-        if (e->kind) e->extra &= ~(1u << T_EXTRA_PASSWORD | 1u << T_EXTRA_NAME);   /* a copy has a name already */
+        if (e->kind) e->extra &= ~(1u << T_EXTRA_PASSWORD);
         for (k = 0; k < T_KEYS; k++) e->v1[k] = t_rnd(2) ? t_value(k) : 0;
     }
-    /* F2: in each entry, each of the five keys is kept, changed, added or
+    /* F2: in each entry, each of the seven keys is kept, changed, added or
      * removed on its own. */
     for (i = 0; i < c->entries; i++) {
         for (k = 0; k < T_KEYS; k++) {
@@ -529,7 +553,7 @@ static void build_case(TCase *c, unsigned seed)
         }
     }
     /* Seed kind distribution: seed % 7
- * 0-2: numbers only (refresh applies)
+ * 0-2: numbers, names and texts (refresh applies)
  * 3: refused as before (other change)
  * 4-5: plain (plain replace added/removed/moved)
  * 6: noid (copy without id + plain replace, identity check)
@@ -556,7 +580,7 @@ static void build_case(TCase *c, unsigned seed)
 
     switch (c->seed_kind) {
         case 0: case 1: case 2:
-            /* Numbers only: no modification, refresh applies */
+            /* No other change, refresh applies */
             c->expected_refused = 0;
             break;
         case 3:
@@ -569,7 +593,7 @@ static void build_case(TCase *c, unsigned seed)
                     if (c->other != T_OTHER_COUNT || c->entry[i].kind)
                         if (c->other != T_OTHER_ENTRY || c->entry[i].kind || c->entry[i].extra) pick = i;
                 if (pick < 0) {
-                    c->other = T_OTHER_NAME;
+                    c->other = T_OTHER_TITLE;
                     pick = 0;
                 }
                 c->other_entry = pick;
@@ -845,6 +869,8 @@ static size_t key_json(char *out, size_t size, size_t at, const int *keys)
         case 1: at = t_put(out, size, at, ",\"defense\":%d", (keys[k] - 1) * 10); break;
         case 2: at = t_put(out, size, at, ",\"level\":%d", keys[k]); break;
         case 3: at = t_put(out, size, at, ",\"attribute\":\"%s\"", t_attributes[keys[k] - 1]); break;
+        case 5: at = t_put(out, size, at, ",\"name\":\"%s\"", t_names[keys[k] - 1]); break;
+        case 6: at = t_put(out, size, at, ",\"description\":\"%s\"", t_texts[keys[k] - 1]); break;
         default:
             if (!t_pairs[keys[k] - 1][0] && !t_pairs[keys[k] - 1][1])
                 at = t_put(out, size, at, ",\"stars\":[\"none\",\"none\"]");
@@ -862,7 +888,7 @@ static const char *const t_frames[] = {"Gold", "Green", "Blue"};
 /* The fusion groups it takes by name (Cards_FusionGroupNamed). */
 static const char *const t_fusion_groups[] = {"Elf", "Female"};
 
-/* An entry's keys outside the five numbers: the same in both files, each
+/* An entry's keys outside those seven: the same in both files, each
  * value worked out from the entry's index so that it is deterministic. Every
  * value is one cards.c takes, so a refresh has to keep it as it was. */
 static size_t extra_json(char *out, size_t size, size_t at, const TEntry *e, int index)
@@ -883,9 +909,9 @@ static size_t extra_json(char *out, size_t size, size_t at, const TEntry *e, int
         at = t_put(out, size, at, ",\"fusion_groups\":[\"%s\"]", t_fusion_groups[index % 2]);
     if (e->extra & (1u << T_EXTRA_PASSWORD))
         at = t_put(out, size, at, ",\"password\":\"12345678\"");
-    /* A disc card renamed: the alphabetical order is the names' then (Text_SortCards), after a refresh too. */
-    if (e->extra & (1u << T_EXTRA_NAME))
-        at = t_put(out, size, at, ",\"name\":\"%c disc card\"", 'A' + (index * 7) % 26);
+    /* A plate of the mod's own, which a name does not take the place of. */
+    if (e->extra & (1u << T_EXTRA_TITLE))
+        at = t_put(out, size, at, ",\"title\":\"plate%d.png\"", index % 3);
     return at;
 }
 
@@ -894,9 +920,7 @@ static size_t entry_json(char *out, size_t size, size_t at, const TCase *c, int 
     const TEntry *e = &c->entry[index];
     const int *keys = second ? e->v2 : e->v1;
     int count = second ? e->count2 : e->count;
-    int named = e->kind != 0;
-    TEntry keep;
-    if (second && c->other == T_OTHER_NAME && c->other_entry == index) named = 2;
+    TEntry keep = *e;
     if (e->kind && e->copy_is_string) {
         at = t_put(out, size, at, "{\"copy\":\"%s\"", e->copy_str);
     } else {
@@ -905,8 +929,10 @@ static size_t entry_json(char *out, size_t size, size_t at, const TCase *c, int 
     if (e->kind && !e->noid) at = t_put(out, size, at, ",\"id\":\"%c%d\"", e->kind == 2 ? 'v' : 'k', index + 1);
     if (e->kind == 2) at = t_put(out, size, at, ",\"variant_permille\":100");
     if (count != 1) at = t_put(out, size, at, ",\"count\":%d", count);
-    if (named == 1) at = t_put(out, size, at, ",\"name\":\"Ref card %d\"", index + 1);
-    else if (named == 2) at = t_put(out, size, at, ",\"name\":\"Renamed\"");
+    if (second && c->other == T_OTHER_TITLE && c->other_entry == index) {
+        at = t_put(out, size, at, ",\"title\":\"another.png\"");
+        keep.extra &= ~(1u << T_EXTRA_TITLE);
+    }
     if (second && c->other == T_OTHER_TYPE && c->other_entry == index) at = t_put(out, size, at, ",\"type\":1");
     /* A few entries carry an "ai_effect" naming the retail card of their base's
      * type: 5 (a Magic card) for base 5, 6 (a Trap card) for base 6.  The same
@@ -914,8 +940,6 @@ static size_t entry_json(char *out, size_t size, size_t at, const TCase *c, int 
     if (!e->kind && !e->extra) { /* plain */ }
     else if (e->base == 5) at = t_put(out, size, at, ",\"ai_effect\":5");
     else if (e->base == 6) at = t_put(out, size, at, ",\"ai_effect\":6");
-    keep = *e;
-    if (named) keep.extra &= ~(1u << T_EXTRA_NAME);   /* it has one */
     at = extra_json(out, size, at, &keep, index);
     at = key_json(out, size, at, keys);
     return t_put(out, size, at, "}");
@@ -1067,19 +1091,14 @@ static int mode_fresh(const char *dir, const char *out)
     return 0;
 }
 
-/* refresh DIR NEXT OUT: what src/pc/platform/editor_data.c's project_apply
- * does after a Save, for every active mod rather than one. */
-static int mode_refresh(const char *dir, const char *next, const char *out)
+/* A Save: NEXT's files over DIR's, taken as src/pc/platform/editor_data.c's project_apply does, for every active mod
+ * rather than one. What it did, and the tables after it, go to OUT. Returns whether it applied. */
+static int save(const char *dir, const char *next, const char *out)
 {
-    int accepted[16], index, all = 1, applied = 0, count;
-    char why[512] = "no mod's cards were reread", message[512], line[600];
+    int accepted[16], index, all = 1, applied = 0;
+    const int count = Mods_Count();
+    char why[512] = "no mod's cards were reread", message[512];
     FILE *file;
-    set_test_stats();
-    load_mods(dir);
-    load_mods(dir);
-    Cards_Build();
-    Text_SortCards();
-    count = Mods_Count();
     assert(count > 0 && count <= (int)(sizeof(accepted) / sizeof(accepted[0])));
     for (index = 0; index < count; index++) accepted[index] = 0;
     for (index = 0; index < count; index++) if (Mods_Active(index)) copy_mod(next, dir, Mods_Id(index));
@@ -1100,11 +1119,22 @@ static int mode_refresh(const char *dir, const char *next, const char *out)
     }
     if (!applied)
         for (index = 0; index < count; index++) if (accepted[index]) Mods_RereadUndo(index);
-    snprintf(line, sizeof(line), "%s%s", applied ? "applied" : "refused: ", applied ? "" : why);
     file = open_dump(out);
-    fprintf(file, "%s\n", line);
+    fprintf(file, "%s%s\n", applied ? "applied" : "refused: ", applied ? "" : why);
     dump_tables(file);
     assert(!fclose(file));
+    return applied;
+}
+
+/* refresh DIR NEXT OUT [BACK OUT2]: a start with DIR's files, a Save of NEXT's, and one of BACK's after it. */
+static int mode_refresh(const char *dir, const char *next, const char *out, const char *back, const char *out2)
+{
+    set_test_stats();
+    load_mods(dir);
+    load_mods(dir);
+    Cards_Build();
+    Text_SortCards();
+    if (save(dir, next, out) && back) save(dir, back, out2);
     return 0;
 }
 
@@ -1181,7 +1211,7 @@ static void run(const char *command_line, int seed)
     int status;
 #ifdef _WIN32
     /* cmd /c takes the first and the last quote of a line that begins with one: a pair more, for it. */
-    char line[4200];
+    char line[8300];
     snprintf(line, sizeof(line), "\"%s\"", command_line);
     command_line = line;
 #endif
@@ -1194,7 +1224,8 @@ static void run(const char *command_line, int seed)
 
 static int driver(const char *self)
 {
-    char one[SCRATCH_MAX], two[SCRATCH_MAX], fresh_path[2048], refresh_path[2048], command[4096];
+    char one[SCRATCH_MAX], two[SCRATCH_MAX], first_files[SCRATCH_MAX], command[8192];
+    char fresh_path[2048], refresh_path[2048], start_path[2048], back_path[2048];
     TCase *c = malloc(sizeof(*c));
     const char *env = getenv("CARDS_REFRESH_SEEDS");
     const char *first_env = getenv("CARDS_REFRESH_FIRST"); /* the first seed, to run a range apart */
@@ -1205,8 +1236,10 @@ static int driver(const char *self)
     assert(scratch_dir(root, sizeof(root), "memories-card-refresh"));
     make_dir("one");
     make_dir("two");
+    make_dir("first");
     snprintf(one, sizeof(one), "%s/one", root);
     snprintf(two, sizeof(two), "%s/two", root);
+    snprintf(first_files, sizeof(first_files), "%s/first", root);
     set_root(one);
     make_dir("mods");
     make_dir("mods/refa");
@@ -1215,23 +1248,38 @@ static int driver(const char *self)
     make_dir("mods");
     make_dir("mods/refa");
     make_dir("mods/refb");
+    set_root(first_files);
+    make_dir("mods");
+    make_dir("mods/refa");
+    make_dir("mods/refb");
     snprintf(fresh_path, sizeof(fresh_path), "%s/fresh.txt", root);
     snprintf(refresh_path, sizeof(refresh_path), "%s/refresh.txt", root);
+    snprintf(start_path, sizeof(start_path), "%s/start.txt", root);
+    snprintf(back_path, sizeof(back_path), "%s/back.txt", root);
     for (seed = first; seed < first + seeds; seed++) {
         build_case(c, (unsigned)seed);
         int refused = c->expected_refused;
+        /* One case in two is also saved back to what it was: the second Save starts from tables a Save made. */
+        int back = !refused && seed % 2;
         set_root(one);
         write_case(c, 0);
         set_root(two);
         write_case(c, 1);
+        set_root(first_files);
+        write_case(c, 0);
         set_root(root);
+        if (back) {
+            snprintf(command, sizeof(command), "\"%s\" fresh \"%s\" \"%s\"", self, one, start_path);
+            run(command, seed);
+        }
         /* A refusal is expected to leave the old file's tables: F1's own dump
          * comes first, because the refresh mode writes F2 over DIR. */
         snprintf(command, sizeof(command), "\"%s\" fresh \"%s\" \"%s\"", self, refused ? one : two, fresh_path);
         run(command, seed);
         snprintf(command, sizeof(command), "\"%s\" refresh \"%s\" \"%s\" \"%s\"", self, one, two, refresh_path);
+        if (back) snprintf(command + strlen(command), sizeof(command) - strlen(command), " \"%s\" \"%s\"", first_files, back_path);
         run(command, seed);
-        if (compare(seed, refused, fresh_path, refresh_path)) {
+        if (compare(seed, refused, fresh_path, refresh_path) || (back && compare(seed, 0, start_path, back_path))) {
             char json[8192];
             int mod, second;
             fprintf(stderr, "cards refresh: seed %d differs%s\n", seed,
@@ -1257,7 +1305,8 @@ int main(int argc, char **argv)
 {
     if (argc == 1) return driver(argv[0]);
     if (argc == 4 && !strcmp(argv[1], "fresh")) return mode_fresh(argv[2], argv[3]);
-    if (argc == 5 && !strcmp(argv[1], "refresh")) return mode_refresh(argv[2], argv[3], argv[4]);
-    fprintf(stderr, "usage: %s [fresh DIR OUT | refresh DIR NEXT OUT]\n", argv[0]);
+    if (argc == 5 && !strcmp(argv[1], "refresh")) return mode_refresh(argv[2], argv[3], argv[4], NULL, NULL);
+    if (argc == 7 && !strcmp(argv[1], "refresh")) return mode_refresh(argv[2], argv[3], argv[4], argv[5], argv[6]);
+    fprintf(stderr, "usage: %s [fresh DIR OUT | refresh DIR NEXT OUT [BACK OUT2]]\n", argv[0]);
     return 2;
 }

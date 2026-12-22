@@ -365,6 +365,7 @@ static int art_handles[CARD_TABLE_ID_END]; /* card_art_cache.h: read when the ca
 static int art_bigger; /* some PNG is bigger than the console's picture (add_full_picture) */
 static unsigned char art_parts[CARD_TABLE_ID_END];
 static unsigned char *plates[CARD_TABLE_ID_END];
+static unsigned plate_says[CARD_TABLE_ID_END];   /* a hash of the name a plate was drawn from; 0: none was */
 static unsigned char plate_pictures[CARD_TABLE_ID_END];   /* 1: the plate is a "title" PNG, not a name set here */
 /* Field-only artwork ("field_art"): a card's picture and CLUT (art.h's
  * CARD_ART_PIXELS/CARD_ART_CLUT layout) for its cutout on the duel field
@@ -473,6 +474,13 @@ static size_t put_glyph(unsigned char *out, int code)
     return 1;
 }
 
+/* Nonzero when Cards_Refresh is running add_entry; helpers use it to skip
+ * Mods_Note calls, so that the notes stay the ones the first build made. */
+static int cards_refreshing;
+
+/* A note, but not in a refresh: it would say again what the first build said. */
+#define NOTE(...) do { if (!cards_refreshing) Mods_Note(__VA_ARGS__); } while (0)
+
 /* "{n}" is the card's number within its entry, "{id}" its card id. */
 static unsigned char *encode_name(const char *mod, const char *pattern, int n, int id)
 {
@@ -497,13 +505,13 @@ static unsigned char *encode_name(const char *mod, const char *pattern, int n, i
             uint32_t character = Glyphs_NextCharacter(&at);
             int code;
             if (character == GLYPHS_NOT_UTF8) {
-                if (!bad++) Mods_Note(mod, "card %d: its name is not UTF-8; save the file as UTF-8. Left out", id);
+                if (!bad++) NOTE(mod, "card %d: its name is not UTF-8; save the file as UTF-8. Left out", id);
                 continue;
             }
             code = Glyphs_Code(character);
             if (code < 0) {
-                Mods_Note(mod, "card %d: the game has no letter \"%.*s\"; left out of its name", id,
-                          (int)(at - letter), letter);
+                NOTE(mod, "card %d: the game has no letter \"%.*s\"; left out of its name", id,
+                     (int)(at - letter), letter);
                 continue;
             }
             length += put_glyph(glyphs + length, code);
@@ -578,13 +586,13 @@ static unsigned char *encode_description(const char *mod, const char *text, int 
             }
             character = Glyphs_NextCharacter(&word);
             if (character == GLYPHS_NOT_UTF8) {
-                if (!warned++) Mods_Note(mod, "card %d: its text is not UTF-8; save the file as UTF-8. Left out", id);
+                if (!warned++) NOTE(mod, "card %d: its text is not UTF-8; save the file as UTF-8. Left out", id);
                 continue;
             }
             code = Glyphs_Code(character);
             if (code < 0) {
-                if (!warned++) Mods_Note(mod, "card %d: the game has no letter \"%.*s\"; left out of its text", id,
-                                         (int)(word - letter), letter);
+                if (!warned++) NOTE(mod, "card %d: the game has no letter \"%.*s\"; left out of its text", id,
+                                     (int)(word - letter), letter);
                 continue;
             }
             n += put_glyph(glyphs + n, code);
@@ -592,7 +600,7 @@ static unsigned char *encode_description(const char *mod, const char *text, int 
         }
     }
     glyphs[n] = 0xFF;
-    if (lines > TEXT_LINES) Mods_Note(mod, "card %d: its text runs to %d lines; the card view shows %d", id, lines, TEXT_LINES);
+    if (lines > TEXT_LINES) NOTE(mod, "card %d: its text runs to %d lines; the card view shows %d", id, lines, TEXT_LINES);
     return glyphs;
 }
 
@@ -1353,17 +1361,12 @@ typedef struct {
     int use_count[2][CARD_ID_END];  /* copies taking a base's place, per use */
     unsigned char use[CARD_TABLE_ID_END];
     int pass;                       /* 0: every entry but the variants; 1: the variants, so that they have the last ids */
-    int refresh;                    /* 1: skips Mods_Note, allocations and pointer assignments so numeric tables can be rebuilt identically */
+    int refresh;                    /* 1: rebuilds the numbers, names, texts and plates of the card tables in place */
 } BuildContext;
 
-/* Nonzero when Cards_Refresh is running add_entry; helpers use this to skip
- * allocations, Mods_Note calls, and pointer assignments, keeping the values
- * from the first build. */
-static int cards_refreshing;
 static int refresh_identity_bad;
+static int refresh_no_memory;                   /* a name or a text the refresh could not encode */
 static int library_built;   /* defined with the Library's entries below; a refresh clears it */
-
-#define NOTE(...) do { if (!cards_refreshing) Mods_Note(__VA_ARGS__); } while (0)
 
 typedef struct {
     unsigned *hashes;
@@ -1404,8 +1407,8 @@ static void shape_list_push(ShapeList *list, unsigned hash)
     list->hashes[list->count++] = hash;
 }
 
-/* Recursive hash of a card entry object with its numeric fields left out,
- * so Cards_Refresh can tell whether only a card's numbers changed. */
+/* Recursive hash of a card entry object with its numeric fields, name and text left out,
+ * so Cards_Refresh can tell whether only a card's numbers, name and text changed. */
 static unsigned entry_shape_hash(const JsonValue *entry)
 {
     unsigned h = 2166136261u;
@@ -1416,7 +1419,8 @@ static unsigned entry_shape_hash(const JsonValue *entry)
         unsigned mh;
         if (!strcmp(name, "attack") || !strcmp(name, "defense") ||
             !strcmp(name, "level") || !strcmp(name, "attribute") ||
-            !strcmp(name, "stars"))
+            !strcmp(name, "stars") || !strcmp(name, "name") ||
+            !strcmp(name, "description"))
             continue;
         for (; *name; name++) h = (h ^ (unsigned char)*name) * 16777619u;
         h = (h ^ 0xFFu) * 16777619u;
@@ -1427,8 +1431,8 @@ static unsigned entry_shape_hash(const JsonValue *entry)
 }
 
 /* A plain replace is an entry whose "replace" is a card number and which
- * names nothing but that card's numbers: what the editor writes the first
- * time it changes a disc card's attack or the like. Both lists of shapes
+ * names nothing but that card's numbers, name and text: what the editor writes
+ * the first time it changes a disc card's attack or the like. Both lists of shapes
  * leave these out, so that the editor may add, remove or move one without a
  * restart; what they set is compared through their card numbers instead. */
 static int plain_replace(const JsonValue *entry)
@@ -1441,7 +1445,7 @@ static int plain_replace(const JsonValue *entry)
     for (member = Json_At(entry, 0); member; member = Json_Next(member)) {
         const char *name = Json_Name(member);
         if (strcmp(name, "replace") && strcmp(name, "attack") && strcmp(name, "defense") && strcmp(name, "level") &&
-            strcmp(name, "attribute") && strcmp(name, "stars"))
+            strcmp(name, "attribute") && strcmp(name, "stars") && strcmp(name, "name") && strcmp(name, "description"))
             return 0;
     }
     base = narrow(Json_Number(replace, 0));
@@ -1726,6 +1730,74 @@ static int add_variant(const char *mod, int index, const JsonValue *entry, int i
     return 1;
 }
 
+/* The tables as a refresh finds them: put back when it fails, and read by it for what a card keeps. */
+typedef struct RefreshSnapshot {
+    int gDuel_adwCardStats[CARD_TABLE_COUNT];
+    short gCard_asNameSortKey[CARD_TABLE_COUNT];
+    unsigned char gDuel_abCardLevelAttr[CARD_TABLE_ID_END];
+    unsigned short gCard_awBaseId[CARD_TABLE_ID_END];
+    int gCard_nCount;
+    unsigned short attribute_ids[CARD_TABLE_ID_END];
+    short extended_types[CARD_TABLE_ID_END];
+    unsigned short model_ids[CARD_TABLE_ID_END];
+    unsigned short effect_ids[CARD_TABLE_ID_END];
+    unsigned short ai_effect_ids[CARD_TABLE_ID_END];
+    unsigned int trap_thresholds[CARD_TABLE_ID_END];
+    unsigned char not_exodia[EXODIA_PIECE_COUNT];
+    unsigned char frames[CARD_TABLE_ID_END];
+    char frame_style_names[CARD_TABLE_ID_END][FRAME_STYLE_NAME_LENGTH];
+    unsigned int tag_masks[CARD_TABLE_ID_END];
+    int tag_count;
+    char tag_names[MAX_TAGS][MAX_TAG_LENGTH];
+    unsigned char monster_effect_counts[CARD_TABLE_ID_END];
+    unsigned char card_effect_counts[CARD_TABLE_ID_END];
+    unsigned char card_effect_replaces[CARD_TABLE_ID_END];
+    unsigned fusion_groups[CARD_TABLE_ID_END];
+    unsigned char has_fusion_groups[CARD_TABLE_ID_END];
+    unsigned passwords[CARD_TABLE_ID_END];
+    unsigned char own_password[CARD_TABLE_ID_END];
+    unsigned char card_finishes[CARD_TABLE_ID_END];
+    unsigned short variant_base[CARD_TABLE_ID_END];
+    unsigned short variant_permille[CARD_TABLE_ID_END];
+    unsigned char variant_opponents[CARD_TABLE_ID_END];
+    const char *replaced[CARD_ID_END];
+    unsigned char *names[CARD_TABLE_ID_END];
+    unsigned char *descriptions[CARD_TABLE_ID_END];
+    unsigned char *plates[CARD_TABLE_ID_END];
+    unsigned char plate_pictures[CARD_TABLE_ID_END];
+    unsigned plate_says[CARD_TABLE_ID_END];
+} RefreshSnapshot;
+
+static const RefreshSnapshot *refresh_was;   /* during the refresh's passes, else NULL */
+
+/* The block a refreshed card keeps: `made` is a name or a text just encoded,
+ * `was` the block the card had before. When both hold the same bytes up to
+ * and including the end 0xFF, the old block is kept and the new one freed.
+ * A block no card uses any more is never freed: the paused game may still
+ * point at it. */
+static unsigned char *kept_text(unsigned char *made, unsigned char *was)
+{
+    const unsigned char *a = made, *b = was;
+    if (!a || !b) return made;
+    for (;;) {
+        unsigned char byte = *a;
+        if (byte != *b) return made;
+        a++, b++;
+        if (byte >= 0xF0 && byte <= 0xF5) {
+            /* One operand byte, which may itself be 0xFF. */
+            if (*a != *b) return made;
+            a++, b++;
+        } else if (byte == 0xF8) {
+            /* An icon or a color: two bytes. */
+            if (a[0] != b[0] || a[1] != b[1]) return made;
+            a += 2, b += 2;
+        } else if (byte == 0xFF) {
+            Memories_LowFree(made);
+            return was;
+        }
+    }
+}
+
 static void add_entry(const char *mod, const char *directory, int index, const JsonValue *entry, BuildContext *context)
 {
     const JsonValue *replace = Json_Member(entry, "replace");
@@ -1734,6 +1806,7 @@ static void add_entry(const char *mod, const char *directory, int index, const J
     const char *name = Json_String(Json_Member(entry, "name"), NULL);
     const char *setting = Json_String(Json_Member(entry, "count_setting"), NULL);
     const char *description = Json_String(Json_Member(entry, "description"), NULL);
+    const char *title_file = Json_String(Json_Member(entry, "title"), NULL);   /* its PNG; read in the build only */
     const JsonValue *password_value = Json_Member(entry, "password");
     int art_handle = 0;
     unsigned char *title = NULL, *named_plate = NULL, *field_art_record = NULL;
@@ -2249,11 +2322,17 @@ static void add_entry(const char *mod, const char *directory, int index, const J
         snprintf(frame_style_names[id], sizeof(frame_style_names[id]), "%s", frame_style);
         tag_masks[id] = tags;
         if (entry_finish >= 0) card_finishes[id] = (unsigned char)entry_finish;
-        if (!cards_refreshing) {
-            names[id] = name && *name ? encode_name(mod, name, n, id) : variant_of_mod_card ? names[base] : NULL;
-            descriptions[id] = description && *description ? encode_description(mod, description, id)
+        /* A refresh keeps a block whose bytes did not change: the game may
+         * still point at it. */
+        names[id] = name && *name
+                        ? kept_text(encode_name(mod, name, n, id), refresh_was ? refresh_was->names[id] : NULL)
+                        : variant_of_mod_card ? names[base] : NULL;
+        descriptions[id] = description && *description
+                               ? kept_text(encode_description(mod, description, id),
+                                           refresh_was ? refresh_was->descriptions[id] : NULL)
                                : variant_of_mod_card ? descriptions[base] : NULL;
-        }
+        if (cards_refreshing && ((name && *name && !names[id]) || (description && *description && !descriptions[id])))
+            refresh_no_memory = 1;
         add_notes(mod, index, id, Json_Member(entry, "notes"));
         /* Reset as names and descriptions are, so a later mod's entry for
          * the same card without one does not keep an earlier mod's. */
@@ -2263,34 +2342,49 @@ static void add_entry(const char *mod, const char *directory, int index, const J
             art_handles[id] = parts ? art_handle : variant_of_mod_card ? art_handles[base] : 0;
             art_parts[id] = (unsigned char)(parts ? parts : variant_of_mod_card ? art_parts[base] : 0);
             field_art_records[id] = field_art_record ? field_art_record : variant_of_mod_card ? field_art_records[base] : NULL;
-            plate_pictures[id] = title ? 1 : variant_of_mod_card && !(name && *name) ? plate_pictures[base] : 0;
-            if (title) {
-                plates[id] = title;
-            } else if (name && *name && (!named_plate || strstr(name, "{n}") || strstr(name, "{id}"))) {
-                /* The name as it will read, "{n}" and all, on the card's plate:
-                 * one plate for the entry's cards unless the name numbers them. */
-                char text[128];
-                size_t length = 0;
-                const char *p;
-                named_plate = calloc(1, CARD_TITLE_BYTES);
-                for (p = name; *p && length + 8 < sizeof(text); p++) {
-                    if (!strncmp(p, "{n}", 3)) { length += (size_t)snprintf(text + length, sizeof(text) - length, "%d", n); p += 2; }
-                    else if (!strncmp(p, "{id}", 4)) { length += (size_t)snprintf(text + length, sizeof(text) - length, "%d", id); p += 3; }
-                    else text[length++] = *p;
-                }
-                text[length] = '\0';
-                /* Without a serif font the plate is left blank: better no name
-                 * on the card than its base's. */
-                if (named_plate) CardArt_TitleFromName(text, named_plate);
-                plates[id] = named_plate;
-            } else if (name && *name) {
-                plates[id] = named_plate;
-            } else {
-                /* Neither: the plate goes with the name, so a later mod's
-                 * replace that gives none shows the card's own name on the
-                 * picture too, not an earlier mod's plate. A variant of a card a mod added has its plate. */
-                plates[id] = variant_of_mod_card ? plates[base] : NULL;
+        }
+        plate_says[id] = 0;
+        if (title) {
+            plates[id] = title;
+            plate_pictures[id] = 1;
+        } else if (title_file && *title_file && refresh_was && refresh_was->plate_pictures[id]) {
+            /* The plate the entry's "title" PNG gave it: a changed "title" waits for the next start. */
+            plates[id] = refresh_was->plates[id];
+            plate_pictures[id] = 1;
+        } else if (name && *name) {
+            /* The name as it will read, "{n}" and all, on the card's plate:
+             * one plate for the entry's cards unless the name numbers them. */
+            char text[128];
+            size_t length = 0;
+            const char *p;
+            unsigned says = 2166136261u;
+            for (p = name; *p && length + 8 < sizeof(text); p++) {
+                if (!strncmp(p, "{n}", 3)) { length += (size_t)snprintf(text + length, sizeof(text) - length, "%d", n); p += 2; }
+                else if (!strncmp(p, "{id}", 4)) { length += (size_t)snprintf(text + length, sizeof(text) - length, "%d", id); p += 3; }
+                else text[length++] = *p;
             }
+            text[length] = '\0';
+            for (p = text; *p; p++) says = (says ^ (unsigned char)*p) * 16777619u;
+            says |= 1u;
+            if (refresh_was && refresh_was->plates[id] && refresh_was->plate_says[id] == says) {
+                plates[id] = refresh_was->plates[id];   /* it says this name already */
+            } else {
+                if (!named_plate || strstr(name, "{n}") || strstr(name, "{id}")) {
+                    named_plate = calloc(1, CARD_TITLE_BYTES);
+                    /* Without a serif font the plate is left blank: better no name
+                     * on the card than its base's. */
+                    if (named_plate) CardArt_TitleFromName(text, named_plate);
+                }
+                plates[id] = named_plate;
+            }
+            plate_pictures[id] = 0;
+            plate_says[id] = says;
+        } else {
+            /* Neither: the plate goes with the name, so a later mod's
+             * replace that gives none shows the card's own name on the
+             * picture too, not an earlier mod's plate. A variant of a card a mod added has its plate. */
+            plates[id] = variant_of_mod_card ? plates[base] : NULL;
+            plate_pictures[id] = variant_of_mod_card ? plate_pictures[base] : 0;
         }
         if (replace) {
             if (Json_Member(entry, "variant_permille") || Json_Member(entry, "variant_label"))
@@ -2433,38 +2527,6 @@ static void build_family_index(void)
     free(fill);
 }
 
-typedef struct {
-    int gDuel_adwCardStats[CARD_TABLE_COUNT];
-    short gCard_asNameSortKey[CARD_TABLE_COUNT];
-    unsigned char gDuel_abCardLevelAttr[CARD_TABLE_ID_END];
-    unsigned short gCard_awBaseId[CARD_TABLE_ID_END];
-    int gCard_nCount;
-    unsigned short attribute_ids[CARD_TABLE_ID_END];
-    short extended_types[CARD_TABLE_ID_END];
-    unsigned short model_ids[CARD_TABLE_ID_END];
-    unsigned short effect_ids[CARD_TABLE_ID_END];
-    unsigned short ai_effect_ids[CARD_TABLE_ID_END];
-    unsigned int trap_thresholds[CARD_TABLE_ID_END];
-    unsigned char not_exodia[EXODIA_PIECE_COUNT];
-    unsigned char frames[CARD_TABLE_ID_END];
-    char frame_style_names[CARD_TABLE_ID_END][FRAME_STYLE_NAME_LENGTH];
-    unsigned int tag_masks[CARD_TABLE_ID_END];
-    int tag_count;
-    char tag_names[MAX_TAGS][MAX_TAG_LENGTH];
-    unsigned char monster_effect_counts[CARD_TABLE_ID_END];
-    unsigned char card_effect_counts[CARD_TABLE_ID_END];
-    unsigned char card_effect_replaces[CARD_TABLE_ID_END];
-    unsigned fusion_groups[CARD_TABLE_ID_END];
-    unsigned char has_fusion_groups[CARD_TABLE_ID_END];
-    unsigned passwords[CARD_TABLE_ID_END];
-    unsigned char own_password[CARD_TABLE_ID_END];
-    unsigned char card_finishes[CARD_TABLE_ID_END];
-    unsigned short variant_base[CARD_TABLE_ID_END];
-    unsigned short variant_permille[CARD_TABLE_ID_END];
-    unsigned char variant_opponents[CARD_TABLE_ID_END];
-    const char *replaced[CARD_ID_END];
-} RefreshSnapshot;
-
 static void snapshot_take(RefreshSnapshot *s)
 {
     memcpy(s->gDuel_adwCardStats, gDuel_adwCardStats, sizeof(s->gDuel_adwCardStats));
@@ -2496,6 +2558,11 @@ static void snapshot_take(RefreshSnapshot *s)
     memcpy(s->variant_permille, variant_permille, sizeof(s->variant_permille));
     memcpy(s->variant_opponents, variant_opponents, sizeof(s->variant_opponents));
     memcpy(s->replaced, replaced, sizeof(s->replaced));
+    memcpy(s->names, names, sizeof(s->names));
+    memcpy(s->descriptions, descriptions, sizeof(s->descriptions));
+    memcpy(s->plates, plates, sizeof(s->plates));
+    memcpy(s->plate_pictures, plate_pictures, sizeof(s->plate_pictures));
+    memcpy(s->plate_says, plate_says, sizeof(s->plate_says));
 }
 
 static void snapshot_restore(const RefreshSnapshot *s)
@@ -2529,6 +2596,11 @@ static void snapshot_restore(const RefreshSnapshot *s)
     memcpy(variant_permille, s->variant_permille, sizeof(s->variant_permille));
     memcpy(variant_opponents, s->variant_opponents, sizeof(s->variant_opponents));
     memcpy(replaced, s->replaced, sizeof(s->replaced));
+    memcpy(names, s->names, sizeof(s->names));
+    memcpy(descriptions, s->descriptions, sizeof(s->descriptions));
+    memcpy(plates, s->plates, sizeof(s->plates));
+    memcpy(plate_pictures, s->plate_pictures, sizeof(s->plate_pictures));
+    memcpy(plate_says, s->plate_says, sizeof(s->plate_says));
 }
 
 int Cards_RefreshCheck(char *why, size_t why_size)
@@ -2553,17 +2625,17 @@ int Cards_RefreshCheck(char *why, size_t why_size)
     if (visit.shapes.count != build_shapes.count ||
         (visit.shapes.count &&
          memcmp(visit.shapes.hashes, build_shapes.hashes, visit.shapes.count * sizeof(unsigned)) != 0)) {
-        if (why && why_size) snprintf(why, why_size, "more than numbers changed");
+        if (why && why_size) snprintf(why, why_size, "more than numbers, names and texts changed");
         free(visit.shapes.hashes);
         free(visit.plain.entries);
         free(visit.other_replaces_retail);
         return 0;
     }
-    /* A plain replace sets the card's numbers only: a fresh start would take
-     * away the name, the description, the pictures, the plate and the
-     * password another entry gave it, and would stop a piece of Exodia
-     * having its rules. So a card whose plain replaces changed -- in number or
-     * in place -- may not have any of those. */
+    /* A plain replace sets the card's numbers, name and text only: a fresh start
+     * would take away the pictures, the plate and the password another entry
+     * gave it, and would stop a piece of Exodia having its rules. So a card
+     * whose plain replaces changed -- in number or in place -- may not have
+     * any of those. */
     for (number = CARD_ID_FIRST; number <= CARD_COUNT && !failed; number++) {
         if (!plain_number_named(&build_plain, &visit.plain, number)) continue;
         if (plain_sequence_same(&build_plain, &visit.plain, number)) continue;
@@ -2629,10 +2701,17 @@ int Cards_Refresh(char *why, size_t why_size)
     memset(variant_base, 0, sizeof(variant_base));
     memset(variant_permille, 0, sizeof(variant_permille));
     memset(variant_opponents, 0, sizeof(variant_opponents));
+    memset(names, 0, sizeof(names));
+    memset(descriptions, 0, sizeof(descriptions));
+    memset(plates, 0, sizeof(plates));
+    memset(plate_pictures, 0, sizeof(plate_pictures));
+    memset(plate_says, 0, sizeof(plate_says));
 
     context->refresh = 1;
     cards_refreshing = 1;
     refresh_identity_bad = 0;
+    refresh_no_memory = 0;
+    refresh_was = snap;
     context->pass = 0;
     if (!Mods_VisitCardsChecked(add_mod, context, why, why_size)) {
         snapshot_restore(snap);
@@ -2640,6 +2719,7 @@ int Cards_Refresh(char *why, size_t why_size)
         free(snap);
         free(context);
         cards_refreshing = 0;
+        refresh_was = NULL;
         Mods_CardsRelease();
         return 0;
     }
@@ -2650,11 +2730,22 @@ int Cards_Refresh(char *why, size_t why_size)
         free(snap);
         free(context);
         cards_refreshing = 0;
+        refresh_was = NULL;
         Mods_CardsRelease();
         return 0;
     }
     cards_refreshing = 0;
+    refresh_was = NULL;
     free(context);
+
+    if (refresh_no_memory) {
+        snapshot_restore(snap);
+        Stars_SetNoStar(had_no_star);
+        free(snap);
+        Mods_CardsRelease();
+        if (why && why_size) snprintf(why, why_size, "out of memory");
+        return 0;
+    }
 
     if (refresh_identity_bad || gCard_nCount != snap->gCard_nCount) {
         snapshot_restore(snap);
