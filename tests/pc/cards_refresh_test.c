@@ -84,10 +84,22 @@ const unsigned Memories_ModExportCount = 1;
 /* --- what cards.c reaches that these checks never get to ------------------ */
 
 int Campaign_TestStoryFlag(int flag) { (void)flag; return 0; }
+/* A "PNG" here is a few letters; one that begins with an x, or is not there, is none. */
+static int picture(const char *path, char *text, size_t size)
+{
+    FILE *file = fopen(path, "rb");
+    size_t length = file ? fread(text, 1, size - 1, file) : 0;
+    if (file) fclose(file);
+    text[length] = 0;
+    return length && text[0] != 'x';
+}
 int CardArt_Crop(const char *path, int w, int h, int *x, int *y, int *cw, int *ch, int *width, int *height)
 {
-    (void)path; (void)w; (void)h; (void)x; (void)y; (void)cw; (void)ch; (void)width; (void)height;
-    return 0;
+    char text[32];
+    (void)w; (void)h;
+    *x = *y = 0;
+    *cw = *ch = *width = *height = 10;
+    return picture(path, text, sizeof(text));
 }
 int CardArt_FromImage(const char *path, unsigned char *record, char *why, size_t why_size)
 {
@@ -116,13 +128,15 @@ int CardArt_ThumbnailFromImage(const char *path, unsigned char *record, char *wh
 }
 int CardArt_FieldArtFromImage(const char *path, unsigned char *record, char *why, size_t why_size)
 {
-    (void)path; (void)record; (void)why; (void)why_size;
-    return 0;
+    (void)why; (void)why_size;
+    return picture(path, (char *)record, 32);
 }
 int CardArt_TitleFromImage(const char *path, unsigned char *plate, char *why, size_t why_size)
 {
+    char text[32];
     (void)why; (void)why_size;
-    snprintf((char *)plate, CARD_TITLE_BYTES, "PNG %s", strrchr(path, '/') + 1);
+    if (!picture(path, text, sizeof(text))) return 0;
+    snprintf((char *)plate, CARD_TITLE_BYTES, "PNG %s %s", strrchr(path, '/') + 1, text);
     return 1;
 }
 /* A plate is the words it says, so that one drawn from another name shows in the dump. */
@@ -278,6 +292,21 @@ static void t_effects(FILE *file, const char *what, int id, const void *data, si
     fprintf(file, "\n");
 }
 
+/* A card's pictures: the PNGs the cache makes them from, and that it has them as they are now, not as they were. */
+static void t_art(FILE *file, int id)
+{
+    const int handle = art_handles[id];
+    const char *art = NULL, *thumbnail = NULL;
+    fprintf(file, "art[%d]=", id);
+    if (handle) {
+        ArtCache_Paths(handle, &art, &thumbnail);
+        fprintf(file, "%s %s %d %s", art ? strrchr(art, '/') + 1 : "-", thumbnail ? strrchr(thumbnail, '/') + 1 : "-",
+                ArtCache_SeeThrough(handle),
+                ArtCache_Find(art, thumbnail, ArtCache_SeeThrough(handle)) == handle ? "as it is" : "as it was");
+    }
+    fprintf(file, "\n");
+}
+
 static void dump_tables(FILE *file)
 {
     int id, i, use;
@@ -292,9 +321,9 @@ static void dump_tables(FILE *file)
         t_str(file, "notes", id, card_notes[id]);
         t_bytes(file, "plate", id, plates[id], CARD_TITLE_BYTES);
         t_int(file, "plate_picture", id, plate_pictures[id]);
-        t_int(file, "art_handle", id, art_handles[id]);
+        t_art(file, id);
         t_int(file, "art_parts", id, art_parts[id]);
-        t_str(file, "field_art", id, field_art_records[id] ? "set" : NULL);
+        t_str(file, "field_art", id, (const char *)field_art_records[id]);
         t_int(file, "model_id", id, model_ids[id]);
         t_int(file, "effect_id", id, effect_ids[id]);
         t_int(file, "ai_effect_id", id, ai_effect_ids[id]);
@@ -360,12 +389,12 @@ static FILE *open_dump(const char *path)
 /* --- the random cases ---------------------------------------------------- */
 
 #define T_MAX_ENTRIES 8
-#define T_KEYS 7     /* the five numbers, the name and the text */
-#define T_EXTRAS 8
+#define T_KEYS 12    /* the five numbers, the name, the text and the pictures' five */
+#define T_EXTRAS 7
 
-enum { T_OTHER_NONE, T_OTHER_TITLE, T_OTHER_TYPE, T_OTHER_ENTRY, T_OTHER_COUNT, T_OTHER_MANIFEST, T_OTHER_FUSIONS };
+enum { T_OTHER_NONE, T_OTHER_FINISH, T_OTHER_TYPE, T_OTHER_ENTRY, T_OTHER_COUNT, T_OTHER_MANIFEST, T_OTHER_FUSIONS };
 
-/* The keys outside those seven: always the same in the two files, so a
+/* The keys outside those: always the same in the two files, so a
  * refresh has to keep them. */
 enum {
     T_EXTRA_EFFECT,
@@ -374,8 +403,7 @@ enum {
     T_EXTRA_TAGS,
     T_EXTRA_TRAP_THRESHOLD,
     T_EXTRA_FUSION_GROUPS,
-    T_EXTRA_PASSWORD,
-    T_EXTRA_TITLE
+    T_EXTRA_PASSWORD
 };
 
 typedef struct {
@@ -393,6 +421,7 @@ typedef struct {
 typedef struct {
     int entries;
     TEntry entry[T_MAX_ENTRIES];
+    unsigned painted[2];               /* per mod: 1 << n, the pictures painted over between the two files */
     int other, other_entry, other_mod; /* the seed kind 4's change that is no number */
     int seed_kind;         /* 0-2: numbers only, 3: refused as now, 4-5: plain, 6: noid */
     int plain_op;          /* 0 none, 1 add, 2 remove, 3 move (for kinds 4-5) */
@@ -424,6 +453,11 @@ static const char *const t_names[T_NAMES] = {"Ant", "Bee {n} of {id}", "", "Cat"
 static const char *const t_texts[T_TEXTS] = {"A short one.", "", "{f8 0A FF}Red", "{f8 0A FE}Red", "{f8 0A FF}Blue", "Wide ~ and ~~",
                                              "One that runs past twenty letters, and so takes a second line."};
 
+/* The mods' pictures: four files, the last no PNG until it is painted over, one that is not there, one outside the mod. */
+#define T_FILES 4
+#define T_PICTURES 6
+static const char *const t_pictures[T_PICTURES] = {"p0.png", "p1.png", "p2.png", "p3.png", "gone.png", "../p0.png"};
+
 static unsigned long t_rng;
 
 static unsigned t_rnd(unsigned below)
@@ -440,7 +474,9 @@ static int t_value(int key)
     case 3: return 1 + (int)t_rnd(6);             /* an attribute */
     case 4: return 1 + (int)t_rnd(7);             /* a pair of stars, or none */
     case 5: return 1 + (int)t_rnd(T_NAMES);
-    default: return 1 + (int)t_rnd(T_TEXTS);
+    case 6: return 1 + (int)t_rnd(T_TEXTS);
+    case 9: return 1 + (int)t_rnd(2);             /* art_transparent: yes or no */
+    default: return 1 + (int)t_rnd(T_PICTURES);
     }
 }
 
@@ -531,7 +567,7 @@ static void build_case(TCase *c, unsigned seed)
         e->base = 1 + (int)t_rnd(e->kind == 2 ? 16 : 8);
         e->count = e->kind && t_rnd(4) == 0 ? 2 : 1;
         e->count2 = e->count;
-        /* The keys outside those seven, chosen once and written the
+        /* The keys outside those, chosen once and written the
          * same in both files: each bit with one chance in three. */
         e->extra = 0;
         for (k = 0; k < T_EXTRAS; k++) if (t_rnd(3) == 0) e->extra |= 1u << k;
@@ -540,7 +576,8 @@ static void build_case(TCase *c, unsigned seed)
         if (e->kind) e->extra &= ~(1u << T_EXTRA_PASSWORD);
         for (k = 0; k < T_KEYS; k++) e->v1[k] = t_rnd(2) ? t_value(k) : 0;
     }
-    /* F2: in each entry, each of the seven keys is kept, changed, added or
+    for (i = 0; i < 2; i++) c->painted[i] = t_rnd(1u << T_FILES);
+    /* F2: in each entry, each of the keys is kept, changed, added or
      * removed on its own. */
     for (i = 0; i < c->entries; i++) {
         for (k = 0; k < T_KEYS; k++) {
@@ -553,7 +590,7 @@ static void build_case(TCase *c, unsigned seed)
         }
     }
     /* Seed kind distribution: seed % 7
- * 0-2: numbers, names and texts (refresh applies)
+ * 0-2: numbers, names, texts and pictures (refresh applies)
  * 3: refused as before (other change)
  * 4-5: plain (plain replace added/removed/moved)
  * 6: noid (copy without id + plain replace, identity check)
@@ -593,7 +630,7 @@ static void build_case(TCase *c, unsigned seed)
                     if (c->other != T_OTHER_COUNT || c->entry[i].kind)
                         if (c->other != T_OTHER_ENTRY || c->entry[i].kind || c->entry[i].extra) pick = i;
                 if (pick < 0) {
-                    c->other = T_OTHER_TITLE;
+                    c->other = T_OTHER_FINISH;
                     pick = 0;
                 }
                 c->other_entry = pick;
@@ -810,6 +847,9 @@ static void build_case(TCase *c, unsigned seed)
             break;
     }
 
+    /* A Save that is refused leaves a picture painted over as the game has it, which no start has. */
+    if (c->expected_refused) c->painted[0] = c->painted[1] = 0;
+
     /* Requirement 3: a variant whose "copy" names a card its own mod adds, by
      * identity ("refa:k1:1"): the string must name a copy that is in the SAME
      * mod and EARLIER in that mod's list, in both files.  The copy it names
@@ -871,6 +911,11 @@ static size_t key_json(char *out, size_t size, size_t at, const int *keys)
         case 3: at = t_put(out, size, at, ",\"attribute\":\"%s\"", t_attributes[keys[k] - 1]); break;
         case 5: at = t_put(out, size, at, ",\"name\":\"%s\"", t_names[keys[k] - 1]); break;
         case 6: at = t_put(out, size, at, ",\"description\":\"%s\"", t_texts[keys[k] - 1]); break;
+        case 7: at = t_put(out, size, at, ",\"art\":\"%s\"", t_pictures[keys[k] - 1]); break;
+        case 8: at = t_put(out, size, at, ",\"thumbnail\":\"%s\"", t_pictures[keys[k] - 1]); break;
+        case 9: at = t_put(out, size, at, ",\"art_transparent\":%s", keys[k] == 1 ? "true" : "false"); break;
+        case 10: at = t_put(out, size, at, ",\"field_art\":\"%s\"", t_pictures[keys[k] - 1]); break;
+        case 11: at = t_put(out, size, at, ",\"title\":\"%s\"", t_pictures[keys[k] - 1]); break;
         default:
             if (!t_pairs[keys[k] - 1][0] && !t_pairs[keys[k] - 1][1])
                 at = t_put(out, size, at, ",\"stars\":[\"none\",\"none\"]");
@@ -888,7 +933,7 @@ static const char *const t_frames[] = {"Gold", "Green", "Blue"};
 /* The fusion groups it takes by name (Cards_FusionGroupNamed). */
 static const char *const t_fusion_groups[] = {"Elf", "Female"};
 
-/* An entry's keys outside those seven: the same in both files, each
+/* An entry's keys outside those: the same in both files, each
  * value worked out from the entry's index so that it is deterministic. Every
  * value is one cards.c takes, so a refresh has to keep it as it was. */
 static size_t extra_json(char *out, size_t size, size_t at, const TEntry *e, int index)
@@ -909,9 +954,6 @@ static size_t extra_json(char *out, size_t size, size_t at, const TEntry *e, int
         at = t_put(out, size, at, ",\"fusion_groups\":[\"%s\"]", t_fusion_groups[index % 2]);
     if (e->extra & (1u << T_EXTRA_PASSWORD))
         at = t_put(out, size, at, ",\"password\":\"12345678\"");
-    /* A plate of the mod's own, which a name does not take the place of. */
-    if (e->extra & (1u << T_EXTRA_TITLE))
-        at = t_put(out, size, at, ",\"title\":\"plate%d.png\"", index % 3);
     return at;
 }
 
@@ -920,7 +962,6 @@ static size_t entry_json(char *out, size_t size, size_t at, const TCase *c, int 
     const TEntry *e = &c->entry[index];
     const int *keys = second ? e->v2 : e->v1;
     int count = second ? e->count2 : e->count;
-    TEntry keep = *e;
     if (e->kind && e->copy_is_string) {
         at = t_put(out, size, at, "{\"copy\":\"%s\"", e->copy_str);
     } else {
@@ -929,10 +970,7 @@ static size_t entry_json(char *out, size_t size, size_t at, const TCase *c, int 
     if (e->kind && !e->noid) at = t_put(out, size, at, ",\"id\":\"%c%d\"", e->kind == 2 ? 'v' : 'k', index + 1);
     if (e->kind == 2) at = t_put(out, size, at, ",\"variant_permille\":100");
     if (count != 1) at = t_put(out, size, at, ",\"count\":%d", count);
-    if (second && c->other == T_OTHER_TITLE && c->other_entry == index) {
-        at = t_put(out, size, at, ",\"title\":\"another.png\"");
-        keep.extra &= ~(1u << T_EXTRA_TITLE);
-    }
+    if (second && c->other == T_OTHER_FINISH && c->other_entry == index) at = t_put(out, size, at, ",\"finish\":\"glossy\"");
     if (second && c->other == T_OTHER_TYPE && c->other_entry == index) at = t_put(out, size, at, ",\"type\":1");
     /* A few entries carry an "ai_effect" naming the retail card of their base's
      * type: 5 (a Magic card) for base 5, 6 (a Trap card) for base 6.  The same
@@ -940,7 +978,7 @@ static size_t entry_json(char *out, size_t size, size_t at, const TCase *c, int 
     if (!e->kind && !e->extra) { /* plain */ }
     else if (e->base == 5) at = t_put(out, size, at, ",\"ai_effect\":5");
     else if (e->base == 6) at = t_put(out, size, at, ",\"ai_effect\":6");
-    at = extra_json(out, size, at, &keep, index);
+    at = extra_json(out, size, at, e, index);
     at = key_json(out, size, at, keys);
     return t_put(out, size, at, "}");
 }
@@ -981,6 +1019,12 @@ static void write_case(const TCase *c, int second)
         mod_json(json, sizeof(json), c, mod, second);
         snprintf(relative, sizeof(relative), "mods/%s/mod.json", mod ? "refb" : "refa");
         write_text(relative, json);
+        for (int n = 0; n < T_FILES; n++) {
+            const int painted = second && c->painted[mod] >> n & 1;
+            snprintf(relative, sizeof(relative), "mods/%s/p%d.png", mod ? "refb" : "refa", n);
+            snprintf(json, sizeof(json), "%s%d%d", painted ? "new" : n == T_FILES - 1 ? "x" : "old", mod, n);
+            write_text(relative, json);
+        }
     }
     write_text("settings.txt", "mod.refa=1\nmod.refb=1\n");
 }
@@ -1062,19 +1106,27 @@ static long whole_file(const char *path, char *buffer, size_t size)
     return (long)read;
 }
 
-static void copy_mod(const char *next, const char *dir, const char *id)
+/* A file of the mod's as NEXT has it; one that is the same already is left alone, as an editor leaves it. */
+static void copy_file(const char *next, const char *dir, const char *id, const char *name)
 {
-    char from[2048], to[2048], text[8192];
+    char from[2048], to[2048], text[8192], now[8192];
     long length;
     FILE *file;
-    snprintf(from, sizeof(from), "%s/mods/%s/mod.json", next, id);
-    snprintf(to, sizeof(to), "%s/mods/%s/mod.json", dir, id);
+    snprintf(from, sizeof(from), "%s/mods/%s/%s", next, id, name);
+    snprintf(to, sizeof(to), "%s/mods/%s/%s", dir, id, name);
     length = whole_file(from, text, sizeof(text));
     assert(length > 0 && (size_t)length < sizeof(text));
+    if (whole_file(to, now, sizeof(now)) == length && !memcmp(now, text, (size_t)length)) return;
     file = fopen(to, "wb");
     assert(file);
     assert(fwrite(text, 1, (size_t)length, file) == (size_t)length);
     assert(!fclose(file));
+}
+
+static void copy_mod(const char *next, const char *dir, const char *id)
+{
+    copy_file(next, dir, id, "mod.json");
+    for (int n = 0; n < T_FILES; n++) copy_file(next, dir, id, t_pictures[n]);
 }
 
 /* fresh DIR OUT */
@@ -1134,6 +1186,7 @@ static int mode_refresh(const char *dir, const char *next, const char *out, cons
     load_mods(dir);
     Cards_Build();
     Text_SortCards();
+    ArtCache_Start("", 0, NULL); /* as main.c does after the build: what comes now, a Save brings */
     if (save(dir, next, out) && back) save(dir, back, out2);
     return 0;
 }

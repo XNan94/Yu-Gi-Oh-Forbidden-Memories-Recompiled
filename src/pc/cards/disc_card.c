@@ -21,6 +21,15 @@ int DiscCard_Record(int id, unsigned char *record)
     return 1;
 }
 
+int DiscCard_ThumbnailSector(int id, unsigned char *sector)
+{
+    int lba;
+    unsigned size;
+    if (id < 1 || id > CARD_COUNT || !sector) return 0;
+    if (Memories_DiscFileInfo(DISC_CARD_WA_PATH, &lba, &size) != 0 || lba < 0 || size < (unsigned)id * 2048u) return 0;
+    return Memories_DiscReadSectors(lba + id - 1, 1, sector) == 1;
+}
+
 int DiscCard_Sectors(int id, unsigned char *sectors)
 {
     int lba;

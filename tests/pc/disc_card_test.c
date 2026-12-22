@@ -58,13 +58,17 @@ int main(void)
     assert(DiscCard_Sectors(1, whole) && whole[0] == (unsigned char)(722 * 3 ^ 0x80)); /* the file of this run */
     assert(whole[6 * 2048 + 2046] == (unsigned char)((722 + 6) * 3 ^ 0x80) && whole[sizeof(whole) - 1] == 0xA5);
     assert(!DiscCard_Sectors(0, whole) && !DiscCard_Sectors(723, whole) && !DiscCard_Sectors(1, NULL));
+    memset(whole, 0xA5, sizeof(whole));
+    assert(DiscCard_ThumbnailSector(1, whole) && whole[0] == 0x80 && whole[1] == (1 ^ 0x80)); /* the file's first sector */
+    assert(DiscCard_ThumbnailSector(722, whole) && whole[2046] == (unsigned char)((721 * 3) ^ 0x80) && whole[2048] == 0xA5);
+    assert(!DiscCard_ThumbnailSector(0, whole) && !DiscCard_ThumbnailSector(723, whole) && !DiscCard_ThumbnailSector(1, NULL));
     file_size--; /* the last card's record is not whole */
     assert(!DiscCard_Sectors(722, whole) && DiscCard_Sectors(721, whole));
     assert(!DiscCard_Record(722, record) && DiscCard_Record(721, record));
     short_read = 1;
-    assert(!DiscCard_Record(1, record) && !DiscCard_Sectors(1, whole));
+    assert(!DiscCard_Record(1, record) && !DiscCard_Sectors(1, whole) && !DiscCard_ThumbnailSector(1, whole));
     short_read = disc_ok = 0;
-    assert(!DiscCard_Record(1, record) && !DiscCard_Sectors(1, whole));
+    assert(!DiscCard_Record(1, record) && !DiscCard_Sectors(1, whole) && !DiscCard_ThumbnailSector(1, whole));
     puts("disc card: passed");
     return 0;
 }
