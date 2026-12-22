@@ -18,6 +18,9 @@
 /* Whether the Password screen sells packs this run. */
 int PackShop_Available(void);
 
+/* The pack's identity ("mod-id:pack-id") when the shop is open on screen, else NULL. */
+const char *PackShop_OnScreen(void);
+
 /* main_run_password_menu.c, once Password_InitShopScreen has run: the
  * screen's song, and with "packs_only" the list straight away. */
 void PackShop_Enter(void);

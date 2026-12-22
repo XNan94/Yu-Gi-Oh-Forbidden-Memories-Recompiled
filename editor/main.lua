@@ -19,6 +19,7 @@ local app = {
     on_screen_duelist = yfm.cards.on_screen_duelist,
     on_screen_duelist_own = yfm.cards.on_screen_duelist_own,
     on_screen_ui = yfm.cards.on_screen_ui,
+    on_screen_pack = yfm.cards.on_screen_pack,
     edit_now = yfm.cards.edit_now,
     copies = {},     -- the pictures chosen into this mod's folder: {path = , saved = bool}
 }
@@ -201,6 +202,15 @@ function app.start_ui()
     local ui_name = start_ui
     start_ui = nil
     return ui_name
+end
+
+-- The pack the first mod opened starts on: its own id (after the first ":"), then none.
+local start_pack = type(app.on_screen_pack) == "string" and app.on_screen_pack:match("^[^:]+:(.+)$") or nil
+function app.start_pack()
+    if not app.project or app.project ~= first_project then return nil end
+    local pack = start_pack
+    start_pack = nil
+    return pack
 end
 
 -- The editor opened by "Edit this card" opens the card's or the duelist's mod by itself (mods.lua). Last of the

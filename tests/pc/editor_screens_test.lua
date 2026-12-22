@@ -150,6 +150,7 @@ local function start(options)
     cards.on_screen_duelist = options and options.on_screen_duelist or nil
     cards.on_screen_duelist_own = options and options.on_screen_duelist_own or nil
     cards.on_screen_ui = options and options.on_screen_ui or nil
+    cards.on_screen_pack = options and options.on_screen_pack or nil
     cards.edit_now = options and options.edit_now or nil
     cards.game = options and options.game or nil
     project.list = options and options.list or default_list
@@ -6335,6 +6336,21 @@ check("59j. edit_now with on_screen_ui opens Values on Duel screen", function()
            "on_screen_ui lp_player opens Values on Duel screen with Player LP chosen")
     start({edit_now = true, on_screen_ui = "field", mods = {}, manifests = {}})
     assert(has("Editor") and not has("Duel screen"), "no mod that fits: the list shows")
+end)
+
+check("59k. edit_now with on_screen_pack opens Packs on the pack on screen", function()
+    local mods_on = {{id = "pack-mod", name = "Pack Mod", folder = "pack-mod", on = true, changed = 20, cards = true}}
+    local manifests_on = {["pack-mod"] = {
+        id = "pack-mod",
+        name = "Pack Mod",
+        packs = setmetatable({{id = "first", name = "First Pack", price = 100},
+                              {id = "second", name = "Second Pack", price = 250}}, {__list = true}),
+    }}
+    start({edit_now = true, on_screen_pack = "pack-mod:second", mods = mods_on, manifests = manifests_on})
+    assert(has("Second Pack") and has("250") and has("Second Pack is on the screen."),
+           "on_screen_pack opens Packs with the second pack chosen")
+    start({edit_now = true, on_screen_pack = "other-mod:second", mods = mods_on, manifests = manifests_on})
+    assert(has("Editor") and not has("Second Pack"), "unlisted mod: the list shows")
 end)
 
 check("59h. leaving a card opened by Edit this card goes back to the game, past the list of mods", function()
