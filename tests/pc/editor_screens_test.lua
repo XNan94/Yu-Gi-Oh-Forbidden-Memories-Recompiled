@@ -6316,7 +6316,23 @@ check("59g. save reports whether the running game shows the card or another mod 
     press("Save")
     assert(has("Saved, but another mod sets it: 3500 / 500."), "ATK alone is enough")
 
+    -- The name the mod gives it: another mod's in the running game, then its own. One it does not give (a
+    -- translation's, say) is not compared.
     press("1650")
+    type("1660")
+    cards.game = function() return {name = "Curiboh", attack = 1660, defense = 500} end
+    press("Save")
+    assert(has("Saved. The game shows it now."), "a name the mod does not give is not compared")
+    press("Kuriboh")
+    type("My ")
+    press("Save")
+    assert(has("Saved, but the game says Curiboh."), "another name in the game is told")
+    press("My Kuriboh")
+    type("Oh ")
+    cards.game = function() return {name = "Oh My Kuriboh", attack = 1660, defense = 500} end
+    press("Save")
+    assert(has("Saved. The game shows it now."), "the mod's name in the game")
+    press("1660")
     type("1700")
     cards.game = nil
     press("Save")

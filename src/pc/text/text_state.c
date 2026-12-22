@@ -3,9 +3,11 @@
 #include "types.h"
 #include "game/duel_effect_states.h"
 #include "game/duel_effect_text.h"
+#include "pc/guest/low_memory.h"
 #include "pc/guest/state.h"
 #include "pc/guest/state_io.h"
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define TAG "text-streams"
@@ -53,10 +55,7 @@ static int in_the_state(const u8 *at)
 
 void TextState_Streams(MemoriesState *state)
 {
-#ifdef MEMORIES_TRANSLATED
-    (void)state; /* macOS: its states keep native blocks in their own way (translated_state_memory.c); as it was */
-#else
-    static u8 loaded[TEXT_BYTES]; /* what the boxes type on from after a load */
+    static u8 *loaded; /* what the boxes type on from after a load: the game keeps its address in 4 bytes */
     static u8 text[TEXT_BYTES];
     Header header;
     MemoriesStateField fields[2] = {{&header, sizeof(header)}, {text, sizeof(text)}};
@@ -64,11 +63,12 @@ void TextState_Streams(MemoriesState *state)
     size_t size;
     if (Memories_StateLoading(state)) {
         if (!Memories_StateFindChunk(state, TAG, &size) || !Memories_StateChunk(state, TAG, fields, 2)) return;
-        memcpy(loaded, text, sizeof(loaded));
-        memset(loaded + sizeof(loaded) - ENDS, END, ENDS); /* whatever the file holds, a text ends */
+        if (!loaded && !(loaded = Memories_LowAlloc(TEXT_BYTES))) return;
+        memcpy(loaded, text, TEXT_BYTES);
+        memset(loaded + TEXT_BYTES - ENDS, END, ENDS); /* whatever the file holds, a text ends */
         for (i = 0; i < header.count && i < STREAMS; i++) {
             const int channel = header.streams[i].channel, slot = header.streams[i].slot;
-            if (channel >= DUEL_EFFECT_CHANNEL_COUNT || slot >= SLOTS || header.streams[i].at >= sizeof(loaded)) continue;
+            if (channel >= DUEL_EFFECT_CHANNEL_COUNT || slot >= SLOTS || header.streams[i].at >= TEXT_BYTES) continue;
             gText_aChannels[channel].streams[slot] = loaded + header.streams[i].at;
         }
         return;
@@ -91,5 +91,4 @@ void TextState_Streams(MemoriesState *state)
         }
     }
     if (header.count) Memories_StateChunk(state, TAG, fields, 2);
-#endif
 }

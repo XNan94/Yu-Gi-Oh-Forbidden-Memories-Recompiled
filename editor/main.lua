@@ -120,12 +120,18 @@ function app.save()
             -- The honest result: when the card on the Cards screen has other numbers in the
             -- running game than in this mod, another mod sets it there, and the player is told.
             -- Only for a monster, and only when both numbers are known on both sides.
+            -- A name the mod gives a disc card likewise: another mod's, or one with a letter the game has not.
             pcall(function()
                 if not yfm.cards.game or not screens.cards.shown_card then return end
                 local shown, mine = screens.cards.shown_card()
                 if not shown or not mine then return end
                 local game = yfm.cards.game(shown)
                 if not game then return end
+                local given = type(shown) == "number" and mine.name ~= app.project:disc(shown).name and mine.name or ""
+                if game.name and given ~= "" and not given:find("{", 1, true) and game.name ~= given then
+                    app.message = "Saved, but the game says " .. game.name .. "."
+                    return
+                end
                 if not app.project:is_monster(mine) then return end -- a spell or a trap has no ATK or DEF shown
                 if not game.attack or not game.defense then return end
                 -- The game keeps both in tens: a file's 1905 is its 1900, and no other mod's.

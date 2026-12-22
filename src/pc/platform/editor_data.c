@@ -69,13 +69,14 @@ static void set_integer(lua_State *L, const char *name, int value)
     lua_setfield(L, -2, name);
 }
 
-/* yfm.cards.game(card): the card's numbers as the running game holds them, read
+/* yfm.cards.game(card): the card's name and numbers as the running game holds them, read
  * from its own tables (card_storage.c), where a mod's changes live. `card` is a
  * disc card id (1..722) or a card identity (cards.h Cards_FindIdentity); nil when
  * there is no such card. The editor's own facts (yfm.cards.disc) come from the
  * mod being edited, not the mods this run has on. */
 static int cards_game(lua_State *L)
 {
+    char name[256];
     int id;
     unsigned v;
     if (lua_type(L, 1) == LUA_TSTRING) {
@@ -88,7 +89,11 @@ static int cards_game(lua_State *L)
     /* No such card: outside what this run has (Cards_Valid, cards.h). */
     if (!Cards_Valid(id)) return 0;
     v = (unsigned)gDuel_adwCardStats[id - 1];
-    lua_createtable(L, 0, 3);
+    lua_createtable(L, 0, 4);
+    if (Cards_NameUtf8(id, name, sizeof(name))) {
+        lua_pushstring(L, name);
+        lua_setfield(L, -2, "name");
+    }
     set_integer(L, "attack", (int)((v & 0x1FF) * 10));
     set_integer(L, "defense", (int)(((v >> 9) & 0x1FF) * 10));
     set_integer(L, "level", gDuel_abCardLevelAttr[id] & 0xF);

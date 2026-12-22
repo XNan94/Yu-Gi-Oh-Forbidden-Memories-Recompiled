@@ -20,3 +20,14 @@ int DiscCard_Record(int id, unsigned char *record)
     memcpy(record, block, CARD_ART_RECORD);
     return 1;
 }
+
+int DiscCard_Sectors(int id, unsigned char *sectors)
+{
+    int lba;
+    unsigned size;
+    if (id < 1 || id > CARD_COUNT || !sectors) return 0;
+    if (Memories_DiscFileInfo(DISC_CARD_WA_PATH, &lba, &size) != 0 || lba < 0 ||
+        size < (unsigned)(RECORD_SECTOR(id) + DISC_CARD_SECTORS) * 2048u)
+        return 0;
+    return Memories_DiscReadSectors(lba + RECORD_SECTOR(id), DISC_CARD_SECTORS, sectors) == DISC_CARD_SECTORS;
+}

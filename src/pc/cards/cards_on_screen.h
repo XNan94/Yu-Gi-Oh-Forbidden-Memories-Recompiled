@@ -25,6 +25,12 @@ void Cards_SetClicked(int card);
  * defense of every card the tables have. Nothing is sorted again: a row keeps its place. */
 void Cards_OnScreenHold(void);
 void Cards_OnScreenRefresh(void);
+/* The rest of what a screen already drawn shows of its cards, their names, texts and pictures, which only the game can
+ * draw again: Cards_OnScreenRefresh asks for it, and this does it in the game's own frames, the way the screen first
+ * did. The big card's record is read from the disc again, which puts its plate and pictures back as they are now; the
+ * card viewer's and the Library's text boxes, Build Deck's rows and the duel's panel are set
+ * again, all their letters at once. Does nothing when nothing asked. Called once a frame, from Main_Loop. */
+void Cards_OnScreenPoll(void);
 /* Whether the duel is the screen up, rather than the Library, Build Deck or a menu: then a card of the hand or of the
  * field whose base numbers are the printed ones takes the new printed numbers and keeps its bonuses, and one an effect
  * gave other base numbers stays as it is; outside a duel there are no such cards and Cards_OnScreenRefresh writes none. */
