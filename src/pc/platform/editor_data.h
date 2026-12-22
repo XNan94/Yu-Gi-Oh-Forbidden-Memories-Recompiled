@@ -35,6 +35,8 @@
  *
  *   yfm.project.play(folder)        turns the mod on and restarts the game with it. Does not return when it does; nil and
  *                                   why when it cannot
+ *   yfm.project.apply(folder)       after a Save: shows the mod's changed card numbers in the running game, on
+ *                                   the screen that is open too (cards_on_screen.h); true, or nil and why
  *
  * A folder is one name under the player's mods folder: letters, digits, "-"
  * and "_". Nothing outside it is ever read or written. */

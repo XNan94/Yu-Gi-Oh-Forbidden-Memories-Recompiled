@@ -13,4 +13,17 @@ int Cards_OnScreenAt(int x, int y);
 /* The card that was clicked, which Cards_OnScreen answers until it is set to 0 again: a click on a card of the hand is
  * seldom on the one under the game's cursor. Set around the editor's opening only (sdl.c card_click). */
 void Cards_SetClicked(int card);
+/* The numbers a screen already drawn keeps of its cards, for a Save that changes the tables under it: call Hold
+ * before Cards_Refresh, which rewrites them, and Refresh after it. In a duel, a card of the hand or of the field whose
+ * base numbers are the printed ones is given the card's new printed attack and defense and keeps the bonuses the duel
+ * gave it (its stat, defense and terrain modifiers); a card an effect gave other base numbers stays as it is. The big
+ * card (gCardPreview_Resources) is given its card's new printed attack, defense, level and attribute icon where it
+ * showed the printed ones; a copy a duel boosted is left as the duel has it. Build Deck's rows take the new attack and
+ * defense of every card the tables have. Nothing is sorted again: a row keeps its place. */
+void Cards_OnScreenHold(void);
+void Cards_OnScreenRefresh(void);
+/* Whether the duel is the screen up, rather than the Library, Build Deck or a menu: then a card of the hand or of the
+ * field whose base numbers are the printed ones takes the new printed numbers and keeps its bonuses, and one an effect
+ * gave other base numbers stays as it is; outside a duel there are no such cards and Cards_OnScreenRefresh writes none. */
+int Cards_InDuel(void);
 #endif

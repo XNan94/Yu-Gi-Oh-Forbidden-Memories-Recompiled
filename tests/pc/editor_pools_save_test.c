@@ -184,6 +184,14 @@ const char *Duelists_Name(int duelist)
 int Mods_Count(void) { return 0; }
 const char *Mods_Id(int mod) { (void)mod; return ""; }
 int Mods_Enabled(int mod) { (void)mod; return 0; }
+int Mods_Active(int index) { (void)index; return 0; }
+int Mods_RereadCards(int index, char *why, size_t size) { (void)index; snprintf(why, size, "test"); return 0; }
+void Mods_RereadUndo(int index) { (void)index; }
+int Cards_RefreshCheck(char *why, size_t size) { snprintf(why, size, "test"); return 0; }
+int Cards_Refresh(char *why, size_t size) { snprintf(why, size, "test"); return 0; }
+/* The screens already drawn: nothing is drawn in a test. */
+void Cards_OnScreenHold(void) {}
+void Cards_OnScreenRefresh(void) {}
 int Mods_Validate(const int *enabled, char *why, size_t size) { (void)enabled, (void)why, (void)size; return 1; }
 int Mods_ReplayHeld(void) { return 0; }
 const char *Mods_ReplayLockMessage(void) { return ""; }

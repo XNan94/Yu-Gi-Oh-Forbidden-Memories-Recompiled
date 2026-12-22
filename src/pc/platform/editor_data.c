@@ -1618,6 +1618,75 @@ static int project_play(lua_State *L)
     return 2;
 }
 
+/* yfm.project.apply(folder), after a Save: the running game takes the mod's changed card numbers (Cards_Refresh),
+ * or nothing changes and the reason comes back: the mod off or unknown, a replay, or a change that needs a start.
+ * Recorder_HostAction only runs once Cards_RefreshCheck says the apply will go ahead, so a refused apply does not
+ * end a recording. The screens already drawn keep copies of the numbers they read when they were drawn, and are
+ * given the new ones around the change (cards_on_screen.h): held before it, refreshed after it. */
+static int project_apply(lua_State *L)
+{
+    const char *folder = luaL_checkstring(L, 1);
+    char id[200];
+    char path[PATH_SIZE], why[300];
+    JsonDocument *document;
+    int i, count, found = -1;
+    if (!manifest_path(L, path, folder)) return 2;
+    document = Json_ParseFile(path, why, sizeof(why));
+    if (!document) {
+        lua_pushnil(L);
+        lua_pushstring(L, why);
+        return 2;
+    }
+    snprintf(id, sizeof(id), "%s", Json_String(Json_Member(Json_Root(document), "id"), folder));
+    Json_Free(document);
+
+    count = Mods_Count();
+    for (i = 0; i < count; i++) {
+        if (strcmp(Mods_Id(i), id) == 0) {
+            found = i;
+            break;
+        }
+    }
+    if (found < 0) {
+        lua_pushnil(L);
+        lua_pushstring(L, "the game has not read this mod yet");
+        return 2;
+    }
+    if (!Mods_Active(found)) {
+        lua_pushnil(L);
+        lua_pushstring(L, "the mod is off");
+        return 2;
+    }
+    if (Mods_ReplayHeld()) {
+        lua_pushnil(L);
+        lua_pushstring(L, Mods_ReplayLockMessage());
+        return 2;
+    }
+    if (!Mods_RereadCards(found, why, sizeof(why))) {
+        lua_pushnil(L);
+        lua_pushstring(L, why);
+        return 2;
+    }
+    if (!Cards_RefreshCheck(why, sizeof(why))) {
+        Mods_RereadUndo(found);
+        lua_pushnil(L);
+        lua_pushstring(L, why);
+        return 2;
+    }
+    Recorder_HostAction("Applying an edited mod");
+    /* What the screens already drawn show of their cards, before the tables change and after. */
+    Cards_OnScreenHold();
+    if (!Cards_Refresh(why, sizeof(why))) {
+        Mods_RereadUndo(found);
+        lua_pushnil(L);
+        lua_pushstring(L, why);
+        return 2;
+    }
+    Cards_OnScreenRefresh();
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 static int install_pools(lua_State *L)
 {
     static const luaL_Reg pools[] = {{"disc", pools_disc}, {NULL, NULL}};
@@ -1640,7 +1709,7 @@ int EditorData_Install(lua_State *L)
     static const luaL_Reg cards[] = {{"disc", cards_disc}, {"fusions", fusions_disc}, {"equips", equips_disc},
                                     {"rituals", rituals_disc}, {"map", map_disc}, {NULL, NULL}};
     static const luaL_Reg project[] = {
-        {"id_used", project_id_used}, {"list", project_list}, {"play", project_play}, {"read", project_read}, {"save", project_save}, {NULL, NULL}
+        {"apply", project_apply}, {"id_used", project_id_used}, {"list", project_list}, {"play", project_play}, {"read", project_read}, {"save", project_save}, {NULL, NULL}
     };
     lua_getglobal(L, "yfm");
     luaL_newlib(L, cards);

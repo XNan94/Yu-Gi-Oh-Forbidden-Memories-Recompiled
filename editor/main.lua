@@ -109,7 +109,18 @@ function app.save()
         app.message = "Saved, but " .. incomplete .. " before it can be saved."
         return false
     end
-    app.message = saved and "Saved." or tostring(why)
+    if saved and yfm.project.apply then
+        local apply_ok, applied, apply_why = pcall(yfm.project.apply, app.project.folder)
+        if not apply_ok then
+            app.message = "Saved."
+        elseif applied then
+            app.message = "Saved. The game shows it now."
+        else
+            app.message = "Saved for the next start: " .. tostring(apply_why) .. "."
+        end
+    else
+        app.message = saved and "Saved." or tostring(why)
+    end
     return saved
 end
 
