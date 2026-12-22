@@ -10,6 +10,7 @@
  * The script (tests/pc/editor_pools_save_test.lua) writes the mod.json of the mod "pools-mod" and
  * reads it back, with mod_write(text) and mod_read() -- the only two functions this harness adds to
  * the editor's Lua. */
+#include "pc/platform/ui_config.h"
 #include "pc/compat/fs.h" /* mkdir takes a mode on POSIX and not on Windows */
 #include "pc/cards/disc_equips.h"
 #include "pc/cards/disc_fusions.h"
@@ -208,6 +209,8 @@ int Cards_Refresh(char *why, size_t size) { snprintf(why, size, "test"); return 
 /* The screens already drawn: nothing is drawn in a test. */
 void Cards_OnScreenHold(void) {}
 void Tables_RefreshPools(void) {}
+const char *const UiConfig_ElementNames[UI_ELEMENTS] = {"lp_opponent", "lp_player", "field"};
+void DuelUi_Refresh(void) {}
 int Cards_NameUtf8(int id, char *out, size_t size) { snprintf(out, size, "Card %d", id); return 1; }
 void Cards_OnScreenRefresh(void) {}
 int Mods_Validate(const int *enabled, char *why, size_t size) { (void)enabled, (void)why, (void)size; return 1; }

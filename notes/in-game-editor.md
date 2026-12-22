@@ -153,7 +153,7 @@ each opens what the other saved.
   base** (the button's name there) deletes that rule. In the game a copy also counts as its base when it is a tribute,
   but a rule that names the copy takes only the copy.
 - **Save** writes the mod. When the mod is on and only cards' numbers (ATK, DEF, level, attribute, guardian stars), names,
-  texts and pictures, and the opponents' decks and drops changed, the running game takes them at once, on the screen that is up too, and the bar says so. Any other
+  texts and pictures, the opponents' decks and drops, and the duel's screen (`"ui"`) changed, the running game takes them at once, on the screen that is up too, and the bar says so. Any other
   change waits for the next start, and the bar says why. When another mod sets the same card, the bar gives the ATK and
   DEF the game shows, or the name it calls the card by (which is also another one when the game has no letter of it).
   **Play it** saves, turns the mod on and restarts the game with it.
@@ -165,7 +165,7 @@ each opens what the other saved.
     one painted over in the same file is a new one at the next Save, and one that is as it was is not read again. The
     art cache has room for 1024 new ones in a run; past that a Save waits for the next start.
   - A deck counts from the next duel, one already dealt stays; drops count from the next reward, of the duel being played
-    too. `Mods_RereadCards` lets `"drops"` and `"decks"` differ and keeps the new manifest for them (`Mods_PoolsManifest`;
+    too. `Mods_RereadCards` lets `"drops"` and `"decks"` differ and keeps the new manifest for them (`Mods_LiveManifest`;
     the start's stays, as its strings are held in many places), and `Tables_RefreshPools` reads the pools again in a
     start's order, the mods' folders and the player's included. `tests/pc/tables_test.c` compares them with a fresh read.
   - `Cards_RefreshCheck` refuses whatever that cannot follow. An entry with only a disc card's number under "replace",
@@ -541,6 +541,8 @@ game's picture, once it is still and until it closes: the Library's grows and tu
 The hand's count while it is up and waits for the player, and the editor opens on the one clicked, not on the one under
 the game's cursor (`Cards_SetClicked`). The field's count, of both sides, while it is seen from above and its cursor is
 free; a face-down card of the other side does not, as the player cannot know it.
+When no card is at that place, `DuelUi_ElementAt` (`src/pc/cards/duel_ui.c`) checks the duel's LP panel halves and FIELD
+box, opening the editor on **Values** ("Duel screen") at that element (`EditorData_SetClickedUi`).
 
 ## How it is built
 

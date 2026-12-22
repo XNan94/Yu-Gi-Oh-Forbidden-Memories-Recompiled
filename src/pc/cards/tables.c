@@ -2684,8 +2684,8 @@ void Tables_RefreshPools(void)
         const int mod = Mods_Loaded(i);
         if (!Mods_Active(mod)) continue;
         pool_directory = Mods_Directory(mod);
-        read_pools(Mods_Id(mod), Json_Member(Mods_PoolsManifest(mod), "drops"), 0);
-        read_pools(Mods_Id(mod), Json_Member(Mods_PoolsManifest(mod), "decks"), 1);
+        read_pools(Mods_Id(mod), Json_Member(Mods_LiveManifest(mod), "drops"), 0);
+        read_pools(Mods_Id(mod), Json_Member(Mods_LiveManifest(mod), "decks"), 1);
         read_pool_folder(Mods_Id(mod), Mods_Directory(mod), 0);
         read_pool_folder(Mods_Id(mod), Mods_Directory(mod), 1);
         pool_directory = NULL;

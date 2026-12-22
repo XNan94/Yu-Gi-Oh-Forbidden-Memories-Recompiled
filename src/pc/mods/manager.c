@@ -456,7 +456,7 @@ unsigned Mods_Signature(void)
         hash = hash_text(hash, Mods_Id(i));
         /* As the file is since an editor's Save, which is how the next start reads it: a state made after the Save
          * loads there. The two are the same but for "drops" and "decks" (Mods_RereadCards). */
-        hash = hash_json(hash, Mods_PoolsManifest(i));
+        hash = hash_json(hash, Mods_LiveManifest(i));
         /* Only a mod with these lists: the signature of one without stays what it was,
          * and with it the save states made under it. */
         if (Mods_FusionsHash(i)) hash = (hash ^ Mods_FusionsHash(i)) * 16777619u;

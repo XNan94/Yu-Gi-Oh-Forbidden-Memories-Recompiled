@@ -115,7 +115,7 @@ const JsonValue *Mods_Manifest(int mod)
 {
     return mod >= 0 && mod < pool_mods ? Json_Root(pool_documents[mod]) : NULL;
 }
-const JsonValue *Mods_PoolsManifest(int index)
+const JsonValue *Mods_LiveManifest(int index)
 {
     return index >= 0 && index < pool_mods ? Json_Root(pool_documents[index]) : NULL;
 }

@@ -104,7 +104,7 @@ int Mods_Loaded(int index) { return index; }
 int Mods_Active(int mod) { (void)mod; return 0; }
 const char *Mods_Id(int mod) { (void)mod; return ""; }
 const JsonValue *Mods_Manifest(int mod) { (void)mod; return NULL; }
-const JsonValue *Mods_PoolsManifest(int mod) { (void)mod; return NULL; }
+const JsonValue *Mods_LiveManifest(int mod) { (void)mod; return NULL; }
 
 /* --- the pool ------------------------------------------------------------ */
 

@@ -40,6 +40,7 @@ int Mods_Active(int mod) { (void)mod; return 0; }
 const char *Mods_Id(int mod) { (void)mod; return "test"; }
 const char *Mods_Directory(int mod) { (void)mod; return "/mods/test"; }
 const JsonValue *Mods_Manifest(int mod) { (void)mod; return NULL; }
+const JsonValue *Mods_LiveManifest(int mod) { (void)mod; return NULL; }
 
 static JsonDocument *documents[8];
 static int document_count;

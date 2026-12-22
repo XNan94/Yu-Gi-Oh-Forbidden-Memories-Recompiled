@@ -59,6 +59,8 @@ void PresentPass_TextureSize(int w, int h) { (void)w; (void)h; }
 UNUSED_GAME_FUNCTION(Cards_OnScreenAt)
 UNUSED_GAME_FUNCTION(Cards_SetClicked)
 UNUSED_GAME_FUNCTION(EditorData_SetEditNow)
+UNUSED_GAME_FUNCTION(EditorData_SetClickedUi)
+UNUSED_GAME_FUNCTION(DuelUi_ElementAt)
 UNUSED_GAME_FUNCTION(Recorder_PlayingReplay)
 UNUSED_GAME_FUNCTION(ModsWindow_Event)
 UNUSED_GAME_FUNCTION(ModsWindow_Redraws)
