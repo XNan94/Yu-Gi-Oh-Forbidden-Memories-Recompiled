@@ -23,6 +23,12 @@ return function(app)
         if key == "tags" and type(value) == "string" then value = app.project.read_tags(value) end
         return app.project:set_added(row, key, value)
     end
+    -- What a member of the mod names an added card by ("mod-id:key:1"), as Project:own_text gives it: nil for a disc card
+    -- and for added cards the game does not make (a locked one has no id).
+    local function own_text_of(item)
+        if not is_added(item) or not app.project or not app.project.added_rules then return nil end
+        return app.project.added_rules.text(item, app.project:mod_id())
+    end
     -- The modder's notes: the disc card's, or the added one's entry's when it gave none.
     local function notes_of(row)
         if not is_added(row) then return app.project:notes(row) end
@@ -83,15 +89,49 @@ return function(app)
         -- The first mod opened starts on the card the game showed, and the bar says which it is.
         -- A card a mod added is not on the disc: yfm.cards.disc has nothing for it, and the
         -- rows are then left at the first card.
-        local card = app.start_card()
-        local disc = card and card >= 1 and card <= yfm.cards.count and yfm.cards.disc(card)
-        if disc then
+        -- yfm.cards.on_screen_own ("mod-id:key:1") names the added card the game showed: if this
+        -- mod is its owner, start on that added card's row, and the bar says its name.
+        local on_own = false
+        if app.on_screen_own then
+            -- An entry with a "count" makes several cards, ":1", ":2"...: one row of the list for them all.
+            local function entry_of(text) return text and text:gsub(":%d+$", "") or nil end
             for i, id in ipairs(rows) do
-                if id == card then row = i end
+                if is_added(id) and entry_of(own_text_of(id)) == entry_of(app.on_screen_own) then
+                    row = i
+                    w:scroll_to("cards", row)
+                    app.message = name_of(id) .. " is on the screen."
+                    on_own = true
+                    break
+                end
             end
-            w:scroll_to("cards", row)
-            app.message = disc.name .. " is on the screen: open or name a mod to change it."
         end
+        if not on_own then
+            local card = app.start_card()
+            local disc = card and card >= 1 and card <= yfm.cards.count and yfm.cards.disc(card)
+            if disc then
+                for i, id in ipairs(rows) do
+                    if id == card then row = i end
+                end
+                w:scroll_to("cards", row)
+                -- Opened by "Edit this card", the mod was opened for that card: the bar only says which it is.
+                if app.edit_now then
+                    app.message = disc.name .. " is on the screen."
+                else
+                    app.message = disc.name .. " is on the screen: open or name a mod to change it."
+                end
+            end
+        end
+        -- The card the game showed starts the first mod opened, once: after it the rows are the player's.
+        app.start_card()
+        app.on_screen_own = nil
+    end
+
+    -- The card currently shown in the Cards screen, as app.save compares it with the running game: its disc number
+    -- (1..722) or its identity text ("mod-id:key:1"), and the card as this mod has it (its ATK, DEF and level).
+    function screen.shown_card()
+        if row < 1 or row > #rows then return nil end
+        local shown = rows[row]
+        return is_added(shown) and own_text_of(shown) or shown, card_of(shown)
     end
 
     function screen.back()

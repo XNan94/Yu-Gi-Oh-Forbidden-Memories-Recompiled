@@ -15,6 +15,8 @@ local app = {
     -- The card the game shows behind the editor, read once as it opens (cards_on_screen.h): the first
     -- mod opened starts on it, and is the last to.
     on_screen = yfm.cards.on_screen,
+    on_screen_own = yfm.cards.on_screen_own,
+    edit_now = yfm.cards.edit_now,
     copies = {},     -- the pictures chosen into this mod's folder: {path = , saved = bool}
 }
 app.Project.Added = ui.include("added_cards.lua") -- the rules of the cards a mod adds (project.lua cannot include it)
@@ -115,6 +117,22 @@ function app.save()
             app.message = "Saved."
         elseif applied then
             app.message = "Saved. The game shows it now."
+            -- The honest result: when the card on the Cards screen has other numbers in the
+            -- running game than in this mod, another mod sets it there, and the player is told.
+            -- Only for a monster, and only when both numbers are known on both sides.
+            pcall(function()
+                if not yfm.cards.game or not screens.cards.shown_card then return end
+                local shown, mine = screens.cards.shown_card()
+                if not shown or not mine then return end
+                local game = yfm.cards.game(shown)
+                if not game then return end
+                if not app.project:is_monster(mine) then return end -- a spell or a trap has no ATK or DEF shown
+                if not game.attack or not game.defense then return end
+                -- The game keeps both in tens: a file's 1905 is its 1900, and no other mod's.
+                if mine.attack // 10 == game.attack // 10 and mine.defense // 10 == game.defense // 10 then return end
+                -- Short, both: the bar cuts what is longer than its room beside the buttons.
+                app.message = "Saved, but another mod sets it: " .. game.attack .. " / " .. game.defense .. "."
+            end)
         else
             app.message = "Saved for the next start: " .. tostring(apply_why) .. "."
         end
@@ -137,7 +155,9 @@ local function leave(discard)
         settle_copies()
         ui.folder() -- a file chooser still open has no mod to put its picture in (editor_window.c)
         app.project = nil
-        app.show("mods")
+        app.show("mods") -- also before closing: the panel may draw once more, with no mod open
+        -- "Edit this card" skipped the list of mods, so leaving goes back to the game past it too.
+        if app.direct then ui.close() end
     else
         ui.close()
     end
@@ -150,6 +170,10 @@ function app.start_card()
     start_card = nil
     return card
 end
+
+-- The editor opened by "Edit this card" opens the card's own mod by itself (mods.lua). Last of the opening: open() shows
+-- the Cards screen at once, which says which card is on the screen, and calls app.start_card.
+if app.edit_now then screens.mods.open_on_screen() end
 
 local function bar(width)
     local w, u = app.w, ui.unit
@@ -179,7 +203,7 @@ local function bar(width)
         local said = app.message ~= "" and app.message or "This mod has changes that are not saved."
         w:label(2 * gap, gap, right - 2 * gap, said, app.colors.text)
     else
-        put("leave", app.project and "Back" or "Close")
+        put("leave", app.project and not app.direct and "Back" or "Close")
         if app.project then
             local unsaved = app.project:unsaved()
             put("play", "Play it", {disabled = app.project.is_new and not unsaved})

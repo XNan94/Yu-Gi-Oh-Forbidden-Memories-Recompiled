@@ -44,9 +44,15 @@ static int players_side(int side)
     return gDuel_bOpponentID >= 0 ? side == 0 : side == gDuel_bActiveSide;
 }
 
-/* A gDuel_aCardRecords entry as the player sees it: its id, or 0 for an index no record
- * has (an empty hand slot's table entry may be anything), an empty slot, or a face-down
- * card of the other side, which the player cannot know. */
+/* A card id as this run knows it (1 to gCard_nCount), or 0. */
+static int own_card(int id)
+{
+    return id >= CARD_ID_FIRST && id <= gCard_nCount ? id : 0;
+}
+
+/* A card record's card id as this run knows it: occupied and, face-down, only of the
+ * player's own side; 0 when the player cannot know it. The caller maps it through
+ * disc_card where it needs the disc's base instead (Cards_OnScreen does). */
 static int record_card(int index)
 {
     DuelCardRecord *record;
@@ -57,23 +63,23 @@ static int record_card(int index)
     if (!(flags & DUEL_CARD_FLAG_OCCUPIED)) return 0;
     if ((flags & DUEL_CARD_FLAG_FACE_DOWN) && !players_side(index / DUEL_CARD_SIDE_RECORD_COUNT))
         return 0;
-    return disc_card(record->card_id);
+    return own_card(record->card_id);
 }
 
 static int library_card(void)
 {
     LibraryState *state = &gLibrary_State;
     int id;
-    if ((state->motion.state & 0xF) == 2) return disc_card((u16)state->motion.selected_card_id);
+    if ((state->motion.state & 0xF) == 2) return own_card((u16)state->motion.selected_card_id);
     id = Library_GetGridCursorCardId(state);
     if (!(Library_GetCardFlags(state, id) & LIBRARY_CARD_FLAG_KNOWN)) return 0;
-    return disc_card(id);
+    return own_card(id);
 }
 
 static int build_deck_card(void)
 {
     if (!gBuildDeck_pState) return 0;
-    return disc_card(BuildDeck_GetActiveCardID(&gBuildDeck_pState->lists[gBuildDeck_pState->pane_index]));
+    return own_card(BuildDeck_GetActiveCardID(&gBuildDeck_pState->lists[gBuildDeck_pState->pane_index]));
 }
 
 /* The side of the duel a selection record is in, from the record itself: the cursor may
@@ -108,13 +114,14 @@ static int duel_card(void)
 static int clicked;
 void Cards_SetClicked(int card) { clicked = card; }
 
-int Cards_OnScreen(void)
+/* The card on screen by its own id: a mod's card above CARD_COUNT, a disc card up to it, 0 for none. */
+int Cards_OnScreenId(void)
 {
     int mode, effect = gDuel_bEffectState & DUEL_EFFECT_STATE_INDEX_MASK;
     if (clicked) return clicked;
     /* The byte holds the effect's id in its low bits and flags above them (0x80 while
      * it is up), so the id is what is compared. */
-    if (effect == DUEL_EFFECT_STATE_CARD_VIEWER) return disc_card((u16)gDuel_wViewerCardID);
+    if (effect == DUEL_EFFECT_STATE_CARD_VIEWER) return own_card((u16)gDuel_wViewerCardID);
     mode = gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK;
     if (mode == MAIN_MODE_LIBRARY) return library_card();
     if (mode == MAIN_MODE_BUILD_DECK) return build_deck_card();
@@ -123,6 +130,11 @@ int Cards_OnScreen(void)
         if (effect == 0) return duel_card();
     }
     return 0;
+}
+
+int Cards_OnScreen(void)
+{
+    return disc_card(Cards_OnScreenId());
 }
 
 /* --- the numbers a screen keeps of its cards --------------------------- */
@@ -356,5 +368,5 @@ int Cards_OnScreenAt(int x, int y)
     }
     x -= card->xy.s.x;
     y -= card->xy.s.y;
-    return x >= 0 && x < BIG_CARD_W && y >= 0 && y < BIG_CARD_H ? Cards_OnScreen() : 0;
+    return x >= 0 && x < BIG_CARD_W && y >= 0 && y < BIG_CARD_H ? Cards_OnScreenId() : 0;
 }

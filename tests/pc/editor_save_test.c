@@ -85,6 +85,18 @@ int Cards_OnScreen(void) { return 0; }
 int Cards_BaseId(int id) { return id; }
 int Cards_EffectId(int id) { return id; }
 
+/* Stand-ins for cards_on_screen.c Cards_OnScreenId and cards.h Cards_Identity / Cards_FindIdentity. */
+int Cards_OnScreenId(void) { return 0; }
+int Cards_Valid(int id) { return id >= 1 && id <= CARDS; }
+const char *Cards_Identity(int id) { (void)id; return NULL; }
+int Cards_FindIdentity(const char *identity) { (void)identity; return 0; }
+
+/* The running game's tables for yfm.cards.game (cards.h): attack/defense packed in gDuel_adwCardStats
+ * (attack = (v & 0x1FF) * 10, defense = ((v >> 9) & 0x1FF) * 10), level/attribute in gDuel_abCardLevelAttr
+ * (level = low nibble). */
+int gDuel_adwCardStats[CARDS] = {0};
+unsigned char gDuel_abCardLevelAttr[CARDS + 1] = {0};
+
 /* The disc, as far as disc_fusions.c, disc_equips.c and disc_rituals.c ask for it (linked in for
  * editor_data.c's yfm.cards.fusions, equips and rituals). The fusion table has one group; the equip
  * table one record, Dark Hole (EQUIP_CARD) fitting monster 1; and the ritual table, one sector of

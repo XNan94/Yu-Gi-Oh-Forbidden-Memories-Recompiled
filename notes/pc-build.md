@@ -417,7 +417,10 @@ two styles, **View > Touch controls > Style** (`touch_style`,
   triangle pointing down) its File menu, Save state, Load state and the
   state slot (`Menu_OpenAt`); **SPEED** (two triangles and the speed, x1 to
   x4) steps Game speed through 100% to 400% a tap, back to 100% after 400%
-  or from any other speed, and saves it as the menu does.
+  or from any other speed, and saves it as the menu does. A fourth,
+  **EDIT** (`TouchPad_TakeCard`), opens the editor on the card on the
+  screen while Game > Edit a card by clicking it is on; the Game style has
+  it right of MENU ([in-game editor](in-game-editor.md)).
 
 Either style is laid over the picture at **View > Touch controls >
 Opacity** (`touch_opacity`, `MEMORIES_TOUCH_OPACITY`): 0, the default, is
@@ -1730,7 +1733,7 @@ move, Enter activates, Esc closes (with no menu open it is Exit game, asking fir
 | Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`), Reverb (`audio_reverb`, see [Reverb](#reverb)), Campaign music in Free Duel (`campaign_duel_music`: a duel from the Free Duel grid plays the opponent's campaign song, [notes/bgm-frontend-commands.md](bgm-frontend-commands.md#the-campaigns-duel-song-by-opponent)) |
 | Video | Window scale and Menu size submenus, window mode, scaling/aspect/filter/VSync choices |
 | View | Fusion helper (`fusion_helper`, [notes/fusion-helper.md](fusion-helper.md)), Card passwords, Library: show every card, Free Duel progress (see [View > Free Duel progress](#view--free-duel-progress)); Duel rank submenu: Off, Rank, Rank and score (`rank_meter` 0/1/2, see [Duel rank](#duel-rank)); Opponent's name for COM; Japanese buttons |
-| Game | Editor... ([in-game editor](in-game-editor.md)), Game speed, Frame rate and Cheats submenus (see [Cheats](#cheats)), Card drops, Deck slots, card browsing, Edit a card by clicking it (`card_click_edit`, off by default: [in-game editor](in-game-editor.md#a-click-on-the-card)), Skip the intro movie (`skip_intro`, as a mod's: the title at once, and no intro when it is left alone), Restart game |
+| Game | Editor... and Edit this card ([in-game editor](in-game-editor.md)), Game speed, Frame rate and Cheats submenus (see [Cheats](#cheats)), Card drops, Deck slots, card browsing, Edit a card by clicking it (`card_click_edit`, off by default: [in-game editor](in-game-editor.md#a-click-on-the-card)), Skip the intro movie (`skip_intro`, as a mod's: the title at once, and no intro when it is left alone), Restart game |
 | Mods | opens the mods window, which lists every mod found in `mods/` beside the executable, in the player's mods folder if they chose one, and in the user directory (`notes/modding.md`) |
 | Debug | HUD levels, pause/step, frame and VRAM dumps |
 | Trace | Live frames, disc, SPU, input and state log-channel switches |
