@@ -11,6 +11,12 @@
  *   yfm.cards.on_screen_own         the card's own identity, when the screen holds a mod's card: its id above
  *                                   CARD_COUNT with one (cards.h Cards_Identity); nil else (cards_on_screen.h
  *                                   Cards_OnScreenId)
+ *   yfm.cards.on_screen_duelist     the duelist the game shows as the editor opens (1 up: an opponent), or nil for
+ *                                   none: the Free Duel screen's duelist under its cursor, or a duel's opponent, when
+ *                                   no card is on screen (cards_on_screen.h Cards_OnScreenDuelist)
+ *   yfm.cards.on_screen_duelist_own "mod-id:id" of the duelist on screen when a mod added it and gave it an id
+ *                                   (duelists.h Duelists_OwnIdentity), or nil: the editor knows such a duelist
+ *                                   by that, not by the game's number, which the installed mods settle
  *   yfm.cards.edit_now              true when Platform_EditCard opened the editor, nil else (a one-shot flag)
  *   yfm.cards.game(card)            {attack =, defense =, level =} as the running game holds them, read from its
  *                                   own tables: `card` a disc card id (1..722) or a card identity

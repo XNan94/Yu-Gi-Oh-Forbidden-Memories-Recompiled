@@ -521,6 +521,11 @@ A card a mod adds opens in that mod, on that card (`yfm.cards.on_screen_own`, it
 the player's mod that is on, has cards already and was changed last (`yfm.project.list`). With none, or a card of a mod
 that is not in the player's folder, the list of mods shows, as Game > Editor... does.
 
+With no card on screen but an opponent, the same mod opens on the Decks screen, on that opponent: the Free Duel screen's
+duelist under its cursor, or a duel's opponent when no card is under the cursor (`yfm.cards.on_screen_duelist`). The
+Duelists tab chooses that duelist's row when the mod replaces it. A duelist a mod adds opens in that mod, on it
+(`yfm.cards.on_screen_duelist_own`); one without an id of its own shows the list of mods.
+
 ## A click on the card
 
 Game > Edit a card by clicking it (off by default, so that a tap meant for nothing opens nothing) makes the left button

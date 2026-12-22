@@ -1785,10 +1785,19 @@ int EditorData_Install(lua_State *L)
     /* Read once, as the editor opens: the screen behind it changes no more while it is up. */
     {
         int on_screen = Cards_OnScreen();
+        int duelist = Cards_OnScreenDuelist();
+        char own[160]; /* "<mod>:<id>", whose halves the game keeps under 64 */
         LOG(LOG_MODS, "editor: card on screen %d", on_screen);
+        LOG(LOG_MODS, "editor: duelist on screen %d", duelist);
         if (on_screen > 0) lua_pushinteger(L, on_screen);
         else lua_pushnil(L);
         lua_setfield(L, -2, "on_screen");
+        if (duelist > 0) lua_pushinteger(L, duelist);
+        else lua_pushnil(L);
+        lua_setfield(L, -2, "on_screen_duelist");
+        if (duelist > 0 && Duelists_OwnIdentity(duelist, own, sizeof own)) lua_pushstring(L, own);
+        else lua_pushnil(L);
+        lua_setfield(L, -2, "on_screen_duelist_own");
     }
     /* The card's own id, when the screen holds a mod's card: its identity, not its base. */
     {

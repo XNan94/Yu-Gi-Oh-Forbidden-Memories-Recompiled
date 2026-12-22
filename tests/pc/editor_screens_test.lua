@@ -147,6 +147,8 @@ local function start(options)
     mods, manifests = {}, {}
     cards.on_screen = options and options.on_screen or nil
     cards.on_screen_own = options and options.on_screen_own or nil
+    cards.on_screen_duelist = options and options.on_screen_duelist or nil
+    cards.on_screen_duelist_own = options and options.on_screen_duelist_own or nil
     cards.edit_now = options and options.edit_now or nil
     cards.game = options and options.game or nil
     project.list = options and options.list or default_list
@@ -6275,6 +6277,50 @@ check("59f. edit_now with no card on screen shows the list of mods", function()
         manifests = {["on-new"] = {name = "On New"}},
     })
     assert(has("Editor") and has("On New"), "the list of mods shows")
+end)
+
+check("59i. edit_now with no card but a duelist opens Decks on that opponent", function()
+    local mods_on = {{id = "on-new", name = "On New", folder = "on-new", on = true, changed = 100, cards = true}}
+    local manifests_on = {["on-new"] = {name = "On New"}}
+    -- A mod that changes no duelist: the Decks tab lists every opponent of the disc and starts on the one the game
+    -- shows, saying so once. The Drops tab is on the same opponent.
+    start({edit_now = true, on_screen_duelist = 2, mods = mods_on, manifests = manifests_on})
+    assert(has("Teana is on the screen."), "the bar names the duelist on screen")
+    assert(has("208  10.2%"), "the Decks tab is on opponent 2's deck")
+    press("Drops")
+    assert(has("007  Kuriboh"), "the Drops tab is on the same opponent")
+    -- A mod that replaces it: the Duelists tab chooses its row.
+    start({edit_now = true, on_screen_duelist = 2, mods = mods_on,
+           manifests = {["on-new"] = {name = "On New",
+                                      duelists = {{id = "a", replace = "Teana", name = "Dark Teana"}}}}})
+    press("Duelists")
+    assert(has("Identity: a"), "the duelist's row is chosen")
+    -- A card on screen wins over the duelist beside it.
+    start({edit_now = true, on_screen = 7, on_screen_duelist = 2, mods = mods_on, manifests = manifests_on})
+    assert(has("Kuriboh is on the screen."), "the bar names the card")
+    assert(not has("208  10.2%"), "and the Cards screen opens, not the Decks one")
+    -- A duelist a mod adds opens the mod that adds it, on that duelist; one without an id of its own opens none.
+    local two = {{id = "on-new", name = "On New", folder = "on-new", on = true, changed = 100, cards = true},
+                 {id = "foes", name = "Foes", folder = "foes", on = true, changed = 1}}
+    local with_foes = {["on-new"] = {name = "On New"},
+                       foes = {id = "foes", name = "Foes", duelists = {{id = "rival", copy = "Teana", name = "Rival"}}}}
+    start({edit_now = true, on_screen_duelist = 60, on_screen_duelist_own = "foes:rival", mods = two, manifests = with_foes})
+    assert(has("Rival is on the screen."), "the bar names the added duelist")
+    assert(has("208  10.2%"), "its deck starts as Teana's")
+    press("Drops")
+    assert(has("007  Kuriboh"), "the Drops tab is on it too")
+    -- The file lost it since the game read it: the mod's duelists, and nobody else's deck.
+    start({edit_now = true, on_screen_duelist = 60, on_screen_duelist_own = "foes:gone", mods = two, manifests = with_foes})
+    assert(has("Add a duelist...") and not has("128  6.2%"), "a duelist the file has no more opens no other's deck")
+    start({edit_now = true, on_screen_duelist = 60, mods = two, manifests = with_foes})
+    assert(has("Editor") and has("On New") and has("Foes"), "no id: the list of mods shows")
+    -- Only the first mod opened starts on it, also when its Decks tab was never shown.
+    start({on_screen_duelist = 2, mods = two, manifests = with_foes})
+    press("On New")
+    press("Back")
+    press("Foes")
+    press("Decks")
+    assert(has("128  6.2%") and not has_part("is on the screen."), "the second mod starts on opponent 1")
 end)
 
 check("59h. leaving a card opened by Edit this card goes back to the game, past the list of mods", function()

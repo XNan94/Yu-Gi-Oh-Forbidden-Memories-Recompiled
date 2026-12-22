@@ -6,15 +6,25 @@ return function(app, kind)
     local opponent, pool, chosen = 1, decks and "deck" or "pow", nil
     local adding, search, found = false, "", {}
     local typed = {}   -- the weight field as it is being typed
+    local announced = false -- the Decks tab names the duelist on the screen only the first time
     local screen = {}
 
     local POOLS = decks and {{key = "deck", title = "Deck"}} or
         {{key = "pow", title = "S/A-POW"}, {key = "bcd", title = "B/C/D"}, {key = "tec", title = "S/A-TEC"}}
 
     function screen.shown()
-        opponent, pool, chosen, adding, typed = 1, POOLS[1].key, nil, false, {}
+        -- The first mod opened of this run starts on the duelist the game had on the screen, when it is one of the
+        -- disc's; every opponent has a row here, unlike the Duelists tab.
+        local first = app.start_opponent()
+        opponent, pool, chosen, adding, typed = first or 1, POOLS[1].key, nil, false, {}
         search, found = "", {}
-        w:scroll_to("opponents", opponent)
+        for i, each in ipairs(app.project:opponent_list()) do
+            if each == opponent then w:scroll_to("opponents", i) end
+        end
+        if decks and first and not announced then
+            announced = true
+            app.message = app.project:opponent_name(first) .. " is on the screen."
+        end
     end
 
     -- Escape leaves the search, then the screen.

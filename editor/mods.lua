@@ -18,21 +18,42 @@ return function(app)
         return (text:lower():gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")):sub(1, 40)
     end
 
-    local function open(folder, title, manifest)
+    local function open(folder, title, manifest, tab)
         app.project = app.Project.new(yfm.cards, app.names, folder, title, manifest, app.pools())
         app.message = ""
-        app.show("cards")
+        app.first_mod_opened() -- only the first mod opened starts on what the game showed
+        -- The game knows the duelist and the file has it no more (or never read it): never another one's deck instead.
+        if tab == "decks" and not app.start_opponent() then tab = "duelists" end
+        app.show(tab or "cards") -- the screen "Edit this card" opens on, cards otherwise
     end
 
-    -- The editor opened by "Edit this card" opens the mod of the card on the screen by itself, instead of the list:
+    -- Among the listed mods that are on and have cards already, the one changed last. A pack of pictures has none,
+    -- however new it is.
+    local function newest_mod()
+        local mod
+        for _, each in ipairs(list) do
+            if each.on and each.cards and (not mod or (each.changed or 0) > (mod.changed or 0)) then mod = each end
+        end
+        return mod
+    end
+
+    -- The editor opened by "Edit this card" opens the mod of what is on the screen by itself, instead of the list:
     -- a. yfm.cards.on_screen_own ("mod-id:key:1") names a mod's own card: that mod opens, and cards.lua's shown() starts
     --    on the card and says its name.
-    -- b. else with a disc card on the screen: among the listed mods that are on and have cards already, the one changed
-    --    last opens on that card. A pack of pictures has none, however new it is.
-    -- c. no mod found: nothing opens, the list shows as today.
+    -- b. else with a card on the screen: among the listed mods that are on and have cards already, the one changed
+    --    last opens on that card.
+    -- c. with no card but a duelist on the screen, the Decks screen opens on it (drops.lua): in the mod that adds it
+    --    (yfm.cards.on_screen_duelist_own, "mod-id:id"), or for one of the disc's in the mod of b. One a mod adds
+    --    without an id is nobody the editor can name: nothing opens.
+    -- d. no mod found: nothing opens, the list shows as today.
     function screen.open_on_screen()
-        if not app.edit_now or not yfm.cards.on_screen then return end
-        local own = type(app.on_screen_own) == "string" and app.on_screen_own:match("^([^:]+)") or nil
+        if not app.edit_now then return end
+        local card, duelist = yfm.cards.on_screen, yfm.cards.on_screen_duelist
+        if not card and not duelist then return end
+        local own = app.on_screen_own
+        if not card then own = app.on_screen_duelist_own end
+        own = type(own) == "string" and own:match("^([^:]+)") or nil
+        if not card and not own and duelist > yfm.pools.count then return end
         local mod
         if own then
             for _, each in ipairs(list) do
@@ -42,9 +63,7 @@ return function(app)
                 end
             end
         else
-            for _, each in ipairs(list) do
-                if each.on and each.cards and (not mod or (each.changed or 0) > (mod.changed or 0)) then mod = each end
-            end
+            mod = newest_mod()
         end
         if not mod then return end
         local manifest, why = yfm.project.read(mod.folder)
@@ -52,7 +71,7 @@ return function(app)
             app.message = why
             return
         end
-        open(mod.folder, mod.name, manifest)
+        open(mod.folder, mod.name, manifest, card and "cards" or "decks")
         app.direct = true -- main.lua's leave() goes straight back to the game
     end
 

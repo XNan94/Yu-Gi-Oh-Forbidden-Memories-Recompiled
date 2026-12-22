@@ -11,8 +11,11 @@ return function(app)
     local name_why = nil             -- why the name was not taken
     local screen = {}
 
+    local select_on_screen -- the duelist the game shows, chosen by shown() once the rows exist
+
     function screen.shown()
         selected, adding, add_search, add_id, add_name, add_base, add_why, name_why = nil, false, "", "", "", 1, nil, nil
+        select_on_screen()
     end
 
     -- Escape leaves the add panel, then the screen.
@@ -29,6 +32,18 @@ return function(app)
         if not key then return nil end
         for i, row in ipairs(list) do if row.key == key then return i end end
         return nil
+    end
+
+    -- The row of the duelist the game shows, when the first mod of this run was opened for it: a disc duelist this
+    -- mod replaces. A "copy" of one adds another and leaves the disc's alone; a mod that leaves it alone has no row.
+    function select_on_screen()
+        local duelist = app.start_opponent()
+        if not duelist then return end
+        local row = app.project:replacement(duelist)
+        local at = row and row_at(rows(), row.key)
+        if not at then return end
+        selected = row.key
+        w:scroll_to("duelists", at)
     end
 
     -- The first row of an identity the game does not refuse: the one a name edit or a removal acts on
