@@ -29,6 +29,9 @@ extern unsigned char gMain_bActiveModeState, gMain_bModeRunnerStep, gDuel_bScene
 /* The glow breathes over GLOW_STEPS steps of 3 VBlanks: 90 frames a breath,
  * the 3D Monsters mod's field glow's (mods/3d-monsters/field_art.c). */
 #define GLOW_STEPS 30
+/* The most rows the panel shows: the hand's line, the field's, and what the
+ * picks make in each place. */
+#define FUSION_HELPER_ROWS 4
 static struct { int x, y, w, h; } viewport;
 static struct {
     int visible, picked, status;
@@ -50,6 +53,7 @@ static struct {
     int card_x[FUSION_HAND], card_y[FUSION_HAND];
     char name[256], current_name[256], field_name[256], base_name[256], field_current_name[256];
     char fits_names[512];
+    int field_zone; /* the zone of the field line's monster */
 } view;
 
 void FusionHelper_Viewport(int x, int y, int w, int h)
@@ -226,24 +230,25 @@ static void look(void)
          * floor's rules, the mods' tables, the cards' numbers (the result's
          * may change by a Save of the editor), their hooks and subscriptions
          * (one on the rules may come or go with the hand open) and their
-         * options. */
+         * options. The glow and the monsters it fits onto also read the
+         * cursor, so they are kept apart, under the search's own answer and
+         * the cursor: a move of the cursor redoes them alone. */
         static struct {
             FusionCard hand[FUSION_HAND], monsters[DUEL_FIELD_ROW_SIZE];
-            int prefix[FUSION_HAND], picked, cursor, caps[2], field, tower, boosts[FUSION_HELPER_TYPES];
+            int prefix[FUSION_HAND], picked, caps[2], field, tower, boosts[FUSION_HELPER_TYPES];
             unsigned tables, cards, hooks, events;
             int code;
         } key, kept;
-        static int have;
+        static int have, searches, glow_search = -1, glow_cursor;
         static FusionLine target, current, route, field_target, field_current, field_route;
         static FusionCard field_base;
-        static int status, field_status, glow[FUSION_HAND], fits;
+        static int status, field_status, field_zone, glow[FUSION_HAND], fits;
         int type;
         memset(&key, 0, sizeof(key));
         memcpy(key.hand, hand, sizeof(key.hand));
         memcpy(key.monsters, field, sizeof(key.monsters));
         memcpy(key.prefix, prefix, sizeof(key.prefix));
         key.picked = picked;
-        key.cursor = cursor;
         key.caps[0] = Tables_StatCap(0);
         key.caps[1] = Tables_StatCap(1);
         key.field = Fields_Active();
@@ -266,6 +271,7 @@ static void look(void)
             memset(&field_route, 0, sizeof(field_route));
             memset(&field_base, 0, sizeof(field_base));
             field_status = 0;
+            field_zone = -1;
             for (slot = 0; slot < DUEL_FIELD_ROW_SIZE; slot++) {
                 FusionLine mine, onto;
                 if (!field[slot].id) continue;
@@ -273,6 +279,7 @@ static void look(void)
                 if (onto.count && (!field_target.count || Fusion_Attack(onto.card) > Fusion_Attack(field_target.card))) {
                     field_target = onto;
                     field_base = field[slot];
+                    field_zone = slot;
                 }
             }
             if (field_target.count) {
@@ -280,6 +287,11 @@ static void look(void)
                 Fusion_PlanOnto(rules, field_base, hand, prefix, picked, 0, &field_current, &none_onto);
                 field_status = Fusion_TowardOnto(rules, field_base, hand, prefix, picked, field_target.card, &field_route);
             }
+            memcpy(&kept, &key, sizeof(kept)); /* every byte, as memcmp reads them */
+            have = 1;
+            searches++;
+        }
+        if (glow_search != searches || (!picked && glow_cursor != cursor)) {
             /* What goes with the card being chosen: the picks' card once
              * there are picks, else the one under the cursor (played alone).
              * Each other hand card that fuses with it or equips it (or that
@@ -309,8 +321,8 @@ static void look(void)
                     if (mine.count == plays && !mine.failed) fits |= 1 << slot;
                 }
             }
-            memcpy(&kept, &key, sizeof(kept)); /* every byte, as memcmp reads them */
-            have = 1;
+            glow_search = searches;
+            glow_cursor = cursor;
         }
         view.target = target;
         view.current = current;
@@ -330,6 +342,7 @@ static void look(void)
             view.field_route = field_route;
             view.field_status = field_status;
             view.field_base = field_base;
+            view.field_zone = field_zone;
         }
     }
     lent = NULL;
@@ -343,7 +356,8 @@ static void look(void)
     for (slot = 0; slot < DUEL_FIELD_ROW_SIZE; slot++) {
         char monster[256];
         size_t used = strlen(view.fits_names);
-        if (!(view.fits & 1 << slot)) continue;
+        /* The field line names its own monster already. */
+        if (!(view.fits & 1 << slot) || (view.onto && slot == view.field_zone)) continue;
         name(field[slot].id, monster);
         snprintf(view.fits_names + used, sizeof(view.fits_names) - used, "%s%s", used ? ", " : "", monster);
     }
@@ -424,7 +438,7 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
 {
     char lines[5][512] = {"", "", "", "", ""};
     uint32_t color = 0xf2f6f8u, field_color = 0xf2f6f8u;
-    int i, pass, rows = 1, font, badge, pad, row, width, height, margin, gap;
+    int i, pass, rows = 1, fits_row = -1, font, badge, pad, row, width, height, margin, gap;
     *x = *y = *w = *h = 0;
     update();
     if (!view.visible || viewport.w <= 0 || viewport.h <= 0) return;
@@ -462,8 +476,13 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
         snprintf(label, sizeof(label), "Result onto %s: ", view.base_name);
         describe(lines[rows++], sizeof(lines[0]), label, view.field_current_name, view.field_current.card);
     }
-    /* The monsters of the field the card being chosen goes onto. */
-    if (view.fits) snprintf(lines[rows++], sizeof(lines[0]), "Fits onto: %s", view.fits_names);
+    /* The other monsters of the field the card being chosen goes onto,
+     * last and only while there is room: past FUSION_HELPER_ROWS the font
+     * shrinks until the panel covers the FIELD box. */
+    if (view.fits_names[0] && rows < FUSION_HELPER_ROWS) {
+        fits_row = rows;
+        snprintf(lines[rows++], sizeof(lines[0]), "Fits onto: %s", view.fits_names);
+    }
     if (view.other) {
         size_t used = strlen(lines[0]);
         snprintf(lines[0] + used, sizeof(lines[0]) - used, "   (%s may change it)", Mods_Name(view.other - 1));
@@ -493,7 +512,7 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
         for (i = 0; i < rows; i++)
             OverlayText_Draw(canvas, *x + pad, *y + font / 4 + row * i + row / 2, *x + width - pad, lines[i], font,
                              !i ? color : view.onto && i == 1 ? field_color :
-                             view.fits && i == rows - 1 ? 0xffff5au : 0xc4ccd2u);
+                             i == fits_row ? 0xffff5au : 0xc4ccd2u);
     }
     /* A thin glow just outside each hand card that goes with the card being
      * chosen, breathing as the 3D Monsters mod's field glow does and in its

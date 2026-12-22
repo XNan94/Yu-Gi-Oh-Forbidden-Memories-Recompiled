@@ -40,9 +40,15 @@ field glow does (90 frames a breath, never fully off, `Platform_VBlankCount`):
 its light yellow for a fusion, light green for an equip. The monsters of the
 field that the same cards go onto with no failed step (`Fusion_PlanOnto`'s
 own line for them) are named in the panel, `Fits onto: <monster>, ...`, in
-the same yellow. The field is drawn in 3D behind the hand, mostly hidden by
-it, so the panel names them instead. The answers are kept with the
-search's, and the cursor is part of their key.
+the same yellow, leaving out the monster the field's line already names. The
+field is drawn in 3D behind the hand, mostly hidden by it, so the panel
+names them instead. The panel shows at most four rows (`FUSION_HELPER_ROWS`:
+the hand's line, the field's, and what the picks make in each place), and
+"Fits onto" comes last, only while there is room: more rows would shrink the
+font until the panel covers the FIELD box. The glow and "Fits onto" have a
+cache of their own, under the search's answer and the cursor, so a move of
+the cursor redoes them alone and not every `Fusion_Plan` and
+`Fusion_PlanOnto`.
 
 The helper follows the human-controlled hand, including the second player in
 local two-player duels. It hides during other phases, card inspection and
