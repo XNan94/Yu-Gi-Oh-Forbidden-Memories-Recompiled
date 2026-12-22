@@ -348,7 +348,7 @@ unsigned Mods_CardsHash(int mod); /* 0 with none */
  * document, which leaves the deferred lists out) must hash like the held one without those three,
  * and the held fusions span hash must match the new one. On accept replace the held cards span
  * with the new one, keep the new manifest for Mods_LiveManifest and return 1. On refusal change
- * nothing, write why into `why` (example: "more than cards, drops, decks and the duel's screen changed") and return
+ * nothing, write why into `why` (example: "more than cards, drops, decks, packs and the duel's screen changed") and return
  * 0. Refused when the mod is not active, broken or replay-held. */
 int Mods_RereadCards(int index, char *why, size_t why_size);
 /* The manifest's root to read "drops", "decks" and "ui" from: the last one Mods_RereadCards took, else
