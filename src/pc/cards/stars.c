@@ -473,6 +473,11 @@ void Stars_NoteNoStar(void)
     no_star = 1;
 }
 
+void Stars_SetNoStar(int used)
+{
+    no_star = used != 0;
+}
+
 int Stars_NoStarUsed(void)
 {
     return no_star;

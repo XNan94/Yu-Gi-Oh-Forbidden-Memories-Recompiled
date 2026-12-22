@@ -207,6 +207,15 @@ void Mods_VisitCards(void (*visit)(const char *id, const char *directory, const 
         visit(mod_cards[i][0], ".", Json_Root(document), context);
     }
 }
+/* cards.c's refresh reads through it; this test never refreshes. */
+int Mods_VisitCardsChecked(void (*visit)(const char *id, const char *directory, const struct JsonValue *cards, void *context),
+                           void *context, char *why, size_t why_size)
+{
+    (void)why;
+    (void)why_size;
+    Mods_VisitCards(visit, context);
+    return 1;
+}
 /* Freed, as the real one does: what this test reads after the build must not point
  * into them, and under a sanitizer one that does is an error. */
 void Mods_CardsRelease(void)

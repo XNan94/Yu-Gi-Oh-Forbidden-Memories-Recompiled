@@ -149,6 +149,11 @@ void Mods_SetEnabled(int mod, int enabled);
 struct JsonValue;
 void Mods_VisitCards(void (*visit)(const char *id, const char *directory, const struct JsonValue *cards, void *context),
                      void *context);
+/* As Mods_VisitCards, for a refresh while the game runs: a mod whose cards
+ * cannot be read (its file changed since it was read, or no memory) is left as
+ * it is, and 0 comes back with why. */
+int Mods_VisitCardsChecked(void (*visit)(const char *id, const char *directory, const struct JsonValue *cards, void *context),
+                           void *context, char *why, size_t why_size);
 /* Every applied manifest, in load order.  Tables which have their own
  * top-level section use this rather than borrowing the cards visitor. */
 void Mods_VisitManifests(void (*visit)(const char *id, const char *directory,
@@ -338,6 +343,13 @@ int Mods_CodeAsAtStart(char *which, size_t size);
  * Mods_CardsRelease, as Cards_Build ends; or a document of them for the caller, which
  * Json_Frees it. */
 unsigned Mods_CardsHash(int mod); /* 0 with none */
+/* Re-read mod `index`'s mod.json exactly as the scan reads it, and accept it only when nothing
+ * but its cards list changed: the newly parsed manifest (the scan's document, which leaves the
+ * deferred lists out) must hash like the held one, and the held fusions span hash must match
+ * the new one. On accept replace the held cards span with the new one and free the new manifest
+ * copy; return 1. On refusal change nothing, write why into `why` (example: "more than cards
+ * changed") and return 0. Refused when the mod is not active, broken or replay-held. */
+int Mods_RereadCards(int index, char *why, size_t why_size);
 struct JsonDocument *Mods_CardsDocument(int mod, int *no_memory); /* NULL, and *no_memory if that is why */
 void Mods_CardsRelease(void);
 long Mods_FusionsSize(int mod); /* bytes in the file, 0 for none */
@@ -607,4 +619,7 @@ long Mods_Limit(const char *name, long fallback);
 /* Add a duel StarChip prize to *balance (cap 999999, or a mod's "limits"). Dispatches
  * MEMORIES_EVENT_STARCHIP; returns the resulting balance. */
 int Mods_AwardStarchips(unsigned *balance, int prize);
+/* Puts back the cards/fusions spans and file metadata saved by the last
+ * Mods_RereadCards accept if `index` matches it, and forgets them. */
+void Mods_RereadUndo(int index);
 #endif

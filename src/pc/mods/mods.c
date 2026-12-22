@@ -6423,6 +6423,35 @@ void Mods_VisitCards(void (*visit)(const char *id, const char *directory, const 
         off_with_refused();
     }
 }
+
+int Mods_VisitCardsChecked(void (*visit)(const char *id, const char *directory, const struct JsonValue *cards, void *context),
+                           void *context, char *why, size_t why_size)
+{
+    int i, no_memory = 0;
+    for (i = 0; i < loaded_count; i++) {
+        Mod *mod = &mods[loaded[i]];
+        if (!mod->active || !mod->cards.filled) continue;
+        Json_Free(mod->cards_read);
+        mod->cards_read = Mods_CardsDocument(loaded[i], &no_memory);
+        if (!mod->cards_read) {
+            if (why && why_size) {
+                if (no_memory) {
+                    snprintf(why, why_size, "not enough memory for %s's cards", mod->id);
+                } else {
+                    snprintf(why, why_size, "%s's cards changed on disk: restart the game to read them", mod->id);
+                }
+            }
+            Mods_CardsRelease();
+            return 0;
+        }
+    }
+    for (i = 0; i < loaded_count; i++) {
+        Mod *mod = &mods[loaded[i]];
+        if (!mod->active || !mod->cards.filled) continue;
+        visit(mod->id, mod->directory, Json_Root(mod->cards_read), context);
+    }
+    return 1;
+}
 void Mods_CardsRelease(void)
 {
     for (int i = 0; i < mod_count; i++) {
@@ -6667,6 +6696,115 @@ long Mods_EachFusion(const char *id, int (*each)(const JsonValue *, long, void *
 unsigned Mods_FusionsHash(int index) { return at(index) && mods[index].fusions.filled ? mods[index].fusions.hash : 0; }
 unsigned Mods_CardsHash(int index) { return at(index) && mods[index].cards.filled ? mods[index].cards.hash : 0; }
 long Mods_FusionsSize(int index) { return at(index) && mods[index].fusions.found ? mods[index].fusions.end - mods[index].fusions.start : 0; }
+/* Previous spans and file metadata kept per mod by Mods_RereadCards for Mods_RereadUndo. */
+static int reread_undo_has[MODS_MAX];
+static struct { JsonDeferred cards, fusions; long long file_size, file_time; } reread_undo_mod[MODS_MAX];
+
+/* Re-read mod `index`'s mod.json exactly as the scan reads it, and accept it only when nothing
+ * but its cards list changed: the newly parsed manifest (the scan's document, which leaves the
+ * deferred lists out) must hash like the held one, and the held fusions span hash must match
+ * the new one. On accept replace the held cards span (found/filled/start/end/hash) with the new
+ * one and free the new manifest copy; return 1. On refusal change nothing, write why into
+ * `why` (example: "more than cards changed") and return 0. Refused when the mod is not active,
+ * broken or replay-held. */
+int Mods_RereadCards(int index, char *why, size_t why_size)
+{
+    Mod temp;
+    const JsonValue *root, *new_root;
+    unsigned hash, new_hash;
+
+    if (!at(index)) {
+        snprintf(why, why_size, "no such mod");
+        return 0;
+    }
+    if (!mods[index].active) {
+        snprintf(why, why_size, "mod not active");
+        return 0;
+    }
+    if (mods[index].broken) {
+        snprintf(why, why_size, "mod broken");
+        return 0;
+    }
+    if (Mods_ReplayHeld()) {
+        snprintf(why, why_size, "replay held");
+        return 0;
+    }
+
+    /* Re-read mod.json with the same code path the scan uses: read_manifest parses it with
+     * Json_ParseFileDeferring over the deferred "fusions" and "cards" lists, leaving both
+     * out of the document it keeps. */
+    if (!read_manifest(&temp, mods[index].directory, "installed")) {
+        snprintf(why, why_size, "mod.json cannot be read");
+        return 0;
+    }
+    if (temp.broken || !temp.manifest) {
+        snprintf(why, why_size, "mod.json is broken");
+        if (temp.manifest) Json_Free(temp.manifest);
+        return 0;
+    }
+
+    root = Json_Root(mods[index].manifest);
+    new_root = Json_Root(temp.manifest);
+    if (!root || !new_root || Json_TypeOf(root) != JSON_OBJECT || Json_TypeOf(new_root) != JSON_OBJECT) {
+        snprintf(why, why_size, "manifest root is not an object");
+        Json_Free(temp.manifest);
+        return 0;
+    }
+
+    hash = Json_Hash(2166136261u, root);
+    new_hash = Json_Hash(2166136261u, new_root);
+    if (hash != new_hash) {
+        snprintf(why, why_size, "more than cards changed");
+        Json_Free(temp.manifest);
+        return 0;
+    }
+
+    /* The fusions span must be unchanged too. */
+    if (mods[index].fusions.hash != temp.fusions.hash) {
+        snprintf(why, why_size, "fusions changed");
+        Json_Free(temp.manifest);
+        return 0;
+    }
+
+    /* Validate that the new cards span parses before accepting it, so
+     * Mods_VisitCards will not deactivate the mod mid-game. */
+    if (temp.cards.found) {
+        char path[PATH_MAX_], error[128];
+        JsonDocument *cards;
+        if (snprintf(path, sizeof(path), "%s/mod.json", mods[index].directory) >= (int)sizeof(path) ||
+            !(cards = Json_ParseDeferred(path, &temp.cards, error, sizeof(error), NULL))) {
+            snprintf(why, why_size, "its cards cannot be read");
+            Json_Free(temp.manifest);
+            return 0;
+        }
+        Json_Free(cards);
+    }
+
+    /* Accept: keep the previous spans and file metadata for Mods_RereadUndo,
+     * replace the held cards span with the new one and free the new manifest
+     * copy. The fusions deferred is replaced too (its hash matched). */
+    reread_undo_has[index] = 1;
+    reread_undo_mod[index].cards = mods[index].cards;
+    reread_undo_mod[index].fusions = mods[index].fusions;
+    reread_undo_mod[index].file_size = mods[index].file_size;
+    reread_undo_mod[index].file_time = mods[index].file_time;
+    mods[index].cards = temp.cards;
+    mods[index].fusions = temp.fusions;
+    mods[index].file_size = temp.file_size;
+    mods[index].file_time = temp.file_time;
+    Json_Free(temp.manifest);
+    return 1;
+}
+
+void Mods_RereadUndo(int index)
+{
+    if (!at(index) || !reread_undo_has[index]) return;
+    mods[index].cards = reread_undo_mod[index].cards;
+    mods[index].fusions = reread_undo_mod[index].fusions;
+    mods[index].file_size = reread_undo_mod[index].file_size;
+    mods[index].file_time = reread_undo_mod[index].file_time;
+    reread_undo_has[index] = 0;
+}
 const JsonValue *Mods_Manifest(int index) { return at(index) ? Json_Root(mods[index].manifest) : NULL; }
 const char *Mods_Metadata(int index, const char *key) { return Json_String(Json_Member(Mods_Manifest(index), key), ""); }
 const char *Mods_Directory(int index) { return at(index) ? mods[index].directory : ""; }

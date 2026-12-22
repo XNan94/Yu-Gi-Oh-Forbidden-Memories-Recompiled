@@ -44,6 +44,16 @@ extern unsigned char gCard_abPairPending[2][CARD_TABLE_ID_END];
 /* At startup, once the mods are applied: the retail tables from the game's
  * executable, then every applied mod's cards. */
 void Cards_Build(void);
+/* Asks whether Cards_Refresh would take the mods' cards as they are on disk
+ * now, changing nothing; the editor asks it before it stops a recording. */
+int Cards_RefreshCheck(char *why, size_t why_size);
+/* Re-runs the card reader after an editor Save so numeric card tables match
+ * a fresh start, without allocating or repeating notes. Refuses if anything
+ * other than a card's numbers or identities changed. Caller rereads the mods'
+ * cards first with Mods_RereadCards. */
+int Cards_Refresh(char *why, size_t why_size);
+/* How many times it did: part of the key of whatever keeps an answer worked out from the cards' numbers (fusion_helper.c). */
+unsigned Cards_Refreshes(void);
 const char *Cards_Identity(int id);
 int Cards_FindIdentity(const char *identity);
 int Cards_ModelId(int id);
