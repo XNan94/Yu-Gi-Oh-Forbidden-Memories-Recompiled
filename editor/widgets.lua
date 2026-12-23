@@ -136,6 +136,9 @@ function W:list(id, x, y, width, height, count, row_text, selected)
         local top = y + (i - 1) * g.row - state.scroll
         local text, right = row_text(i)
         if i == selected then ui.fill(x, top, room, g.row, colors.selected) end
+        if right then -- a long one is cut too: the row's own text keeps up to two fifths of the row
+            right = fit(ui, right, room - 3 * pad - math.min(ui.text_width(text), (room - 2 * pad) * 2 // 5))
+        end
         local used = right and ui.text_width(right) + pad or 0
         ui.text(x + pad, top + g.row // 2, fit(ui, text, room - 2 * pad - used), colors.text)
         if right then ui.text(x + room - used, top + g.row // 2, right, colors.muted) end

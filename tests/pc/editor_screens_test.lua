@@ -5945,6 +5945,31 @@ check("49. the tower: a floor with its opponent, deck and reward", function()
     ui.touch = 0
 end)
 
+check("50a. a row whose two texts do not fit: its own name stays whole, the long value is cut", function()
+    local Map = dofile(folder .. "map_rules.lua")
+    local blob = {}
+    for n = 1, Map.COUNT do
+        local p = {gate = 0, pitch = 0, heading = 0, distance = 0, target_x = 0, target_z = 0, marker_x = 0, marker_y = 0,
+                   confirm = 0, pad = 0, exits = {}}
+        for i = 1, Map.EXITS do
+            p.exits[i] = {condition = Map.condition_value("set", 71), x = 0, y = 0, buttons = 0x8000, arrow = 0, destination = 12,
+                          steps = 1, pad = 0}
+        end
+        blob[n] = Map.pack(p)
+    end
+    cards.map = function() return {before = table.concat(blob), after = table.concat(blob)} end
+    start()
+    create_mod("My Mod 2!")
+    while not has("Map") do press("More") end
+    press("Map")
+    texts = {}
+    draw(640, 720)
+    assert(has("Arrow 1") and has("Arrow 4"), "the arrows' names are whole")
+    local value = after("Arrow 1")
+    assert(value:match("^Left, to Duel Ground") and #value < #"Left, to Duel Ground / Old Duel Ground, after flag 71", "the value is cut: " .. value)
+    for _, t in ipairs(texts) do assert(t.x + ui.text_width(t.text) <= 640, "past the right edge: " .. t.text) end
+end)
+
 check("50. the campaign map: an arrow, Confirm, the camera, and back to the disc", function()
     local Map = dofile(folder .. "map_rules.lua")
     local NAMES = {"Metropolis", "Forest Shrine", "Desert Shrine", "King's Valley", "Sea Shrine",
