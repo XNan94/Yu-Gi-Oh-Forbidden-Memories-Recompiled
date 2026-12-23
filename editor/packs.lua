@@ -11,7 +11,22 @@ return function(app)
         for _, each in ipairs(Packs.tiers(app.project, entry())) do if each.name == tier_name then return each end end
     end
     local function shut() open, tier_name, chosen, adding, typed = nil, nil, nil, false, nil end
-    function screen.shown() at, row, search, found = 1, 1, "", {} shut() end
+    function screen.shown()
+        at, row, search, found = 1, 1, "", {}
+        shut()
+        local first = app.start_pack()
+        if first then
+            local list = Packs.list(app.project)
+            for i, pack in ipairs(list) do
+                if Packs.id(pack) == first then
+                    at = i
+                    w:scroll_to("packs", at)
+                    app.message = Packs.name(pack, at) .. " is on the screen."
+                    break
+                end
+            end
+        end
+    end
     function screen.back()
         if adding then adding = false return true end
         if not open then return false end

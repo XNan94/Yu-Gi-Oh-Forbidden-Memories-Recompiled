@@ -529,6 +529,8 @@ With no card on screen but an opponent, the same mod opens on the Decks screen, 
 duelist under its cursor, or a duel's opponent when no card is under the cursor (`yfm.cards.on_screen_duelist`). The
 Duelists tab chooses that duelist's row when the mod replaces it. A duelist a mod adds opens in that mod, on it
 (`yfm.cards.on_screen_duelist_own`); one without an id of its own shows the list of mods.
+On the card pack shop, the mod that owns the pack on the screen opens on the **Packs** tab with that pack chosen
+(`yfm.cards.on_screen_pack`).
 
 ## A click on the card
 

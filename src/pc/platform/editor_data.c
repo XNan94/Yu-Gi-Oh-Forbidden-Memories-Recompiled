@@ -56,6 +56,7 @@ extern unsigned char gDuel_abCardLevelAttr[];
  * EditorData_Install reads it here, clearing it as it is read. */
 static int edit_now_flag = 0;
 void DuelUi_Refresh(void); /* duel_ui.h, which brings the game's types: this file builds without them in tests */
+const char *PackShop_OnScreen(void); /* pack_shop.h: this file builds without game headers in tests */
 
 static int clicked_ui = -1;
 
@@ -1785,6 +1786,21 @@ static int install_pools(lua_State *L)
     return 0;
 }
 
+/* A field of the table on the top of the stack, nil for none. */
+static void set_text(lua_State *L, const char *key, const char *text)
+{
+    if (text && *text) lua_pushstring(L, text);
+    else lua_pushnil(L);
+    lua_setfield(L, -2, key);
+}
+
+static void set_number(lua_State *L, const char *key, int number)
+{
+    if (number > 0) lua_pushinteger(L, number);
+    else lua_pushnil(L);
+    lua_setfield(L, -2, key);
+}
+
 int EditorData_Install(lua_State *L)
 {
     static const luaL_Reg cards[] = {{"disc", cards_disc}, {"fusions", fusions_disc}, {"equips", equips_disc},
@@ -1798,50 +1814,28 @@ int EditorData_Install(lua_State *L)
     lua_setfield(L, -2, "count");
     /* Read once, as the editor opens: the screen behind it changes no more while it is up. */
     {
-        int ui = take_clicked_ui();
-        int edit_now = EditorData_TakeEditNow();
-        if (ui >= 0 && ui < UI_ELEMENTS) {
-            LOG(LOG_MODS, "editor: duel UI element on screen %s", UiConfig_ElementNames[ui]);
-            lua_pushstring(L, UiConfig_ElementNames[ui]);
-            lua_setfield(L, -2, "on_screen_ui");
-            lua_pushnil(L);
-            lua_setfield(L, -2, "on_screen");
-            lua_pushnil(L);
-            lua_setfield(L, -2, "on_screen_duelist");
-            lua_pushnil(L);
-            lua_setfield(L, -2, "on_screen_duelist_own");
-            lua_pushnil(L);
-            lua_setfield(L, -2, "on_screen_own");
-            lua_pushboolean(L, 1);
-            lua_setfield(L, -2, "edit_now");
-        } else {
-            int on_screen = Cards_OnScreen();
-            int duelist = Cards_OnScreenDuelist();
-            char own[160]; /* "<mod>:<id>", whose halves the game keeps under 64 */
-            int id = Cards_OnScreenId();
-            const char *identity = id > CARD_COUNT ? Cards_Identity(id) : NULL;
-            LOG(LOG_MODS, "editor: card on screen %d", on_screen);
-            LOG(LOG_MODS, "editor: duelist on screen %d", duelist);
-            lua_pushnil(L);
-            lua_setfield(L, -2, "on_screen_ui");
-            if (on_screen > 0) lua_pushinteger(L, on_screen);
-            else lua_pushnil(L);
-            lua_setfield(L, -2, "on_screen");
-            if (duelist > 0) lua_pushinteger(L, duelist);
-            else lua_pushnil(L);
-            lua_setfield(L, -2, "on_screen_duelist");
-            if (duelist > 0 && Duelists_OwnIdentity(duelist, own, sizeof own)) lua_pushstring(L, own);
-            else lua_pushnil(L);
-            lua_setfield(L, -2, "on_screen_duelist_own");
-            /* The card's own id, when the screen holds a mod's card: its identity, not its base. */
-            if (identity && *identity) lua_pushstring(L, identity);
-            else lua_pushnil(L);
-            lua_setfield(L, -2, "on_screen_own");
-            /* A one-shot: Platform_EditCard set the flag before the editor's panel opened. */
-            if (edit_now) lua_pushboolean(L, 1);
-            else lua_pushnil(L);
-            lua_setfield(L, -2, "edit_now");
-        }
+        /* One thing at most: the element of the duel that was clicked, the shop's pack (its cover card is not what is
+         * meant), a card, or a duelist (Cards_OnScreenDuelist gives none beside a card). */
+        const int ui = take_clicked_ui(), edit_now = EditorData_TakeEditNow();
+        const char *element = ui >= 0 && ui < UI_ELEMENTS ? UiConfig_ElementNames[ui] : NULL;
+        const char *pack = element ? NULL : PackShop_OnScreen();
+        const int other = element || pack, id = other ? 0 : Cards_OnScreenId(), duelist = other ? 0 : Cards_OnScreenDuelist();
+        char own[160]; /* "<mod>:<id>", whose halves the game keeps under 64 */
+        if (element) LOG(LOG_MODS, "editor: duel UI element on screen %s", element);
+        else if (pack) LOG(LOG_MODS, "editor: pack on screen %s", pack);
+        LOG(LOG_MODS, "editor: card on screen %d", other ? 0 : Cards_OnScreen());
+        LOG(LOG_MODS, "editor: duelist on screen %d", duelist);
+        set_text(L, "on_screen_ui", element);
+        set_text(L, "on_screen_pack", pack);
+        set_number(L, "on_screen", other ? 0 : Cards_OnScreen());
+        set_number(L, "on_screen_duelist", duelist);
+        set_text(L, "on_screen_duelist_own", duelist > 0 && Duelists_OwnIdentity(duelist, own, sizeof own) ? own : NULL);
+        /* The card's own id, when the screen holds a mod's card: its identity, not its base. */
+        set_text(L, "on_screen_own", id > CARD_COUNT ? Cards_Identity(id) : NULL);
+        /* A one-shot: Platform_EditCard set the flag before the editor's panel opened; a click on an element is one too. */
+        if (edit_now || element) lua_pushboolean(L, 1);
+        else lua_pushnil(L);
+        lua_setfield(L, -2, "edit_now");
     }
     lua_setfield(L, -2, "cards");
     install_pools(L);

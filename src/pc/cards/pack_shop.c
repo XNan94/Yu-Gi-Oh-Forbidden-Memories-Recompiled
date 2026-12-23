@@ -192,6 +192,14 @@ static int on_screen(void)
     return PackShop_Available() && (gMain_bActiveModeState & 0x1F) == PASSWORD_MODE;
 }
 
+const char *PackShop_OnScreen(void)
+{
+    const Pack *pack;
+    if (!on_screen() || !s.open) return NULL;
+    pack = Packs_At(s.pack);
+    return pack ? pack->identity : NULL;
+}
+
 static u32 running_code(void)
 {
     u32 code;

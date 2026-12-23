@@ -49,12 +49,12 @@ return function(app)
     -- e. no mod found: nothing opens, the list shows as today.
     function screen.open_on_screen()
         if not app.edit_now then return end
-        local card, duelist = yfm.cards.on_screen, yfm.cards.on_screen_duelist
-        if not card and not duelist and not app.on_screen_ui then return end
-        local own = app.on_screen_own
-        if not card then own = app.on_screen_duelist_own end
+        local card, duelist, pack = yfm.cards.on_screen, yfm.cards.on_screen_duelist, app.on_screen_pack
+        if not card and not duelist and not app.on_screen_ui and not pack then return end
+        local own = pack or app.on_screen_own
+        if not pack and not card then own = app.on_screen_duelist_own end
         own = type(own) == "string" and own:match("^([^:]+)") or nil
-        if duelist and not card and not own and duelist > yfm.pools.count then return end
+        if duelist and not card and not pack and not own and duelist > yfm.pools.count then return end
         local mod
         if own then
             for _, each in ipairs(list) do
@@ -72,7 +72,7 @@ return function(app)
             app.message = why
             return
         end
-        open(mod.folder, mod.name, manifest, app.on_screen_ui and "values" or card and "cards" or "decks")
+        open(mod.folder, mod.name, manifest, pack and "packs" or app.on_screen_ui and "values" or card and "cards" or "decks")
         app.direct = true -- main.lua's leave() goes straight back to the game
     end
 
