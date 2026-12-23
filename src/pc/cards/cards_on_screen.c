@@ -8,7 +8,8 @@
  *  - Build Deck, and the pre-duel chest that reuses it (gMain_bModeRunnerStep == 0x80), keep
  *    the row under the cursor in the active pane's list;
  *  - the duel's own cursors: the hand's slot or the field cell, through the same tables
- *    DuelScene_UpdateHandActions and DuelField_RefreshCursorCardInfo read.
+ *    DuelScene_UpdateHandActions and DuelField_RefreshCursorCardInfo read;
+ *  - the results screen's first page, SPOILS, once the duel is over: the card won.
  * A card a mod added is given by the disc card it is a copy of, Cards_BaseId. */
 #include "cards_on_screen.h"
 #include "cards.h"
@@ -130,6 +131,28 @@ static int duel_card(void)
     return record_card(gDuel_abFieldGridCardRecordIndices.flat[index]);
 }
 
+/* The duel's phases (DUEL_SCENE_PHASE_MASK) from the result's animation on: the duel is over, and its cursor stays on
+ * a card that is not on screen any more. */
+#define DUEL_OVER_PHASE 12
+#define RESULTS_PHASE 13
+#define RESULTS_LEAVING 0x4000 /* confirmed: the screen fades out */
+
+/* Whether the results screen is up: only once it has begun does gDuel_pResultDisplayState point at its record. */
+static int results_up(void)
+{
+    const int flags = DUEL_SCENE_FLAG_INITIALIZED | RESULTS_LEAVING | DUEL_SCENE_PHASE_MASK;
+    return Cards_InDuel() && (gDuel_wSceneStateFlags & flags) == (DUEL_SCENE_FLAG_INITIALIZED | RESULTS_PHASE);
+}
+
+/* The card won, on the page that names it (SPOILS). DuelScene_UpdateResultRewards writes dropped_card_id only when the
+ * player beat the CPU: otherwise it holds old bytes. */
+static int won_card(void)
+{
+    if (!results_up() || gDuel_pResultDisplayState->page_index != 0) return 0;
+    if (gDuel_bSide0ControllerSelector[0] >= 0 || gDuel_bOpponentID < 0 || gDuel_bWinnerSide) return 0;
+    return own_card(gDuel_pResultDisplayState->dropped_card_id);
+}
+
 static int clicked;
 void Cards_SetClicked(int card) { clicked = card; }
 
@@ -146,6 +169,8 @@ int Cards_OnScreenId(void)
     if (mode == MAIN_MODE_BUILD_DECK) return build_deck_card();
     if (mode == MAIN_MODE_DUEL) {
         if (gMain_bModeRunnerStep == 0x80) return build_deck_card();
+        /* No card on the results' other pages, so the editor opens on the opponent there (Cards_OnScreenDuelist). */
+        if ((gDuel_wSceneStateFlags & DUEL_SCENE_PHASE_MASK) >= DUEL_OVER_PHASE) return won_card();
         if (effect == 0) return duel_card();
     }
     return 0;
@@ -478,6 +503,9 @@ static void set_texts_again(int mode)
             (DUEL_EFFECT_STATE_CARD_VIEWER | DUEL_EFFECT_STATE_FLAG_INITIALIZED) && gDuel_pCardViewerTextBox)
         set_box_again(gDuel_pCardViewerTextBox, (u16)gDuel_wViewerCardID);
     gDuel_wSelectedCardID = selected;
+    /* The results' page as the game draws it when it is turned: SPOILS names the card won, Game > Card drops' pages
+     * the others. */
+    if (results_up()) Duel_ShowResultPage((s8)gDuel_pResultDisplayState->page_index);
 }
 
 /* The big card's pictures and plate put in their place again, by the game's own end of its read
