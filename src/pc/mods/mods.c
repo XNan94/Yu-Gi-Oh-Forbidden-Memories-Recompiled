@@ -207,6 +207,7 @@ static int region_count;
  * battle slot that loads it (Mods_ModelWindow) or for a native extra
  * (host_disc_read, at Mods_ModelSector). */
 #include "saved_text.inc"
+#include "pc/free_duel/face_entry.h"
 #include "mod_budget.h"
 typedef struct {
     int mod;
@@ -6744,6 +6745,27 @@ static unsigned hash_without_live(const JsonValue *root)
         if (!strcmp(name, "drops") || !strcmp(name, "decks") || !strcmp(name, "ui") ||
             !strcmp(name, "packs") || !strcmp(name, "pack_shop") || !strcmp(name, "passwords") ||
             !strcmp(name, "tower")) continue;
+        if (!strcmp(name, "duelists") && Json_TypeOf(member) == JSON_ARRAY) {
+            /* A face may change, and an entry that is only one come and go (Duelists_PortraitsRefresh); the
+             * others keep their place in the list, by which one without an id is known. */
+            const JsonValue *entry, *value;
+            unsigned place = 0;
+            for (entry = Json_At(member, 0); entry; entry = Json_Next(entry), place++) {
+                if (Duelists_FaceEntry(entry)) continue;
+                h = (h ^ (place + 1)) * 16777619u;
+                if (Json_TypeOf(entry) != JSON_OBJECT) {
+                    h = (h ^ Json_Hash(2166136261u, entry)) * 16777619u;
+                    continue;
+                }
+                for (value = Json_At(entry, 0); value; value = Json_Next(value)) {
+                    if (!strcmp(Json_Name(value), "portrait")) continue;
+                    for (name = Json_Name(value); *name; name++) h = (h ^ (unsigned char)*name) * 16777619u;
+                    h = (h ^ 0xFFu) * 16777619u;
+                    h = (h ^ Json_Hash(2166136261u, value)) * 16777619u;
+                }
+            }
+            continue;
+        }
         if (!strcmp(name, "data") && Json_TypeOf(member) == JSON_ARRAY) {
             int i, count = Json_Count(member), any = 0;
             unsigned dh = 2166136261u;
@@ -6830,7 +6852,7 @@ int Mods_RereadCards(int index, char *why, size_t why_size)
     hash = hash_without_live(root);
     new_hash = hash_without_live(new_root);
     if (hash != new_hash) {
-        snprintf(why, why_size, "more than cards, passwords, drops, decks, packs, the tower, the map and the duel's screen changed");
+        snprintf(why, why_size, "more than cards, passwords, drops, decks, faces, packs, the tower, the map and the duel's screen changed");
         Json_Free(temp.manifest);
         return 0;
     }

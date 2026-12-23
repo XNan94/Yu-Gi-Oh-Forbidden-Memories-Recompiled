@@ -161,6 +161,15 @@ void Duelists_Frame(void);
  * So a portrait is as sharp as the file is, and nothing more is asked of the
  * mod. */
 const unsigned char *Duelists_Portrait(int duelist);
+/* The in-game editor's Save: the faces of the mods' lists as they are now
+ * (Mods_LiveManifest). Only a "portrait" may have changed, or an entry that is
+ * nothing but a face (face_entry.h: "replace", with or without a "portrait")
+ * have come or gone; mods.c refuses the rest. Check says why not
+ * when another entry replaces the same duelist. Again is 1 once after a face
+ * changed: the Free Duel screen draws its page again. */
+int Duelists_PortraitsCheck(char *why, size_t size);
+void Duelists_PortraitsRefresh(void);
+int Duelists_PortraitsAgain(void);
 /* A duelist's own large character, its "bust" (busts.h): the bust's number,
  * -1 for none (the campaign's character of its base, if any, then).
  * "replace_bust": true on a "replace" entry makes it the campaign's too:
