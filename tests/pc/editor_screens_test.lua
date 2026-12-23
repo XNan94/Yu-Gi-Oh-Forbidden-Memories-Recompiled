@@ -25,9 +25,11 @@ function ui.text(x, middle, text, color) texts[#texts + 1] = {x = x, middle = mi
 local pictures = {}     -- every ui.picture call: {x = , y = , w = , h = , source = , small = , see_through = , why = }
 local picture_fails = {} -- the source whose picture cannot be read, with its why
 local folders = {}      -- every ui.folder call
+local folder_now = nil  -- the last one's
 local order = {}        -- "folder" ("none" for no mod) and "picture", in the order they were called
 function ui.folder(name)
     folders[#folders + 1] = name
+    folder_now = name
     order[#order + 1] = name and "folder" or "none"
     return name
 end
@@ -42,6 +44,7 @@ end
 local chosen = {}       -- every ui.choose_picture call: {card = , why = }
 local choose_why = nil  -- what the chooser refuses with, when it does
 function ui.choose_picture(card)
+    if not folder_now then return nil, "no mod's folder to put it in" end -- as the game (editor_ui.c)
     chosen[#chosen + 1] = {card = card, why = choose_why}
     if choose_why then return nil, choose_why end
     return true
@@ -5805,6 +5808,8 @@ check("48. packs: made, named, priced, filled, a second rarity, and moved", func
         key("enter")
         press("Done")
         assert(has("250"), touch .. ": priced")
+        for _ = 1, 9 do event({type = "wheel", x = 700, y = 500, wheel = -1}) end -- under a finger's window
+        show()
         press("Its cards")
         press("Add a card")
         type("Kuriboh")
@@ -5832,6 +5837,122 @@ check("48. packs: made, named, priced, filled, a second rarity, and moved", func
         assert(#saved[3].members.packs == 1 and saved[3].members.packs[1].name == "Pack 1!" and saved[3].members.packs[1].id == "pack-1", touch .. ": renamed")
     end
     ui.touch = 0
+end)
+
+check("48b. packs: the picture, chosen, shown whole, taken out", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        local colors = dofile(folder .. "widgets.lua").colors
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        local function drops(path)
+            local n = 0
+            for _, each in ipairs(dropped) do if each.path == path then n = n + 1 end end
+            return n
+        end
+        local function answer(path)
+            event({type = "picture", card = "pack-pack-1", path = path})
+            show()
+        end
+        tab("Packs")
+        press("New")
+        press("Save")
+        assert(not has("Its picture is shown") and has("A card's art  (the game's)"), touch .. ": none at first")
+        assert(has("Price in starchips") and has("Cards a pack") and has("Times one save may buy it"), touch .. ": the other lines are there")
+
+        press("Picture")
+        assert(button_of("Take out").color == colors.disabled, touch .. ": nothing to take out")
+        choose_why = "a file is being chosen already"
+        press("Choose...")
+        choose_why = nil
+        assert(chosen[#chosen].card == "pack-pack-1", touch .. ": asked for by the pack's id")
+        assert(has_part("a file is being chosen already") and not project_unsaved(), touch .. ": refused, and said")
+
+        press("Choose...")
+        answer("images/a.png")
+        assert(has("images/a.png") and pictures[#pictures].source == "images/a.png", touch .. ": shown and drawn")
+        picture_fails["images/a.png"] = "not a PNG"
+        show()
+        assert(has("not a PNG"), touch .. ": why it cannot be drawn")
+        picture_fails["images/a.png"] = nil
+        press("Choose...")
+        answer("images/b.png")
+        assert(has("images/b.png") and pictures[#pictures].source == "images/b.png", touch .. ": another in its place")
+        press("Done")
+        assert(has("images/b.png") and has("In a card's frame  (the game's)"), touch .. ": both lines")
+        press("Its picture is shown")
+        assert(has("Whole"), touch .. ": whole")
+        press("Save")
+        local pack = saved[2].members.packs[1]
+        assert(pack.image == "images/b.png" and pack.image_style == "full", touch .. ": saved")
+        assert(drops("images/a.png") == 1 and drops("images/b.png") == 0, touch .. ": only the file no pack names is dropped")
+
+        -- A card's picture asked for after a pack's goes to the card.
+        press("Cards")
+        press("001  Card 1")
+        press("Effects, frame, text")
+        press("The disc's")
+        press("Choose...")
+        event({type = "picture", card = 1, path = "images/one.png"})
+        show()
+        press("Save")
+        assert(saved[3].cards[1].art == "images/one.png" and drops("images/b.png") == 0, touch .. ": a card's")
+
+        tab("Packs")
+        press("Picture")
+        press("Take out")
+        press("Done")
+        assert(not has("Its picture is shown"), touch .. ": its line goes too")
+        press("Save")
+        pack = saved[4].members.packs[1]
+        assert(pack.image == nil and pack.image_style == nil and drops("images/b.png") == 1, touch .. ": taken out")
+
+        -- The answer finds the pack where it is by then, or gone.
+        press("Picture")
+        press("Choose...")
+        press("Done")
+        press("New")
+        press("Up")
+        answer("images/c.png")
+        press("Save")
+        local packs = saved[5].members.packs
+        assert(packs[1].id == "pack-2" and packs[1].image == nil and packs[2].image == "images/c.png", touch .. ": of the pack asked for")
+        press("Pack 1")
+        press("Picture")
+        press("Choose...")
+        press("Done")
+        press("Remove")
+        answer("images/d.png")
+        press("Save")
+        packs = saved[6].members.packs
+        assert(#packs == 1 and packs[1].image == nil and drops("images/d.png") == 1, touch .. ": the pack is gone, the file goes too")
+        assert(drops("images/c.png") == 1, touch .. ": and the removed pack's")
+    end
+    ui.touch = 0
+end)
+
+check("48c. packs of a file written by hand: an id twice, and a picture that is no path", function()
+    local list = {{name = "Rare Pack", cards = {["7"] = 1}}, {name = "Rare Pack", cards = {["7"] = 1}, image = 12, image_style = "full"}}
+    start({mods = {{name = "Old", folder = "old"}},
+           manifests = {old = {id = "mod", name = "Old", packs = setmetatable(list, {__list = true})}}})
+    press("Old")
+    while not has("Packs") do press("More") end
+    press("Packs")
+    local second
+    for _, t in ipairs(texts) do if t.text == "Rare Pack" and (not second or t.x == second.x and t.middle > second.middle) then second = t end end
+    event({type = "down", x = second.x, y = second.middle, button = 1})
+    event({type = "up", x = second.x, y = second.middle, button = 1})
+    show()
+    assert(has_part("Another pack has its id") and not has("Its picture is shown"), "the second, with no picture to show whole")
+    press("Picture")
+    press("Choose...")
+    event({type = "picture", card = "pack-rare-pack", path = "images/a.png"})
+    show()
+    assert(has("images/a.png"), "on the pack it was chosen for")
+    press("Save")
+    local packs = saved[1].members.packs
+    assert(packs[1].image == nil and packs[2].image == "images/a.png", "and saved there")
 end)
 
 check("49. the tower: a floor with its opponent, deck and reward", function()

@@ -652,8 +652,9 @@ return function(app)
             -- A second press while one is open is refused, and the first is still awaited.
             local ok, why
             if added then ok, why = ui.choose_picture(row_id.key) else ok, why = ui.choose_picture(id) end
-            if ok then asked = {project = app.project, item = added and row_id or nil,
-                                part = key == "art_choose" and "art" or "thumbnail"}
+            if ok then
+                asked = {project = app.project, item = added and row_id or nil, part = key == "art_choose" and "art" or "thumbnail"}
+                app.picture_to = "cards"
             else app.message = why end
         elseif key == "art_none" then
             if added then
