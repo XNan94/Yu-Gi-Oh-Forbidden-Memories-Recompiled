@@ -57,6 +57,8 @@ extern unsigned char gDuel_abCardLevelAttr[];
 static int edit_now_flag = 0;
 void DuelUi_Refresh(void); /* duel_ui.h, which brings the game's types: this file builds without them in tests */
 const char *PackShop_OnScreen(void); /* pack_shop.h: this file builds without game headers in tests */
+int PackShop_CanRefresh(char *why, size_t size);
+void PackShop_Refresh(void);
 
 static int clicked_ui = -1;
 
@@ -1746,7 +1748,7 @@ static int project_apply(lua_State *L)
         lua_pushstring(L, why);
         return 2;
     }
-    if (!Cards_RefreshCheck(why, sizeof(why))) {
+    if (!Cards_RefreshCheck(why, sizeof(why)) || !PackShop_CanRefresh(why, sizeof(why))) {
         Mods_RereadUndo(found);
         lua_pushnil(L);
         lua_pushstring(L, why);
@@ -1765,6 +1767,7 @@ static int project_apply(lua_State *L)
     /* After the cards, and always: a pool names its cards, and one of them may have another name now. */
     Tables_RefreshPools();
     DuelUi_Refresh();
+    PackShop_Refresh();
     lua_pushboolean(L, 1);
     return 1;
 }

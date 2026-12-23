@@ -6698,8 +6698,8 @@ long Mods_EachFusion(const char *id, int (*each)(const JsonValue *, long, void *
 unsigned Mods_FusionsHash(int index) { return at(index) && mods[index].fusions.filled ? mods[index].fusions.hash : 0; }
 unsigned Mods_CardsHash(int index) { return at(index) && mods[index].cards.filled ? mods[index].cards.hash : 0; }
 long Mods_FusionsSize(int index) { return at(index) && mods[index].fusions.found ? mods[index].fusions.end - mods[index].fusions.start : 0; }
-/* FNV over a manifest root's members in order, leaving out the live keys ("drops", "decks" and "ui"):
- * Mods_RereadCards lets those change, because a Save rewrites them for the mods that build them.
+/* FNV over a manifest root's members in order, leaving out the live keys ("drops", "decks", "ui", "packs",
+ * "pack_shop"): Mods_RereadCards lets those change, because a Save rewrites them for the mods that build them.
  * cards.c entry_shape_hash hashes member by member the same way. */
 static unsigned hash_without_live(const JsonValue *root)
 {
@@ -6709,7 +6709,8 @@ static unsigned hash_without_live(const JsonValue *root)
     for (member = Json_At(root, 0); member; member = Json_Next(member)) {
         const char *name = Json_Name(member);
         unsigned mh;
-        if (!strcmp(name, "drops") || !strcmp(name, "decks") || !strcmp(name, "ui")) continue;
+        if (!strcmp(name, "drops") || !strcmp(name, "decks") || !strcmp(name, "ui") ||
+            !strcmp(name, "packs") || !strcmp(name, "pack_shop")) continue;
         for (; *name; name++) h = (h ^ (unsigned char)*name) * 16777619u;
         h = (h ^ 0xFFu) * 16777619u;
         mh = Json_Hash(2166136261u, member);
@@ -6732,7 +6733,7 @@ static struct {
  * (hash_without_pools), and the held fusions span hash must match the new one. On accept replace
  * the held cards span (found/filled/start/end/hash) with the new one and keep the new manifest as
  * the pools' document, since its strings are held elsewhere; return 1. On refusal change nothing,
- * write why into `why` (example: "more than cards, drops, decks and the duel's screen changed") and return 0. Refused
+ * write why into `why` (example: "more than cards, drops, decks, packs and the duel's screen changed") and return 0. Refused
  * when the mod is not active, broken or replay-held. */
 int Mods_RereadCards(int index, char *why, size_t why_size)
 {
@@ -6781,7 +6782,7 @@ int Mods_RereadCards(int index, char *why, size_t why_size)
     hash = hash_without_live(root);
     new_hash = hash_without_live(new_root);
     if (hash != new_hash) {
-        snprintf(why, why_size, "more than cards, drops, decks and the duel's screen changed");
+        snprintf(why, why_size, "more than cards, drops, decks, packs and the duel's screen changed");
         Json_Free(temp.manifest);
         return 0;
     }
