@@ -31,6 +31,9 @@ void Cards_SetClicked(int card);
  * defense of every card the tables have. Nothing is sorted again: a row keeps its place. */
 void Cards_OnScreenHold(void);
 void Cards_OnScreenRefresh(void);
+/* Campaign map live refresh: Map_Refresh() asks Cards_OnScreenPoll() to reload the open map's location table once the
+ * map is up and still. */
+void Map_Refresh(void);
 /* The rest of what a screen already drawn shows of its cards, their names, texts and pictures, which only the game can
  * draw again: Cards_OnScreenRefresh asks for it, and this does it in the game's own frames, the way the screen first
  * did. The big card's record is read from the disc again, which puts its plate and pictures back as they are now; the

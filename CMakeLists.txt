@@ -801,6 +801,11 @@ if(BUILD_TESTING)
     target_include_directories(memories_mods_signature_test PRIVATE src)
     target_link_libraries(memories_mods_signature_test PRIVATE m Threads::Threads PNG::PNG)
     add_test(NAME pc_mods_signature COMMAND memories_mods_signature_test)
+    # The campaign map's patches of a Save in the in-game editor, against a fresh start.
+    add_executable(memories_mods_map_live_test tests/pc/mods_map_live_test.c ${MOD_TEST_SOURCES})
+    target_include_directories(memories_mods_map_live_test PRIVATE src)
+    target_link_libraries(memories_mods_map_live_test PRIVATE m Threads::Threads PNG::PNG)
+    add_test(NAME pc_mods_map_live COMMAND memories_mods_map_live_test)
     # A replay's mod set (mods.h, Mods_ReplayBegin): from boot and from a start state.
     add_executable(memories_mods_replay_test tests/pc/mods_replay_test.c ${MOD_TEST_SOURCES})
     target_include_directories(memories_mods_replay_test PRIVATE src)

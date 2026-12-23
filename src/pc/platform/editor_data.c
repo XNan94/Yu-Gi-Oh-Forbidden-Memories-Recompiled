@@ -1755,10 +1755,17 @@ static int project_apply(lua_State *L)
         return 2;
     }
     Recorder_HostAction("Applying an edited mod");
+    if (!Mods_ReapplyMapPatches(found)) {
+        Mods_RereadUndo(found);
+        lua_pushnil(L);
+        lua_pushstring(L, "the game could not take the map's changes");
+        return 2;
+    }
     /* What the screens already drawn show of their cards, before the tables change and after. */
     Cards_OnScreenHold();
     if (!Cards_Refresh(why, sizeof(why))) {
         Mods_RereadUndo(found);
+        Mods_ReapplyMapPatches(found);
         lua_pushnil(L);
         lua_pushstring(L, why);
         return 2;
@@ -1768,6 +1775,7 @@ static int project_apply(lua_State *L)
     Tables_RefreshPools();
     DuelUi_Refresh();
     PackShop_Refresh();
+    Map_Refresh();
     lua_pushboolean(L, 1);
     return 1;
 }

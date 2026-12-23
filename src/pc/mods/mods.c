@@ -6698,8 +6698,40 @@ long Mods_EachFusion(const char *id, int (*each)(const JsonValue *, long, void *
 unsigned Mods_FusionsHash(int index) { return at(index) && mods[index].fusions.filled ? mods[index].fusions.hash : 0; }
 unsigned Mods_CardsHash(int index) { return at(index) && mods[index].cards.filled ? mods[index].cards.hash : 0; }
 long Mods_FusionsSize(int index) { return at(index) && mods[index].fusions.found ? mods[index].fusions.end - mods[index].fusions.start : 0; }
+/* True for a "data" entry that is a "patch" (no "replace") of \DATA\WA_MRG.MRG;1 whose every byte
+ * lies inside one of the two campaign map location tables (sectors 8153 and 8311, offset 0x11A8, 1056 bytes). */
+static int map_patch(const JsonValue *entry)
+{
+    static const long table_off = 0x11A8;
+    static const long table_len = 16 * 66;
+    const char *file = Json_String(Json_Member(entry, "file"), NULL);
+    const JsonValue *patch = Json_Member(entry, "patch");
+    int p, runs;
+    long start1, start2;
+
+    if (Json_Member(entry, "replace") || !patch || Json_TypeOf(patch) != JSON_ARRAY) return 0;
+    if (!file || strcmp(file, "\\DATA\\WA_MRG.MRG;1") != 0) return 0;
+    start1 = 8153L * SECTOR + table_off;
+    start2 = 8311L * SECTOR + table_off;
+    runs = Json_Count(patch);
+    for (p = 0; p < runs; p++) {
+        const JsonValue *run = Json_At(patch, p);
+        long at = Json_Number(Json_Member(run, "at"), -1);
+        const char *text = Json_String(Json_Member(run, "bytes"), NULL);
+        unsigned char *bytes = NULL;
+        int length;
+        if (at < 0 || !text) return 0;
+        length = read_bytes(text, &bytes);
+        free(bytes);
+        if (length < 0 || length > table_len) return 0;
+        if (!((at >= start1 && at + length <= start1 + table_len) ||
+              (at >= start2 && at + length <= start2 + table_len))) return 0;
+    }
+    return 1;
+}
+
 /* FNV over a manifest root's members in order, leaving out the live keys ("drops", "decks", "ui", "packs",
- * "pack_shop"): Mods_RereadCards lets those change, because a Save rewrites them for the mods that build them.
+ * "pack_shop") and map-table patches in "data": Mods_RereadCards lets those change, because a Save rewrites them.
  * cards.c entry_shape_hash hashes member by member the same way. */
 static unsigned hash_without_live(const JsonValue *root)
 {
@@ -6711,6 +6743,21 @@ static unsigned hash_without_live(const JsonValue *root)
         unsigned mh;
         if (!strcmp(name, "drops") || !strcmp(name, "decks") || !strcmp(name, "ui") ||
             !strcmp(name, "packs") || !strcmp(name, "pack_shop")) continue;
+        if (!strcmp(name, "data") && Json_TypeOf(member) == JSON_ARRAY) {
+            int i, count = Json_Count(member), any = 0;
+            unsigned dh = 2166136261u;
+            for (i = 0; i < count; i++) {
+                const JsonValue *entry = Json_At(member, i);
+                if (map_patch(entry)) continue;
+                any = 1;
+                dh = (dh ^ Json_Hash(2166136261u, entry)) * 16777619u;
+            }
+            if (!any) continue;
+            for (; *name; name++) h = (h ^ (unsigned char)*name) * 16777619u;
+            h = (h ^ 0xFFu) * 16777619u;
+            h = (h ^ dh) * 16777619u;
+            continue;
+        }
         for (; *name; name++) h = (h ^ (unsigned char)*name) * 16777619u;
         h = (h ^ 0xFFu) * 16777619u;
         mh = Json_Hash(2166136261u, member);
@@ -6782,7 +6829,7 @@ int Mods_RereadCards(int index, char *why, size_t why_size)
     hash = hash_without_live(root);
     new_hash = hash_without_live(new_root);
     if (hash != new_hash) {
-        snprintf(why, why_size, "more than cards, drops, decks, packs and the duel's screen changed");
+        snprintf(why, why_size, "more than cards, drops, decks, packs, the map and the duel's screen changed");
         Json_Free(temp.manifest);
         return 0;
     }
@@ -6850,6 +6897,150 @@ const JsonValue *Mods_LiveManifest(int index)
     if (mods[index].live_manifest) return Json_Root(mods[index].live_manifest);
     return Mods_Manifest(index);
 }
+
+/* One byte run of mod `mod` onto a list, split at the sector boundaries it crosses, as add_patch splits it. */
+static int append_run(Patch **list, int *count, int *capacity, int mod, int file, int lba, int offset,
+                      const unsigned char *bytes, int length)
+{
+    while (length > 0) {
+        int here = SECTOR - offset;
+        Patch *piece;
+        if (here > length) here = length;
+        if (*count >= *capacity) {
+            int wanted = *capacity ? *capacity * 2 : 16;
+            Patch *next = realloc(*list, (size_t)wanted * sizeof(*next));
+            if (!next) return 0;
+            *list = next;
+            *capacity = wanted;
+        }
+        piece = &(*list)[*count];
+        if (!(piece->bytes = malloc((size_t)here))) return 0;
+        memcpy(piece->bytes, bytes, (size_t)here);
+        piece->mod = mod;
+        piece->file = file;
+        piece->lba = lba;
+        piece->offset = offset;
+        piece->length = here;
+        (*count)++;
+        bytes += here;
+        length -= here;
+        offset = 0;
+        lba++;
+    }
+    return 1;
+}
+
+/* disc_files[] in the order a start leaves it, which Mods_DiscSignature hashes: as the active mods' "data" names them,
+ * in load order; then what else is still in use. A file nothing names any more goes. */
+static void order_disc_files(void)
+{
+    DiscFile sorted[REGIONS_MAX];
+    int number[REGIONS_MAX], placed = 0, i, e, previous = -1;
+    for (i = 0; i < disc_file_count; i++) number[i] = -1;
+    for (;;) {
+        const JsonValue *data;
+        int mod = -1;
+        for (i = 0; i < mod_count; i++) {
+            if (!mods[i].active || mods[i].broken) continue;
+            if (previous >= 0 && Mods_Sequence(i) <= Mods_Sequence(previous)) continue;
+            if (mod < 0 || Mods_Sequence(i) < Mods_Sequence(mod)) mod = i;
+        }
+        if (mod < 0) break;
+        previous = mod;
+        data = Json_Member(Mods_LiveManifest(mod), "data");
+        for (e = 0; e < Json_Count(data); e++) {
+            const char *file = Json_String(Json_Member(Json_At(data, e), "file"), NULL);
+            int lba = -1;
+            unsigned size = 0;
+            if (!file || Memories_DiscOriginalFileInfo(file, &lba, &size)) continue;
+            for (i = 0; i < disc_file_count; i++)
+                if (disc_files[i].retail_lba == lba && number[i] < 0) number[i] = placed++;
+        }
+    }
+    for (i = 0; i < disc_file_count; i++) {
+        int used = disc_files[i].reserved != 0;
+        for (e = 0; e < region_count; e++) used |= regions[e].file == i;
+        for (e = 0; e < patch_count; e++) used |= patches[e].file == i;
+        if (number[i] < 0 && used) number[i] = placed++;
+    }
+    for (i = 0; i < disc_file_count; i++) if (number[i] >= 0) sorted[number[i]] = disc_files[i];
+    for (i = 0; i < region_count; i++) if (regions[i].file >= 0) regions[i].file = number[regions[i].file];
+    for (i = 0; i < patch_count; i++) if (patches[i].file >= 0) patches[i].file = number[patches[i].file];
+    memcpy(disc_files, sorted, (size_t)placed * sizeof(disc_files[0]));
+    disc_file_count = placed;
+}
+
+int Mods_ReapplyMapPatches(int index)
+{
+    const JsonValue *data;
+    Patch *added = NULL;
+    int i, p, kept = 0, insert_at, files = disc_file_count;
+    int old_count = 0, new_count = 0, capacity = 0;
+
+    if (!at(index) || !mods[index].active || mods[index].broken) return 1;
+
+    /* All of the mod's runs again, in its order, not the map's alone: they may stand between others. */
+    data = Json_Member(Mods_LiveManifest(index), "data");
+    for (i = 0; i < Json_Count(data); i++) {
+        const JsonValue *entry = Json_At(data, i), *patch = Json_Member(entry, "patch");
+        const char *file = Json_String(Json_Member(entry, "file"), NULL);
+        int named = -1, lba = (int)Json_Number(Json_Member(entry, "lba"), 0);
+        unsigned size = 0;
+        if (!patch) continue;
+        if (file) {
+            if (Memories_DiscOriginalFileInfo(file, &lba, &size) || lba < 0) goto fail;
+            if ((named = disc_file(lba, size)) < 0) goto fail;
+            lba = 0;
+        }
+        for (p = 0; p < Json_Count(patch); p++) {
+            const JsonValue *run = Json_At(patch, p);
+            const long start = Json_Number(Json_Member(run, "at"), -1);
+            const char *text = Json_String(Json_Member(run, "bytes"), NULL);
+            unsigned char *bytes = NULL;
+            const int length = start >= 0 && text ? read_bytes(text, &bytes) : -1;
+            const int ok = length >= 0 && append_run(&added, &new_count, &capacity, index, named,
+                                                     lba + (int)(start / SECTOR), (int)(start % SECTOR), bytes, length);
+            free(bytes);
+            if (!ok) goto fail;
+        }
+    }
+    for (i = 0; i < patch_count; i++) old_count += patches[i].mod == index;
+    if (patch_count - old_count + new_count > PATCHES_MAX) {
+        say("%s: more than %d patched byte runs", mods[index].id, PATCHES_MAX);
+        goto fail;
+    }
+
+    overrides_live = 0;
+    __asm__ volatile("" ::: "memory");
+    for (i = 0; i < patch_count; i++) {
+        if (patches[i].mod == index) {
+            free(patches[i].bytes);
+            continue;
+        }
+        patches[kept++] = patches[i];
+    }
+    patch_count = kept;
+    /* Before those of the mods loaded after it: a later patch wins. */
+    for (insert_at = 0; insert_at < patch_count; insert_at++)
+        if (Mods_Sequence(patches[insert_at].mod) > Mods_Sequence(index)) break;
+    if (new_count > 0) {
+        memmove(&patches[insert_at + new_count], &patches[insert_at],
+                (size_t)(patch_count - insert_at) * sizeof(patches[0]));
+        memcpy(&patches[insert_at], added, (size_t)new_count * sizeof(added[0]));
+        patch_count += new_count;
+    }
+    free(added);
+    order_disc_files();
+    publish_overrides();
+    return 1;
+
+fail:
+    for (i = 0; i < new_count; i++) free(added[i].bytes);
+    free(added);
+    disc_file_count = files; /* one registered just now is the last, and of nobody */
+    return 0;
+}
+
 const char *Mods_Metadata(int index, const char *key) { return Json_String(Json_Member(Mods_Manifest(index), key), ""); }
 const char *Mods_Directory(int index) { return at(index) ? mods[index].directory : ""; }
 const char *Mods_Origin(int index) { return at(index) ? mods[index].origin : ""; }
