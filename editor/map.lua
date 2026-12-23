@@ -16,6 +16,12 @@ return function(app)
         at, row, erow = 0, 1, 1
         disc = disc or (yfm.cards.map and yfm.cards.map())
         shut()
+        local first = app.start_place()
+        if first then
+            at = first - 1
+            w:scroll_to("map_places", at + 1)
+            app.message = name(at) .. " is on the screen."
+        end
     end
     -- Back closes the innermost thing open, at the line it was opened from.
     function screen.back()

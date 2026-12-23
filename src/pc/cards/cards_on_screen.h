@@ -13,6 +13,8 @@ int Cards_OnScreenId(void);
  * Duel screen's duelist under its cursor once the screen is up, or the opponent of a duel against the CPU. 0
  * too whenever a card is on screen, which the editor opens on instead (Cards_OnScreen, Cards_OnScreenId). */
 int Cards_OnScreenDuelist(void);
+/* The campaign map's place under the cursor (0 to 15), or -1 for none. */
+int Cards_OnScreenPlace(void);
 /* The same of the big card at x, y of the game's picture (0 to 319 across the 4:3 picture, 0 to 239 down, as
  * host->pointer gives them): the card viewer's or the Library's, once it is in its place and until it closes, or a
  * card of the player's hand or of the field in a duel; 0 for none there, or one the player may not know. */

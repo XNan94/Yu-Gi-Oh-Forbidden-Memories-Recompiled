@@ -36,6 +36,8 @@
 #include "pc/free_duel/duelists.h"
 #include <string.h>
 
+extern u8 gCampaignMap_Location; /* overlays/overworld/live_state.h */
+
 /* A card id as the disc knows it (1 to CARD_COUNT), or 0. */
 static int disc_card(int id)
 {
@@ -167,6 +169,13 @@ int Cards_OnScreenDuelist(void)
     if (!Cards_InDuel()) return 0;
     /* Against the CPU the opponent is the AI's; with two players gDuel_bOpponentID is negative. */
     return gDuel_bOpponentID > 0 ? (int)gDuel_bOpponentID : 0;
+}
+
+int Cards_OnScreenPlace(void)
+{
+    if ((gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK) != MAIN_MODE_CAMPAIGN_MAP) return -1;
+    if (!(gMain_bActiveModeState & MAIN_MODE_STATE_STARTED)) return -1;
+    return gCampaignMap_Location < 16 ? (int)gCampaignMap_Location : -1;
 }
 
 /* --- the numbers a screen keeps of its cards --------------------------- */

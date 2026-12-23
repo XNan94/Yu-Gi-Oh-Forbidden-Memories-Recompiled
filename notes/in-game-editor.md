@@ -531,6 +531,7 @@ Duelists tab chooses that duelist's row when the mod replaces it. A duelist a mo
 (`yfm.cards.on_screen_duelist_own`); one without an id of its own shows the list of mods.
 On the card pack shop, the mod that owns the pack on the screen opens on the **Packs** tab with that pack chosen
 (`yfm.cards.on_screen_pack`).
+On the campaign map, the same mod opens on the **Map** tab with the place under the cursor chosen (`yfm.cards.on_screen_place`).
 
 ## A click on the card
 
