@@ -225,7 +225,7 @@ static RitualRule *rituals;
 static int ritual_count, ritual_room;
 static PoolEdit *edits;
 static int edit_count, edit_room;
-/* Set while Tables_RefreshPools reads the pools again: a start wrote those notes already. */
+/* Set while Tables_RefreshPools or Tables_RefreshPasswords reads its tables again: a start wrote those notes already. */
 static int pools_refreshing;
 #define POOL_NOTE(...) do { if (!pools_refreshing) Mods_Note(__VA_ARGS__); } while (0)
 typedef struct {
@@ -2330,14 +2330,14 @@ static void read_shop_entry(const char *mod, const char *where, const JsonValue 
             out->set |= SHOP_PASSWORD;
             out->own = read == 2;
         } else {
-            Mods_Note(mod, "%s: \"password\" is up to 8 digits (\"00000001\"), \"card number\", or \"\" for none", where);
+            POOL_NOTE(mod, "%s: \"password\" is up to 8 digits (\"00000001\"), \"card number\", or \"\" for none", where);
         }
     }
-    if (starchips && percent) Mods_Note(mod, "%s: \"starchips\" and \"starchips_percent\" both; \"starchips\" used", where);
+    if (starchips && percent) POOL_NOTE(mod, "%s: \"starchips\" and \"starchips_percent\" both; \"starchips\" used", where);
     if (starchips) {
         n = Json_Number(starchips, -1);
         if (Json_TypeOf(starchips) != JSON_NUMBER || n < 0 || n > STARCHIP_MAX) {
-            Mods_Note(mod, "%s: \"starchips\" is a whole number, 0 to %ld", where, STARCHIP_MAX);
+            POOL_NOTE(mod, "%s: \"starchips\" is a whole number, 0 to %ld", where, STARCHIP_MAX);
         } else {
             out->price = (unsigned)n;
             out->set |= SHOP_PRICE;
@@ -2345,7 +2345,7 @@ static void read_shop_entry(const char *mod, const char *where, const JsonValue 
     } else if (percent) {
         n = Json_Number(percent, -1);
         if (Json_TypeOf(percent) != JSON_NUMBER || n < 0 || n > 1000) {
-            Mods_Note(mod, "%s: \"starchips_percent\" is a whole number, 0 to 1000", where);
+            POOL_NOTE(mod, "%s: \"starchips_percent\" is a whole number, 0 to 1000", where);
         } else {
             out->price = (unsigned)n;
             out->set |= SHOP_PERCENT;
@@ -2377,7 +2377,7 @@ static void read_passwords(const char *mod, const JsonValue *table)
     ShopEntry shop;
     if (!table) return;
     if (Json_TypeOf(table) != JSON_OBJECT) {
-        Mods_Note(mod, "\"passwords\" is an object: {\"Blue-eyes White Dragon\": {\"password\": \"00000001\", "
+        POOL_NOTE(mod, "\"passwords\" is an object: {\"Blue-eyes White Dragon\": {\"password\": \"00000001\", "
                   "\"starchips\": 100}}");
         return;
     }
@@ -2389,7 +2389,7 @@ static void read_passwords(const char *mod, const JsonValue *table)
             if (all != (pass == 0)) continue;
             snprintf(where, sizeof(where), "passwords \"%s\"", name);
             if (Json_TypeOf(entry) != JSON_OBJECT) {
-                Mods_Note(mod, "%s: an entry is {\"password\": \"00000001\", \"starchips\": 100}", where);
+                POOL_NOTE(mod, "%s: an entry is {\"password\": \"00000001\", \"starchips\": 100}", where);
                 continue;
             }
             if (all) {
@@ -2401,7 +2401,7 @@ static void read_passwords(const char *mod, const JsonValue *table)
             }
             id = Cards_Named(name);
             if (id <= 0) {
-                Mods_Note(mod, "%s: no card by that name or number", where);
+                POOL_NOTE(mod, "%s: no card by that name or number", where);
                 continue;
             }
             read_shop_entry(mod, where, entry, &shop);
@@ -2582,6 +2582,14 @@ static void clear_pools(void)
     forget_pools();
 }
 
+/* Every card's password and price as the disc has them. */
+static void clear_passwords(void)
+{
+    memset(shop_set, 0, sizeof(shop_set));
+    memset(shop_from, 0, sizeof(shop_from));
+    shop_count = 0;
+}
+
 void Tables_Clear(void)
 {
     tables_generation++;
@@ -2590,9 +2598,7 @@ void Tables_Clear(void)
     equip_count = ritual_count = bonus_count = 0;
     equip_changes++;
     overflow_starchips = chest_limit = 0;
-    memset(shop_set, 0, sizeof(shop_set));
-    memset(shop_from, 0, sizeof(shop_from));
-    shop_count = 0;
+    clear_passwords();
     equip_default = 0;
     equip_default_set = 0;
     memset(limit_stat, 0, sizeof(limit_stat));
@@ -2695,5 +2701,18 @@ void Tables_RefreshPools(void)
         read_pool_folder("user", Paths_UserDir(), 1);
     }
     tables_generation++;
+    pools_refreshing = 0;
+}
+
+void Tables_RefreshPasswords(void)
+{
+    int i;
+    pools_refreshing = 1;
+    clear_passwords();
+    /* In a start's order: the later mod's price wins. */
+    for (i = 0; i < Mods_LoadedCount(); i++) {
+        const int mod = Mods_Loaded(i);
+        if (Mods_Active(mod)) read_passwords(Mods_Id(mod), Json_Member(Mods_LiveManifest(mod), "passwords"));
+    }
     pools_refreshing = 0;
 }

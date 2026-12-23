@@ -9,7 +9,8 @@
  *    the row under the cursor in the active pane's list;
  *  - the duel's own cursors: the hand's slot or the field cell, through the same tables
  *    DuelScene_UpdateHandActions and DuelField_RefreshCursorCardInfo read;
- *  - the results screen's first page, SPOILS, once the duel is over: the card won.
+ *  - the results screen's first page, SPOILS, once the duel is over: the card won;
+ *  - the Password screen, the card its password gave, once it has turned in.
  * A card a mod added is given by the disc card it is a copy of, Cards_BaseId. */
 #include "cards_on_screen.h"
 #include "cards.h"
@@ -39,12 +40,14 @@
 #include "overlays/free_duel/free_duel.h"
 #include "overlays/overworld/live_state.h"
 #include "overlays/overworld/location_table.h"
+#include "overlays/password/module_state.h"
 #include "pc/free_duel/duelists.h"
 #include <string.h>
 
 /* The overlay's own (src/overlays/overworld/set_location.c). */
 void CampaignMap_SetCameraFromLocation(s32 location);
 void CampaignMap_RebuildLocationObjects(s32 location);
+void Password_AskAgain(void); /* overlays/password/shop.c */
 
 static int refresh_map;
 
@@ -100,6 +103,18 @@ static int build_deck_card(void)
 {
     if (!gBuildDeck_pState) return 0;
     return own_card(BuildDeck_GetActiveCardID(&gBuildDeck_pState->lists[gBuildDeck_pState->pane_index]));
+}
+
+/* The Password screen's card while it is still: in state 2 the box asks for the exchange, in 3 the price is paid. It
+ * turns in before and out after, and the states from 5 on are the pack shop's. */
+#define PASSWORD_ASKS 2
+#define PASSWORD_PAYS 3
+static int password_card(void)
+{
+    const int state = gPassword_wShopState & 0x1F;
+    if (!(gMain_bActiveModeState & MAIN_MODE_STATE_STARTED)) return 0;
+    if (state != PASSWORD_ASKS && state != PASSWORD_PAYS) return 0;
+    return own_card(gPassword_wCardId);
 }
 
 /* The side of the duel a selection record is in, from the record itself: the cursor may
@@ -167,6 +182,7 @@ int Cards_OnScreenId(void)
     mode = gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK;
     if (mode == MAIN_MODE_LIBRARY) return library_card();
     if (mode == MAIN_MODE_BUILD_DECK) return build_deck_card();
+    if (mode == MAIN_MODE_PASSWORD) return password_card();
     if (mode == MAIN_MODE_DUEL) {
         if (gMain_bModeRunnerStep == 0x80) return build_deck_card();
         /* No card on the results' other pages, so the editor opens on the opponent there (Cards_OnScreenDuelist). */
@@ -506,6 +522,7 @@ static void set_texts_again(int mode)
     /* The results' page as the game draws it when it is turned: SPOILS names the card won, Game > Card drops' pages
      * the others. */
     if (results_up()) Duel_ShowResultPage((s8)gDuel_pResultDisplayState->page_index);
+    if (mode == MAIN_MODE_PASSWORD && password_card()) Password_AskAgain();
 }
 
 /* The big card's pictures and plate put in their place again, by the game's own end of its read
@@ -623,10 +640,12 @@ void Cards_OnScreenPoll(void)
     }
     for (int i = 0; i < PREVIEW_RECORDS; i++) {
         const DuelEffectResourceRecord *entry = &gCardPreview_Resources[i];
-        /* A card that is gone, or another by now, was read since. The Password screen may have a pack's own picture and
-         * plate on its cover's record (Cards_OverrideArt): there, a card shows the change when it is next up. */
+        /* A card that is gone, or another by now, was read since. On the Password screen only the card its password
+         * gave: a pack's cover may have the pack's own picture and plate on that record (Cards_OverrideArt), and shows
+         * the change when it is next up. */
+        const int asked = mode == MAIN_MODE_PASSWORD && i == 0 && entry->card_id == password_card();
         if (read_again[i] && entry->primary_object && entry->card_id == read_again[i] &&
-            (mode == MAIN_MODE_LIBRARY || mode == MAIN_MODE_BUILD_DECK || mode == MAIN_MODE_DUEL))
+            (mode == MAIN_MODE_LIBRARY || mode == MAIN_MODE_BUILD_DECK || mode == MAIN_MODE_DUEL || asked))
             read_card_again(i, read_again[i]);
         read_again[i] = 0;
     }

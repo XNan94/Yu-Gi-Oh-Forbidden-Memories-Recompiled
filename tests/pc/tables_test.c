@@ -861,6 +861,47 @@ int main(void)
         assert(notes == 1);
     }
 
+    /* An editor's Save reads "passwords" again: what the documents say no more is the disc's again, and a start's notes
+     * are not said twice. */
+    {
+        static const char *const texts[2][2] = {
+            {"{\"passwords\": {\"3\": {\"password\": \"00000003\", \"starchips\": 30}, \"4\": {\"starchips\": 40}}}",
+             "{\"passwords\": {\"3\": {\"starchips\": 33}}}"},
+            {"{\"passwords\": {\"3\": {\"starchips\": 31}, \"5\": {\"starchips\": 50}, \"Nobody\": {\"starchips\": 1}}}",
+             "{}"}};
+        JsonDocument *read[2][2];
+        unsigned price, password;
+        int save, mod;
+        char error[128];
+        for (save = 0; save < 2; save++)
+            for (mod = 0; mod < 2; mod++) assert((read[save][mod] = Json_Parse(texts[save][mod], error, sizeof(error))));
+        Tables_Clear();
+        for (mod = 0; mod < 2; mod++) Tables_AddFrom(Mods_Id(mod), NULL, Json_Root(read[0][mod]));
+        price = 70, password = 0x76184692u;
+        assert(Tables_PasswordShop(3, &price, &password) && price == 33 && password == 0x00000003u);
+        price = 70, password = 0x76184692u;
+        assert(Tables_PasswordShop(4, &price, &password) && price == 40 && password == 0x76184692u);
+        pool_documents[0] = read[1][0], pool_documents[1] = read[1][1];
+        pool_mods = 2;
+        notes = 0;
+        Tables_RefreshPasswords();
+        assert(notes == 0);                    /* Nobody was said at the start */
+        price = 70, password = 0x76184692u;
+        assert(Tables_PasswordShop(3, &price, &password) && price == 31 && password == 0x76184692u);
+        price = 70, password = 0x76184692u;
+        assert(!Tables_PasswordShop(4, &price, &password) && price == 70 && password == 0x76184692u);
+        assert(Tables_PasswordShop(5, &price, &password) && price == 50);
+        /* The later mod's price wins, as at a start. */
+        pool_documents[0] = read[0][0], pool_documents[1] = read[0][1];
+        Tables_RefreshPasswords();
+        price = 70, password = 0x76184692u;
+        assert(Tables_PasswordShop(3, &price, &password) && price == 33 && password == 0x00000003u);
+        pool_mods = 0;
+        Tables_Clear();
+        for (save = 0; save < 2; save++)
+            for (mod = 0; mod < 2; mod++) Json_Free(read[save][mod]);
+    }
+
     /* A price of 0 is a free card, by "starchips" or a percent of 0; a
      * bad "all" is noted once and counts no entries. */
     Tables_Clear();
