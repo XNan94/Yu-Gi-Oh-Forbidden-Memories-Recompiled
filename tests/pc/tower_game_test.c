@@ -37,6 +37,7 @@ int Mods_Loaded(int index) { return index; }
 int Mods_Active(int mod) { (void)mod; return 1; }
 const char *Mods_Id(int mod) { (void)mod; return "t"; }
 const JsonValue *Mods_Manifest(int mod) { (void)mod; return NULL; }
+const JsonValue *Mods_LiveManifest(int mod) { (void)mod; return NULL; }
 
 int Duelists_Valid(int duelist) { return duelist >= 1 && duelist <= 41; }
 int Duelists_Named(const char *text) { return atoi(text) > 0 ? atoi(text) : -1; }
