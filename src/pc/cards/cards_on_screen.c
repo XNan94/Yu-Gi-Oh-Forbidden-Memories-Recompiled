@@ -438,6 +438,15 @@ static int duel_waits(int phase, int step)
            players_side(gDuel_bActiveSide) && gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0;
 }
 
+/* A card of the hand lifted, waiting for the side it is put down on (DuelScene_UpdateHandActions, step 3), and neither
+ * moving nor turning: the panel is still that card's. */
+#define HAND_SIDE 3
+#define HAND_SIDE_MOVES 0x70
+static int lifted_waits(void)
+{
+    return duel_waits(HAND_PHASE, HAND_SIDE) && !(gDuel_bSceneSubStep & HAND_SIDE_MOVES);
+}
+
 /* The card of the player's hand at a place of the picture: each slot's flat card is drawn where its object is (14, 74,
  * 134... across, a picked one 4 higher), and the slots are the records' order. One that two players keep hidden from
  * each other is drawn as a numbered back, and stays secret. */
@@ -639,7 +648,7 @@ void Cards_OnScreenPoll(void)
         DuelSelectionRecord *cursor = gDuel_pActiveSelectionRecord;
         if (!Cards_InDuel()) {
             write_panel = 0;
-        } else if (cursor && duel_waits(HAND_PHASE, HAND_WAITS)) {
+        } else if (cursor && (duel_waits(HAND_PHASE, HAND_WAITS) || lifted_waits())) {
             write_panel = 0;
             DuelField_CreateCardInfoTextBox(
                 cursor, gDuel_abHandCardRecordIndices[(s8)cursor->hand_cursor_slot + gDuel_bActiveSide * HAND_SIZE]);
