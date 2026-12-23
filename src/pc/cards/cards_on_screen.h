@@ -40,7 +40,7 @@ void Map_Refresh(void);
  * card viewer's and the Library's text boxes, Build Deck's rows and the duel's panel are set
  * again, all their letters at once. Does nothing when nothing asked. Called once a frame, from Main_Loop. */
 void Cards_OnScreenPoll(void);
-/* Whether the duel is the screen up, rather than the Library, Build Deck or a menu: then a card of the hand or of the
+/* Whether the duel (its 3D battle too) is the screen up, rather than the Library, Build Deck or a menu: then a card of the hand or of the
  * field whose base numbers are the printed ones takes the new printed numbers and keeps its bonuses, and one an effect
  * gave other base numbers stays as it is; outside a duel there are no such cards and Cards_OnScreenRefresh writes none. */
 int Cards_InDuel(void);

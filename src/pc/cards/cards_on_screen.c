@@ -9,6 +9,7 @@
  *    the row under the cursor in the active pane's list;
  *  - the duel's own cursors: the hand's slot or the field cell, through the same tables
  *    DuelScene_UpdateHandActions and DuelField_RefreshCursorCardInfo read;
+ *  - the duel's 3D battle: the monster that attacks;
  *  - the results screen's first page, SPOILS, once the duel is over: the card won;
  *  - the Password screen, the card its password gave, once it has turned in.
  * A card a mod added is given by the disc card it is a copy of, Cards_BaseId. */
@@ -37,6 +38,7 @@
 #include "game/library_graphics.h"
 #include "game/main_mode_state.h"
 #include "game/main_modes.h"
+#include "game/model.h"
 #include "overlays/free_duel/free_duel.h"
 #include "overlays/overworld/live_state.h"
 #include "overlays/overworld/location_table.h"
@@ -146,6 +148,20 @@ static int duel_card(void)
     return record_card(gDuel_abFieldGridCardRecordIndices.flat[index]);
 }
 
+/* The 3D battle's attacker. Its scene keeps the two models and not the cards, so it is the attacking side's monster on
+ * the field that has the first model. Exodia's scene has no attacker. */
+static int battle_card(void)
+{
+    const DuelCardRecord *monster = &gDuel_aCardRecords[gDuel_bActiveSide * DUEL_CARD_SIDE_RECORD_COUNT + HAND_SIZE];
+    const int model = (int)gMain_aAnimatedBattleModels[0].model_id;
+    if (model == MODEL_SPECIAL_BATTLE_ID) return 0;
+    for (int i = 0; i < DUEL_FIELD_ROW_SIZE; i++) {
+        if (!(monster[i].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) || Cards_ModelId(monster[i].card_id) != model) continue;
+        return own_card(monster[i].card_id);
+    }
+    return 0;
+}
+
 /* The duel's phases (DUEL_SCENE_PHASE_MASK) from the result's animation on: the duel is over, and its cursor stays on
  * a card that is not on screen any more. */
 #define DUEL_OVER_PHASE 12
@@ -183,6 +199,7 @@ int Cards_OnScreenId(void)
     if (mode == MAIN_MODE_LIBRARY) return library_card();
     if (mode == MAIN_MODE_BUILD_DECK) return build_deck_card();
     if (mode == MAIN_MODE_PASSWORD) return password_card();
+    if (mode == MAIN_MODE_ANIMATED_BATTLE) return battle_card();
     if (mode == MAIN_MODE_DUEL) {
         if (gMain_bModeRunnerStep == 0x80) return build_deck_card();
         /* No card on the results' other pages, so the editor opens on the opponent there (Cards_OnScreenDuelist). */
@@ -233,8 +250,11 @@ int Cards_OnScreenPlace(void)
 int Cards_InDuel(void)
 {
     /* As Cards_OnScreen tells the duel from the chest that reuses Build Deck: the mode, and a runner step that
-     * is not that chest's. The duel's own cards, which Cards_OnScreenHold marks, are rewritten only there. */
-    if ((gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK) != MAIN_MODE_DUEL) return 0;
+     * is not that chest's. The duel's own cards, which Cards_OnScreenHold marks, are rewritten only there. Its 3D
+     * battle is the duel too: the cards stay, and what is to be drawn again waits for the field to be back. */
+    const int mode = gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK;
+    if (mode == MAIN_MODE_ANIMATED_BATTLE) return 1;
+    if (mode != MAIN_MODE_DUEL) return 0;
     return gMain_bModeRunnerStep != 0x80;
 }
 

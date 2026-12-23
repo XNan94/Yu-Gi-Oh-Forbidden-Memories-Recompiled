@@ -28,7 +28,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/pc"))
-from yfm_control import ControlError, DUEL_PHASES, Game, MODE, MODE_NAMES  # noqa: E402
+from yfm_control import ControlError, DUEL_PHASES, Game, MODE, MODE_NAMES, TARGET_CURSOR  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 EXECUTABLE = ROOT / "tmp/pc/game32/memories-pc"
@@ -344,6 +344,27 @@ def password(game, digits="89631139"):
     return game.u16("gPassword_wCardId")
 
 
+def battle(game):
+    """The 3D battle (Square on the target): the attacker's card, not the defender's."""
+    game.goto("duel", opponent=1, deck=[1] * 40)
+    game.duel_ready()
+    game.wait_turn(("hand",))
+    game.play_card(0, face_up=True)
+    game.end_turn()
+    game.wait_turn(("hand",))
+    game.play_card(0, face_up=True)
+    game.wait_turn()
+    target = next(column for column, card in enumerate(game.field()[1]) if card)
+    game.press("cross", hold=4, after=40)   # the monster just played: its targets are offered
+    game._cursor_to(TARGET_CURSOR, target, "target")
+    game.press_until(lambda g: g.mode() == MODE["animated_battle"], "square", every=40, timeout=1200, what="the 3D battle")
+    game.step(200)
+    models = struct.unpack("<HHHBBHHHBB", game.peek("gMain_aAnimatedBattleModels", 16))
+    if models[0] != 1 or models[5] == 1:
+        raise ScreenNotReached(f"the battle's models are {models[0]} and {models[5]}: the attacker should be card 1 alone")
+    return 1
+
+
 def title(game):
     game.wait_until(lambda g: g.resident("main_menu"), 6000, what="the title")
     return 0
@@ -363,6 +384,7 @@ CASES = [
     ("duel-pick-cursor", pick_cursor, MODE["duel"]),
     ("duel-won", won, MODE["duel"]),
     ("duel-won-statistics", lambda g: won(g, page=1), MODE["duel"]),
+    ("duel-battle", battle, MODE["animated_battle"]),
     ("password-digits", lambda g: password(g, digits=None), MODE["password"]),
     ("password-card", password, MODE["password"]),
 ]

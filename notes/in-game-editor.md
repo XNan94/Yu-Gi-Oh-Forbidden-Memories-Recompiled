@@ -531,6 +531,9 @@ a Save draws the page again with its new name. The other pages show no card, so 
 The Password screen's card is the one on the screen while its box asks for the exchange. A Save counts there at once, its
 password and price too (the mods' `"passwords"`, `Tables_RefreshPasswords`): the box asks again with the new price.
 
+In the duel's 3D battle it is the monster that attacks. A Save there shows once the duel is back: the battle's result is
+settled before it begins.
+
 On the tower's screen the tower's mod opens on the **Tower** tab, on the floor to be fought next (`Tower_OnScreen`). A
 Save of the tower counts at once (`Tower_Refresh`), and its box is made again. It waits for the next start when the tower
 comes or goes, or has another name (a climb is kept under it), another label or other pictures, or while its story is told or a
