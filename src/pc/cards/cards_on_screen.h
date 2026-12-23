@@ -4,7 +4,7 @@
  * that card instead of card 1 (notes/in-game-editor.md).
  * The disc card id (1 to CARD_COUNT, and a mod's card by its base: Cards_BaseId) of the card on
  * screen, or 0 for none: the card viewer's card, the Library's card, Build Deck's or the duel's
- * card under its cursor. */
+ * card under its cursor, or the card won on the results screen. */
 int Cards_OnScreen(void);
 /* The real card id (1..gCard_nCount, or above CARD_COUNT for a mod's card) of the card on
  * screen, or 0 for none: the card's own id before disc_card maps it to its base. */

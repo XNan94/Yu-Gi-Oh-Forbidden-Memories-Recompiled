@@ -53,6 +53,7 @@ int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)
 }
 """
 LINE = "editor: card on screen "
+EXODIA = [17, 18, 19, 20, 21]
 SETTINGS = {"menu_scale": 1, "touch_controls": 0}
 ENV = {"SDL_VIDEODRIVER": "offscreen", "SDL_AUDIODRIVER": "dummy", "MEMORIES_TRACE": "mods"}
 RECORD_SIZE = 0x1C            # sizeof(DuelCardRecord)
@@ -312,6 +313,24 @@ def pick_cursor(game):
     return 0
 
 
+def won(game, page=0):
+    """The results screen of a duel won with Exodia in the first hand: SPOILS names the card won, which the editor
+    opens on, not the one the duel's cursor was left on; the next page names none."""
+    game.goto("duel", opponent=1, deck=EXODIA + [2] * 35)
+    game.duel_ready(before_deal=lambda g: g.arrange_deck(0, EXODIA))
+    game.wait_until(lambda g: g.phase() == DUEL_PHASES["rewards"], 6000, what="the results")
+    game.step(200)
+    for _ in range(page):
+        game.press("right", hold=4, after=60)
+    state = game.u32("gDuel_pResultDisplayState")
+    if game.u8(state + 0x37) != page:   # DuelResultDisplayState.page_index
+        raise ScreenNotReached(f"page {game.u8(state + 0x37)} of the results is up, not {page}")
+    card = game.u16(state + 0x3C)       # its dropped_card_id
+    if card in EXODIA or not card:
+        raise ScreenNotReached(f"card {card} was won: the case needs one that is not in the hand")
+    return 0 if page else card
+
+
 def title(game):
     game.wait_until(lambda g: g.resident("main_menu"), 6000, what="the title")
     return 0
@@ -329,6 +348,8 @@ CASES = [
     ("duel-field-own", lambda g: field(g, 2, 0), MODE["duel"]),
     ("duel-field-face-down", lambda g: field(g, 1, 0, face_down=True), MODE["duel"]),
     ("duel-pick-cursor", pick_cursor, MODE["duel"]),
+    ("duel-won", won, MODE["duel"]),
+    ("duel-won-statistics", lambda g: won(g, page=1), MODE["duel"]),
 ]
 
 
