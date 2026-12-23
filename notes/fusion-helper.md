@@ -12,6 +12,44 @@ on the remaining cards while the card can still be made. From two picks on,
 a **Result** line under it shows what going ahead now gives. Equal results
 use fewer cards, then DEF, then leftmost pick order.
 
+**Onto the field.** The hand may also be played onto a monster of the
+player's own field: placement puts that monster in work slot 0 and the picks
+after it in their order (`duel_scene.c`, the confirm that fills
+`gDisplayObject_apWorkSlots`), so it is the first material. For each monster
+zone (row 2 of the side's block of `gDuel_abFieldGridCardRecordIndices`,
+whose bytes are the record of each zone's card) the helper runs `Fusion_PlanOnto`,
+whose lines start with that monster and whose slots are the hand's alone.
+Only lines with no failed step count: a failed pair of monsters keeps the
+incoming card, which would cost the monster on the field. The best such line
+is always shown under the hand's, `Field (blue): <card> ATK DEF onto
+<monster>`, whichever gives more ATK, since the strongest is not always the
+play that makes sense (an equip onto the field next to a fusion in the hand).
+Each line has its own badges and colour: the same small dark badges, the
+hand's (`Hand:`) numbered in white, the field's (`Fusion_TowardOnto`) in light
+blue just under them, green or red from the first pick, since one pick onto the
+monster is already a fusion. `Result in hand` and `Result onto
+<monster>` show what the picks make in each place.
+
+**What goes with the card being chosen.** The card being chosen is what the
+picks make so far, or with no pick the card under the hand's cursor
+(`hand_cursor_slot` of the side's hand record, which is played alone if
+confirmed). Every other hand card that does something after it
+(`Fusion_Fits`: a fusion, or an equip either way round) gets a thin glow
+just outside its picture that breathes slowly, as the 3D Monsters mod's
+field glow does (90 frames a breath, never fully off, `Platform_VBlankCount`):
+its light yellow for a fusion, light green for an equip. The monsters of the
+field that the same cards go onto with no failed step (`Fusion_PlanOnto`'s
+own line for them) are named in the panel, `Fits onto: <monster>, ...`, in
+the same yellow, leaving out the monster the field's line already names. The
+field is drawn in 3D behind the hand, mostly hidden by it, so the panel
+names them instead. The panel shows at most four rows (`FUSION_HELPER_ROWS`:
+the hand's line, the field's, and what the picks make in each place), and
+"Fits onto" comes last, only while there is room: more rows would shrink the
+font until the panel covers the FIELD box. The glow and "Fits onto" have a
+cache of their own, under the search's answer and the cursor, so a move of
+the cursor redoes them alone and not every `Fusion_Plan` and
+`Fusion_PlanOnto`.
+
 The helper follows the human-controlled hand, including the second player in
 local two-player duels. It hides during other phases, card inspection and
 quit dialogs. It searches all ordered subsets of the five hand slots; two
