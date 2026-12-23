@@ -23,6 +23,8 @@ void Tables_Build(void);
  * folders and in the player's) are read again, with no note twice. The next deck dealt and the next reward are of the
  * new ones; a deck already dealt stays, and so does everything else of the tables. */
 void Tables_RefreshPools(void);
+/* The same of the mods' "passwords", the cards' passwords and prices. The Password screen asks for them each time. */
+void Tables_RefreshPasswords(void);
 
 /* Tables_Add without a mod list: one manifest's tables, for the tests. */
 struct JsonValue;

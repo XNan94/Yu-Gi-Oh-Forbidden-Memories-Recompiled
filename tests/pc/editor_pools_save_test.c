@@ -211,6 +211,7 @@ int Cards_Refresh(char *why, size_t size) { snprintf(why, size, "test"); return 
 /* The screens already drawn: nothing is drawn in a test. */
 void Cards_OnScreenHold(void) {}
 void Tables_RefreshPools(void) {}
+void Tables_RefreshPasswords(void) {}
 const char *const UiConfig_ElementNames[UI_ELEMENTS] = {"lp_opponent", "lp_player", "field"};
 void DuelUi_Refresh(void) {}
 int PackShop_CanRefresh(char *why, size_t size) { (void)why; (void)size; return 1; }

@@ -1773,6 +1773,7 @@ static int project_apply(lua_State *L)
     Cards_OnScreenRefresh();
     /* After the cards, and always: a pool names its cards, and one of them may have another name now. */
     Tables_RefreshPools();
+    Tables_RefreshPasswords();
     DuelUi_Refresh();
     PackShop_Refresh();
     Map_Refresh();

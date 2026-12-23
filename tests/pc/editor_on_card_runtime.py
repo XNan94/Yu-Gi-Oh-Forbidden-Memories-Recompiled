@@ -331,6 +331,19 @@ def won(game, page=0):
     return 0 if page else card
 
 
+def password(game, digits="89631139"):
+    """The Password screen's card, once its password is entered and it has turned in; none while the digits are."""
+    game.goto("password")
+    game.step(300)
+    if not digits:
+        return 0
+    game.poke("gPassword_abDigits", bytes(map(int, digits)))
+    game.press("cross", after=200)
+    if game.u16("gPassword_wShopState") & 0x1F != 2:
+        raise ScreenNotReached(f"the card does not wait for an answer (state {game.u16('gPassword_wShopState'):#x})")
+    return game.u16("gPassword_wCardId")
+
+
 def title(game):
     game.wait_until(lambda g: g.resident("main_menu"), 6000, what="the title")
     return 0
@@ -350,6 +363,8 @@ CASES = [
     ("duel-pick-cursor", pick_cursor, MODE["duel"]),
     ("duel-won", won, MODE["duel"]),
     ("duel-won-statistics", lambda g: won(g, page=1), MODE["duel"]),
+    ("password-digits", lambda g: password(g, digits=None), MODE["password"]),
+    ("password-card", password, MODE["password"]),
 ]
 
 

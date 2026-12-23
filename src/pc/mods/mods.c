@@ -6731,7 +6731,7 @@ static int map_patch(const JsonValue *entry)
 }
 
 /* FNV over a manifest root's members in order, leaving out the live keys ("drops", "decks", "ui", "packs",
- * "pack_shop") and map-table patches in "data": Mods_RereadCards lets those change, because a Save rewrites them.
+ * "pack_shop", "passwords") and map-table patches in "data": Mods_RereadCards lets those change, because a Save rewrites them.
  * cards.c entry_shape_hash hashes member by member the same way. */
 static unsigned hash_without_live(const JsonValue *root)
 {
@@ -6742,7 +6742,7 @@ static unsigned hash_without_live(const JsonValue *root)
         const char *name = Json_Name(member);
         unsigned mh;
         if (!strcmp(name, "drops") || !strcmp(name, "decks") || !strcmp(name, "ui") ||
-            !strcmp(name, "packs") || !strcmp(name, "pack_shop")) continue;
+            !strcmp(name, "packs") || !strcmp(name, "pack_shop") || !strcmp(name, "passwords")) continue;
         if (!strcmp(name, "data") && Json_TypeOf(member) == JSON_ARRAY) {
             int i, count = Json_Count(member), any = 0;
             unsigned dh = 2166136261u;
@@ -6829,7 +6829,7 @@ int Mods_RereadCards(int index, char *why, size_t why_size)
     hash = hash_without_live(root);
     new_hash = hash_without_live(new_root);
     if (hash != new_hash) {
-        snprintf(why, why_size, "more than cards, drops, decks, packs, the map and the duel's screen changed");
+        snprintf(why, why_size, "more than cards, passwords, drops, decks, packs, the map and the duel's screen changed");
         Json_Free(temp.manifest);
         return 0;
     }
