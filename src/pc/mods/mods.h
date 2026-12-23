@@ -354,6 +354,9 @@ int Mods_RereadCards(int index, char *why, size_t why_size);
 /* The manifest's root to read "drops", "decks" and "ui" from: the last one Mods_RereadCards took, else
  * Mods_Manifest's, which stays the start's (its strings are held in many places). */
 const struct JsonValue *Mods_LiveManifest(int mod);
+/* Replace mod `index`'s map-table patches in patches[] with those of Mods_LiveManifest(index)'s "data": 1, or 0 with
+ * nothing changed (no memory, too many patches). */
+int Mods_ReapplyMapPatches(int index);
 struct JsonDocument *Mods_CardsDocument(int mod, int *no_memory); /* NULL, and *no_memory if that is why */
 void Mods_CardsRelease(void);
 long Mods_FusionsSize(int mod); /* bytes in the file, 0 for none */

@@ -13,10 +13,13 @@
 #include "cards_on_screen.h"
 #include "cards.h"
 #include "disc_card.h"
+#include "pc/sdk/disc.h"
+#include "disc_map.h"
 #include "stars.h"
 #include "types.h"
 #include "game/ai_script.h"
 #include "game/build_deck.h"
+#include "game/campaign_flags.h"
 #include "game/card_preview.h"
 #include "game/card_constants.h"
 #include "game/duel_card.h"
@@ -33,10 +36,16 @@
 #include "game/main_mode_state.h"
 #include "game/main_modes.h"
 #include "overlays/free_duel/free_duel.h"
+#include "overlays/overworld/live_state.h"
+#include "overlays/overworld/location_table.h"
 #include "pc/free_duel/duelists.h"
 #include <string.h>
 
-extern u8 gCampaignMap_Location; /* overlays/overworld/live_state.h */
+/* The overlay's own (src/overlays/overworld/set_location.c). */
+void CampaignMap_SetCameraFromLocation(s32 location);
+void CampaignMap_RebuildLocationObjects(s32 location);
+
+static int refresh_map;
 
 /* A card id as the disc knows it (1 to CARD_COUNT), or 0. */
 static int disc_card(int id)
@@ -511,9 +520,51 @@ static void write_thumbnails_again(void)
     }
 }
 
+/* The disc's campaign map table of package `package` (0 before the coup, 1 after), 1 or 0: the file is looked up as
+ * the game finds it, a mod may have moved it (disc_card.c DiscCard_Sectors does the same), and the table sits at
+ * TABLE_OFFSET of the package's third sector. */
+#define TABLE_OFFSET 0x1A8
+static int read_map_table(int package, unsigned char *sector)
+{
+    int lba = -1;
+    unsigned size = 0;
+    if (Memories_DiscFileInfo(DISC_MAP_WA_PATH, &lba, &size) != 0 || lba < 0) return 0;
+    return Memories_DiscReadSectors(lba + (package ? DISC_MAP_AFTER : DISC_MAP_BEFORE) + 2, 1, sector) == 1;
+}
+
+void Map_Refresh(void)
+{
+    refresh_map = 1;
+}
+
 void Cards_OnScreenPoll(void)
 {
     const int mode = gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK;
+    /* Only while the campaign map is up and started, as Cards_OnScreenPlace asks it. */
+    const int map_up = mode == MAIN_MODE_CAMPAIGN_MAP && (gMain_bActiveModeState & MAIN_MODE_STATE_STARTED);
+    if (refresh_map) {
+        if (!map_up) {
+            refresh_map = 0;
+            /* Still: gCampaignMap_MoveState says nothing here, it keeps the last move's length. */
+        } else if (gCampaignMap_nTweenFramesLeft == 0 && gCampaignMap_bEnterSceneState == 0 &&
+                   gCampaignMap_bTransitionFlags == 0) {
+            unsigned char buf[2048];
+            /* The package the overlay has: File_RequestEgyptOverworldPackage (frontend_package_stages.c) starts a
+             * package length on once this flag is set, and no variable of the game keeps the choice. */
+            const int package = Campaign_TestStoryFlag(CAMPAIGN_FLAG_TOURNAMENT_COMPLETE) != 0;
+            refresh_map = 0;
+            if (read_map_table(package, buf)) {
+                memcpy(gCampaignMap_aLocationTable, buf + TABLE_OFFSET, sizeof(gCampaignMap_aLocationTable));
+                CampaignMap_SetCameraFromLocation(gCampaignMap_Location);
+                CampaignMap_RebuildLocationObjects(gCampaignMap_Location);
+                if (gCampaignMap_pLocationMarker) {
+                    const MapLocation *place = &gCampaignMap_aLocationTable[gCampaignMap_Location];
+                    gCampaignMap_pLocationMarker->xy.s.x = (s16)place->marker_x;
+                    gCampaignMap_pLocationMarker->xy.s.y = (s16)place->marker_y;
+                }
+            }
+        }
+    }
     if (write_texts) {
         write_texts = 0;
         set_texts_again(mode);

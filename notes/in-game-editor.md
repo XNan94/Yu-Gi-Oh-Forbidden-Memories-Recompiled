@@ -153,7 +153,7 @@ each opens what the other saved.
   base** (the button's name there) deletes that rule. In the game a copy also counts as its base when it is a tribute,
   but a rule that names the copy takes only the copy.
 - **Save** writes the mod. When the mod is on and only cards' numbers (ATK, DEF, level, attribute, guardian stars), names,
-  texts and pictures, the opponents' decks and drops, `"packs"`, `"pack_shop"`, and the duel's screen (`"ui"`) changed, the running game takes them at once, on the screen that is up too, and the bar says so. When `"packs"` or `"pack_shop"` changes, `PackShop_Refresh` keeps the player's progress by pack identity and updates the open shop list (unless a pack is being opened). Any other
+  texts and pictures, the opponents' decks and drops, `"packs"`, `"pack_shop"`, `"data"` patches inside the campaign map's two location tables, and the duel's screen (`"ui"`) changed, the running game takes them at once, on the screen that is up too, and the bar says so. When `"packs"` or `"pack_shop"` changes, `PackShop_Refresh` keeps the player's progress by pack identity and updates the open shop list (unless a pack is being opened). For the campaign map, `Mods_ReapplyMapPatches` makes the mod's patches again, as a start would leave them, and `Map_Refresh` reads the open map's table again once no move between places is running. Any other
   change waits for the next start, and the bar says why. When another mod sets the same card, the bar gives the ATK and
   DEF the game shows, or the name it calls the card by (which is also another one when the game has no letter of it).
   **Play it** saves, turns the mod on and restarts the game with it.
