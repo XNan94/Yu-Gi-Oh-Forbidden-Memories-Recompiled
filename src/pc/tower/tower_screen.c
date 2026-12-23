@@ -1037,6 +1037,9 @@ void Tower_Enter(void)
  * the screen is entered, however it was left. */
 static int logged_step = -1;
 
+/* A Save asked for the box of the tower's screen again; made in the game's own frame. */
+static int box_again;
+
 void Tower_RunMode(void)
 {
     const TowerConfig *config = tower();
@@ -1071,6 +1074,13 @@ void Tower_RunMode(void)
         }
         return;
     }
+    if (box_again) {
+        box_again = 0;
+        if (gTower.step == STEP_STATUS && gTower.phase == 1) {
+            close_box();
+            gTower.phase = 0;
+        }
+    }
     {   /* For the log (MEMORIES_TRACE=mods), which the tests follow. */
         static const char *const names[] = {"begin", "story", "notice", "status", "save?", "save", "duel", "leave",
                                             "no deck"};
@@ -1099,4 +1109,39 @@ void Tower_RunMode(void)
         Fade_WaitIn();
         gTower.faded = 0;
     }
+}
+
+static int on_screen(void) { return (gMain_bActiveModeState & MAIN_MODE_STATE_MODE_MASK) == TOWER_MODE; }
+
+/* What goes by the tower as it was: a story or a duel's notice (its lines, its floor), and a floor's duel, whose
+ * rules and whose result are of that floor and that opponent. */
+static int under_way(void)
+{
+    return on_screen() ? gTower.step == STEP_STORY || gTower.step == STEP_NOTICE : Tower_Active();
+}
+
+int Tower_ScreenCanRefresh(char *why, size_t size)
+{
+    if (under_way() && Tower_Changed()) {
+        snprintf(why, size, "a story or a duel of the tower is under way");
+        return 0;
+    }
+    return Tower_RefreshCheck(why, size);
+}
+
+void Tower_ScreenRefresh(void)
+{
+    if (under_way()) return;
+    Tower_Refresh();
+    box_again = on_screen();
+}
+
+const char *Tower_OnScreen(void)
+{
+    static char place[128]; /* a mod's id is under 64 */
+    const TowerConfig *config = Tower_Config();
+    const int floor = gTower.progress.floor;
+    if (!on_screen() || !config || gTower.step == STEP_LEAVE) return NULL;
+    snprintf(place, sizeof(place), "%s:%d", config->mod, config->floors[floor < config->floor_count ? floor : 0].index + 1);
+    return place;
 }

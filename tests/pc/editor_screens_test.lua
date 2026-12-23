@@ -151,6 +151,7 @@ local function start(options)
     cards.on_screen_duelist_own = options and options.on_screen_duelist_own or nil
     cards.on_screen_ui = options and options.on_screen_ui or nil
     cards.on_screen_pack = options and options.on_screen_pack or nil
+    cards.on_screen_tower = options and options.on_screen_tower or nil
     cards.on_screen_place = options and options.on_screen_place or nil
     cards.edit_now = options and options.edit_now or nil
     cards.game = options and options.game or nil
@@ -6352,6 +6353,18 @@ check("59k. edit_now with on_screen_pack opens Packs on the pack on screen", fun
            "on_screen_pack opens Packs with the second pack chosen")
     start({edit_now = true, on_screen_pack = "other-mod:second", mods = mods_on, manifests = manifests_on})
     assert(has("Editor") and not has("Second Pack"), "unlisted mod: the list shows")
+end)
+
+check("59t. edit_now with on_screen_tower opens the Tower on the floor on screen", function()
+    local mods_on = {{id = "tower-mod", name = "Tower Mod", folder = "tower-mod", on = true, changed = 20, cards = true}}
+    local manifests_on = {["tower-mod"] = {id = "tower-mod", name = "Tower Mod", tower = {name = "Spire",
+        floors = setmetatable({{duelist = "Teana"}, {duelist = "Simon Muran", field = "Sea"}}, {__list = true})}}}
+    start({edit_now = true, on_screen_tower = "tower-mod:2", mods = mods_on, manifests = manifests_on})
+    assert(has("Floor 2 is on the screen.") and has("Sea (Umi)") and not has("Spire"), "the second floor's fields")
+    start({edit_now = true, on_screen_tower = "tower-mod:9", mods = mods_on, manifests = manifests_on})
+    assert(has("Spire") and not has_part("is on the screen."), "a floor the file has no more: the tower itself")
+    start({edit_now = true, on_screen_tower = "other-mod:2", mods = mods_on, manifests = manifests_on})
+    assert(has("Editor") and has("Tower Mod") and not has("Spire"), "unlisted mod: the list shows")
 end)
 
 check("59l. edit_now with on_screen_place opens Map on the place on screen", function()

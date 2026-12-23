@@ -12,7 +12,16 @@ return function(app)
     local function shut()
         open, chosen, adding, typed, deck_open, chips_open, cards_open = nil, nil, nil, nil, false, false, false
     end
-    function screen.shown() at, row, search, found = 0, 1, "", {} shut() end
+    function screen.shown()
+        at, row, search, found = 0, 1, "", {}
+        shut()
+        local first = app.start_floor()
+        if first and Tower.floors(app.project)[first] then
+            at = first
+            w:scroll_to("tower_rows", at + 1) -- the tower itself is the first row
+            app.message = "Floor " .. at .. " is on the screen."
+        end
+    end
     function screen.back()
         if adding then adding = false return true end
         if not open and not deck_open and not chips_open and not cards_open then return false end

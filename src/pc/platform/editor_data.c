@@ -57,6 +57,9 @@ extern unsigned char gDuel_abCardLevelAttr[];
 static int edit_now_flag = 0;
 void DuelUi_Refresh(void); /* duel_ui.h, which brings the game's types: this file builds without them in tests */
 const char *PackShop_OnScreen(void); /* pack_shop.h: this file builds without game headers in tests */
+const char *Tower_OnScreen(void); /* tower.h, as the pack's */
+int Tower_ScreenCanRefresh(char *why, size_t size);
+void Tower_ScreenRefresh(void);
 int PackShop_CanRefresh(char *why, size_t size);
 void PackShop_Refresh(void);
 
@@ -1748,7 +1751,8 @@ static int project_apply(lua_State *L)
         lua_pushstring(L, why);
         return 2;
     }
-    if (!Cards_RefreshCheck(why, sizeof(why)) || !PackShop_CanRefresh(why, sizeof(why))) {
+    if (!Cards_RefreshCheck(why, sizeof(why)) || !PackShop_CanRefresh(why, sizeof(why)) ||
+        !Tower_ScreenCanRefresh(why, sizeof(why))) {
         Mods_RereadUndo(found);
         lua_pushnil(L);
         lua_pushstring(L, why);
@@ -1776,6 +1780,7 @@ static int project_apply(lua_State *L)
     Tables_RefreshPasswords();
     DuelUi_Refresh();
     PackShop_Refresh();
+    Tower_ScreenRefresh();
     Map_Refresh();
     lua_pushboolean(L, 1);
     return 1;
@@ -1827,20 +1832,23 @@ int EditorData_Install(lua_State *L)
     /* Read once, as the editor opens: the screen behind it changes no more while it is up. */
     {
         /* One thing at most: the element of the duel that was clicked, the shop's pack (its cover card is not what is
-         * meant), a card, or a duelist (Cards_OnScreenDuelist gives none beside a card). */
+         * meant), the tower's floor, a card, or a duelist (Cards_OnScreenDuelist gives none beside a card). */
         const int ui = take_clicked_ui(), edit_now = EditorData_TakeEditNow();
         const char *element = ui >= 0 && ui < UI_ELEMENTS ? UiConfig_ElementNames[ui] : NULL;
         const char *pack = element ? NULL : PackShop_OnScreen();
-        const int other = element || pack, id = other ? 0 : Cards_OnScreenId(), duelist = other ? 0 : Cards_OnScreenDuelist();
+        const char *tower = element || pack ? NULL : Tower_OnScreen();
+        const int other = element || pack || tower, id = other ? 0 : Cards_OnScreenId(), duelist = other ? 0 : Cards_OnScreenDuelist();
         const int place = (other || id || duelist) ? -1 : Cards_OnScreenPlace();
         char own[160]; /* "<mod>:<id>", whose halves the game keeps under 64 */
         if (element) LOG(LOG_MODS, "editor: duel UI element on screen %s", element);
         else if (pack) LOG(LOG_MODS, "editor: pack on screen %s", pack);
+        else if (tower) LOG(LOG_MODS, "editor: tower on screen %s", tower);
         else if (place >= 0) LOG(LOG_MODS, "editor: map place on screen %d", place);
         LOG(LOG_MODS, "editor: card on screen %d", other ? 0 : Cards_OnScreen());
         LOG(LOG_MODS, "editor: duelist on screen %d", duelist);
         set_text(L, "on_screen_ui", element);
         set_text(L, "on_screen_pack", pack);
+        set_text(L, "on_screen_tower", tower);
         set_number(L, "on_screen", other ? 0 : Cards_OnScreen());
         set_number(L, "on_screen_duelist", duelist);
         set_text(L, "on_screen_duelist_own", duelist > 0 && Duelists_OwnIdentity(duelist, own, sizeof own) ? own : NULL);

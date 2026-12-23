@@ -20,6 +20,7 @@ local app = {
     on_screen_duelist_own = yfm.cards.on_screen_duelist_own,
     on_screen_ui = yfm.cards.on_screen_ui,
     on_screen_pack = yfm.cards.on_screen_pack,
+    on_screen_tower = yfm.cards.on_screen_tower,
     on_screen_place = yfm.cards.on_screen_place,
     edit_now = yfm.cards.edit_now,
     copies = {},     -- the pictures chosen into this mod's folder: {path = , saved = bool}
@@ -212,6 +213,15 @@ function app.start_pack()
     local pack = start_pack
     start_pack = nil
     return pack
+end
+
+-- The tower's floor the first mod opened starts on: its place in the mod's floors, then none.
+local start_floor = math.tointeger(tonumber(tostring(app.on_screen_tower or ""):match("^[^:]+:(%d+)$")))
+function app.start_floor()
+    if not app.project or app.project ~= first_project then return nil end
+    local floor = start_floor
+    start_floor = nil
+    return floor
 end
 
 -- The campaign map's place (1 to 16, i.e. 0..15 + 1) the first mod opened starts on, then nil.
