@@ -6,6 +6,7 @@
 #include "mods_test.c"
 #undef main
 #include "pc/platform/menu.h"
+#include "pc/mods/lua_yfm.h"
 
 static char drawn_text[128];
 static void text_drawn(MenuCanvas *canvas, int x, int middle, const char *text, uint32_t rgb, int scale)
@@ -159,6 +160,151 @@ static void events(void)
     assert(a == 7495 && b == 7500);
 }
 
+/* A save state's part in this: every registered state copied out, or back. */
+static unsigned char kept[MEMORIES_LUA_STATE_SIZE];
+static int states_seen;
+static void copy_state(int owner, void *data, size_t size, unsigned version, void *back)
+{
+    (void)version;
+    if (owner != find("events")) return;
+    states_seen++;
+    assert(size == sizeof(kept));
+    memcpy(back ? data : kept, back ? kept : data, size);
+}
+static int save_state(void)
+{
+    MemoriesModEvent event = {MEMORIES_EVENT_SAVE, MEMORIES_BEFORE, 0, 0, 0, 0, 0};
+    Mods_Dispatch(&event);
+    states_seen = 0;
+    Mods_VisitState(copy_state, NULL);
+    return states_seen;
+}
+static void load_state(void)
+{
+    Mods_VisitState(copy_state, kept);
+    Mods_Reset();
+}
+
+/* yfm.state: what a script declares goes with a save state, and is back before its reset() is called. */
+static void script_state(void)
+{
+    static const char *const bad[] = {"yfm.state.f = print", "yfm.state.me = yfm.state", "yfm.state.s = ('x'):rep(70000)",
+                                      "for i = 1, 9000 do yfm.state[i] = i end", "yfm.state = 5"};
+    const int mod = find("events");
+    char text[1400];
+    int i;
+    script("function frame() end");
+    assert(!Mods_Failed(mod) && !save_state()); /* none declared, none kept */
+    /* A damage of 1 changes the table, 2 checks that it is the changed one, 3 that the first is back. */
+    script("yfm.state = {wins = 0, list = {10, 20.5, 'three', {deep = true}}, [7] = false}\n"
+           "resets = 0\n"
+           "function reset() resets = resets + 1 wins = yfm.state.wins end\n"
+           "yfm.on('damage', function(e)\n"
+           "  local s = yfm.state\n"
+           "  if e.amount == 1 then s.wins = s.wins + 1 s.list[4].deep = nil s.more = 'x' s[7] = nil\n"
+           "  elseif e.amount == 2 then assert(s.wins == 1 and s.more == 'x' and s[7] == nil)\n"
+           "  else assert(s.wins == 0 and wins == 0 and resets >= 1 and s.more == nil and s[7] == false)\n"
+           "    assert(#s.list == 4 and s.list[1] == 10 and math.type(s.list[1]) == 'integer' and s.list[2] == 20.5)\n"
+           "    assert(s.list[3] == 'three' and s.list[4].deep == true) end end)");
+    assert(!Mods_Failed(mod) && save_state() == 1);
+    Mods_DamageLife(1, 8000, 1, 0);
+    Mods_DamageLife(1, 8000, 2, 0);
+    load_state();
+    Mods_DamageLife(1, 8000, 3, 0);
+    assert(!Mods_Failed(mod));
+    /* What a state made after the script ended has: the table is as declared again. */
+    Mods_DamageLife(1, 8000, 1, 0);
+    memset(kept, 0, sizeof(kept));
+    load_state();
+    Mods_DamageLife(1, 8000, 3, 0);
+    assert(!Mods_Failed(mod));
+    /* Taken away when the state was made, and so after a load; and back from one that has it. */
+    script("yfm.state = {n = 1} yfm.on('damage', function(e) if e.amount == 1 then yfm.state = nil\n"
+           "elseif e.amount == 2 then yfm.state = {n = 9} elseif e.amount == 3 then assert(yfm.state == nil)\n"
+           "else assert(yfm.state.n == 9) end end)");
+    Mods_DamageLife(1, 8000, 1, 0);
+    assert(save_state() == 1);
+    Mods_DamageLife(1, 8000, 2, 0);
+    load_state();
+    Mods_DamageLife(1, 8000, 3, 0);
+    Mods_DamageLife(1, 8000, 2, 0);
+    assert(save_state() == 1);
+    Mods_DamageLife(1, 8000, 1, 0);
+    load_state();
+    Mods_DamageLife(1, 8000, 4, 0);
+    assert(!Mods_Failed(mod));
+    /* One that is damaged ends the script, and only that. */
+    assert(save_state() == 1);
+    for (i = 0; i < 3; i++) {
+        script("yfm.state = {n = 1}");
+        assert(!Mods_Failed(mod) && save_state() == 1);
+        if (i == 0) memset(kept + 8, 0xFF, 5);
+        if (i == 1) kept[8] = 0;                      /* a table's end where the table should begin */
+        if (i == 2) memset(kept + 4, 0xFF, 4);        /* a length past the buffer: read to its end, and the table is whole */
+        load_state();
+        assert(Mods_Failed(mod) == (i < 2) && (i == 2 || strstr(Mods_Status(mod), "damaged")));
+    }
+    /* What cannot be kept ends it as the state is made, which is made all the same. */
+    for (i = 0; i < 5; i++) {
+        snprintf(text, sizeof(text), "yfm.state = {} yfm.on('damage', function(e) %s end)", bad[i]);
+        script(text);
+        assert(!Mods_Failed(mod));
+        Mods_DamageLife(1, 8000, 1, 0);
+        assert(!Mods_Failed(mod));
+        /* The state has its part with nothing in it, or a session where the script runs again would refuse it. */
+        memset(kept, 1, sizeof(kept));
+        assert(save_state() == 1 && Mods_Failed(mod) && strstr(Mods_Status(mod), "yfm.state"));
+        assert(!kept[0] && !memcmp(kept, kept + 1, sizeof(kept) - 1));
+        assert(i != 1 || strstr(Mods_Status(mod), "holds itself"));
+        memset(kept, 1, sizeof(kept));
+        load_state(); /* one with a table, while the script is ended: not kept for the next */
+        assert(save_state() == 1 && !kept[0]);
+    }
+    /* So does one that ended for another reason, after a state was made. */
+    script("yfm.state = {n = 1} yfm.on('damage', function(e) error('no') end)");
+    assert(save_state() == 1 && kept[0]);
+    Mods_DamageLife(1, 8000, 1, 0);
+    assert(Mods_Failed(mod) && save_state() == 1 && !kept[0]);
+    script("yfm.state = {print}"); /* and at once when it is declared so */
+    assert(Mods_Failed(mod) && strstr(Mods_Status(mod), "cannot keep a function") && !save_state());
+    /* Random tables, the same after a save and a load. */
+    script("local function make(depth)\n"
+           "  local t = {}\n"
+           "  for i = 1, yfm.random(0, 12) do\n"
+           "    local pick, key = yfm.random(1, 7), i\n"
+           "    if yfm.random(1, 2) == 1 then key = ('k'):rep(yfm.random(0, 60)) .. i elseif yfm.random(1, 4) == 1 then key = i + 0.5 end\n"
+           "    if pick == 1 then t[key] = yfm.random(-1000000, 1000000) elseif pick == 2 then t[key] = yfm.random(1, 1000) / 7\n"
+           "    elseif pick == 3 then t[key] = yfm.random(1, 2) == 1 elseif pick == 4 then t[key] = math.mininteger\n"
+           "    elseif pick == 5 then t[key] = ('a\\0b'):rep(yfm.random(0, 30)) elseif depth < 4 then t[key] = make(depth + 1) end\n"
+           "  end\n"
+           "  return t\n"
+           "end\n"
+           "local function same(a, b)\n"
+           "  if type(a) ~= 'table' then return a == b and math.type(a) == math.type(b) end\n"
+           "  if type(b) ~= 'table' then return false end\n"
+           "  for k, v in pairs(a) do if not same(v, b[k]) then return false end end\n"
+           "  for k in pairs(b) do if a[k] == nil then return false end end\n"
+           "  return true\n"
+           "end\n"
+           "yfm.state = {}\n"
+           "yfm.on('damage', function(e) if e.amount == 1 then mine = make(0) yfm.state = mine\n"
+           "  else assert(yfm.state ~= mine and same(mine, yfm.state)) end end)");
+    for (i = 0; i < 300; i++) {
+        Mods_DamageLife(1, 8000, 1, 0);
+        assert(save_state() == 1);
+        load_state();
+        Mods_DamageLife(1, 8000, 2, 0);
+        assert(!Mods_Failed(mod));
+    }
+    /* A mod whose library keeps a state of its own keeps that one, and has no other. */
+    Mods_SetEnabled(mod, 0);
+    assert(!save_state() && Mods_RegisterState(mod, kept, sizeof(kept), 1));
+    script("yfm.state = {}");
+    assert(Mods_Failed(mod) && strstr(Mods_Status(mod), "library") && Mods_HasState(mod));
+    Mods_ClearHooks(mod);
+    Mods_SetEnabled(mod, 0);
+}
+
 int main(void)
 {
     char settings[1024], line[1024];
@@ -246,6 +392,7 @@ int main(void)
     Mods_DrawOverlay(&canvas, 1, text_drawn, text_measured, &box[0], &box[1], &box[2], &box[3]);
     assert(!strcmp(drawn_text, "anew"));
     events();
+    script_state();
     Mods_Shutdown();
     printf("lua mods: ok\n");
     return 0;

@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define YFM_VERSION 2 /* 2: yfm.on, yfm.after */
+#define YFM_VERSION 2 /* 2: yfm.on, yfm.after, yfm.state */
 
 /* The host and the runtime, as upvalues of every function (lua_yfm.h). */
 static MemoriesLuaHost *host_of(lua_State *L) { return (MemoriesLuaHost *)lua_touserdata(L, lua_upvalueindex(1)); }
@@ -374,6 +374,186 @@ int MemoriesLuaYfm_Event(MemoriesLua *lua, int handler, void *event)
     int which;
     for (which = 0; which < EVENTS && events[which].event != call.event->type; which++) {}
     return MemoriesLua_Run(lua, call_handler, &call, which < EVENTS ? events[which].name : "event", MEMORIES_LUA_CALLBACK_BUDGET);
+}
+
+/* --- yfm.state --------------------------------------------------------- */
+
+/* In a buffer: "YFMS", the u32 length of what follows, then the table. A value is a tag and its bytes; a table's are its
+ * keys and values by turns, and END. In the machine's byte order, as a state is. */
+enum { END, NO, YES, INTEGER, FLOAT, STRING, TABLE };
+#define STATE_DEPTH 16
+#define STATE_HEAD 8
+
+typedef struct {
+    unsigned char *out;
+    const unsigned char *in;
+    size_t at, size;
+} Packed;
+
+static void pack_bytes(lua_State *L, Packed *p, int tag, const void *bytes, size_t size)
+{
+    if (p->size - p->at < size + 1) luaL_error(L, "yfm.state is over %d bytes", MEMORIES_LUA_STATE_SIZE - STATE_HEAD);
+    p->out[p->at++] = (unsigned char)tag;
+    if (size) memcpy(p->out + p->at, bytes, size);
+    p->at += size;
+}
+
+static void pack_value(lua_State *L, Packed *p, int index, int depth)
+{
+    lua_Integer integer;
+    lua_Number number;
+    const char *text;
+    size_t length;
+    uint32_t length32;
+    index = lua_absindex(L, index);
+    luaL_checkstack(L, 4, "yfm.state is nested too deeply");
+    switch (lua_type(L, index)) {
+    case LUA_TBOOLEAN:
+        pack_bytes(L, p, lua_toboolean(L, index) ? YES : NO, NULL, 0);
+        return;
+    case LUA_TNUMBER:
+        if (lua_isinteger(L, index)) {
+            integer = lua_tointeger(L, index);
+            pack_bytes(L, p, INTEGER, &integer, sizeof(integer));
+        } else {
+            number = lua_tonumber(L, index);
+            pack_bytes(L, p, FLOAT, &number, sizeof(number));
+        }
+        return;
+    case LUA_TSTRING:
+        text = lua_tolstring(L, index, &length);
+        length32 = (uint32_t)length;
+        if (length > p->size) length32 = 0, length = p->size; /* it does not fit: said below */
+        pack_bytes(L, p, STRING, &length32, sizeof(length32));
+        if (p->size - p->at < length) luaL_error(L, "yfm.state is over %d bytes", MEMORIES_LUA_STATE_SIZE - STATE_HEAD);
+        memcpy(p->out + p->at, text, length);
+        p->at += length;
+        return;
+    case LUA_TTABLE:
+        if (depth == STATE_DEPTH) luaL_error(L, "yfm.state is nested more than %d deep, or holds itself", STATE_DEPTH);
+        pack_bytes(L, p, TABLE, NULL, 0);
+        for (lua_pushnil(L); lua_next(L, index); lua_pop(L, 1)) {
+            pack_value(L, p, -2, depth + 1);
+            pack_value(L, p, -1, depth + 1);
+        }
+        pack_bytes(L, p, END, NULL, 0);
+        return;
+    default:
+        luaL_error(L, "yfm.state cannot keep a %s", luaL_typename(L, index));
+    }
+}
+
+static const void *unpack_bytes(lua_State *L, Packed *p, size_t size)
+{
+    const void *bytes = p->in + p->at;
+    if (p->size - p->at < size) luaL_error(L, "the state's yfm.state is damaged");
+    p->at += size;
+    return bytes;
+}
+
+/* 1 with the next value on the stack, 0 at a table's end. */
+static int unpack_value(lua_State *L, Packed *p, int depth)
+{
+    lua_Integer integer;
+    lua_Number number;
+    uint32_t length;
+    const int tag = *(const unsigned char *)unpack_bytes(L, p, 1);
+    luaL_checkstack(L, 4, "yfm.state is nested too deeply");
+    switch (tag) {
+    case END: return 0;
+    case NO: case YES: lua_pushboolean(L, tag == YES); return 1;
+    case INTEGER:
+        memcpy(&integer, unpack_bytes(L, p, sizeof(integer)), sizeof(integer));
+        lua_pushinteger(L, integer);
+        return 1;
+    case FLOAT:
+        memcpy(&number, unpack_bytes(L, p, sizeof(number)), sizeof(number));
+        lua_pushnumber(L, number);
+        return 1;
+    case STRING:
+        memcpy(&length, unpack_bytes(L, p, sizeof(length)), sizeof(length));
+        lua_pushlstring(L, unpack_bytes(L, p, length), length);
+        return 1;
+    case TABLE:
+        if (depth > STATE_DEPTH) break;
+        lua_newtable(L);
+        while (unpack_value(L, p, depth + 1)) {
+            if ((lua_isnumber(L, -1) && lua_tonumber(L, -1) != lua_tonumber(L, -1)) || !unpack_value(L, p, depth + 1))
+                luaL_error(L, "the state's yfm.state is damaged");
+            lua_rawset(L, -3);
+        }
+        return 1;
+    default: break;
+    }
+    return luaL_error(L, "the state's yfm.state is damaged");
+}
+
+static void push_state(lua_State *L)
+{
+    lua_getglobal(L, "yfm");
+    if (lua_istable(L, -1)) lua_getfield(L, -1, "state");
+    else lua_pushnil(L);
+}
+
+static int has_state(lua_State *L)
+{
+    push_state(L);
+    *(int *)lua_touserdata(L, 1) = lua_istable(L, -1);
+    return 0;
+}
+
+static int pack_state(lua_State *L)
+{
+    Packed *p = lua_touserdata(L, 1);
+    push_state(L);
+    if (lua_isnil(L, -1)) return 0; /* taken away since: no table */
+    if (!lua_istable(L, -1)) return luaL_error(L, "yfm.state is a table, not a %s", luaL_typename(L, -1));
+    pack_value(L, p, -1, 0);
+    return 0;
+}
+
+static int unpack_state(lua_State *L)
+{
+    Packed *p = lua_touserdata(L, 1);
+    lua_getglobal(L, "yfm");
+    luaL_checktype(L, -1, LUA_TTABLE);
+    if (!p->size) lua_pushnil(L); /* the script had taken it away */
+    else if (p->in[0] != TABLE) return luaL_error(L, "the state's yfm.state is damaged");
+    else unpack_value(L, p, 0);
+    lua_setfield(L, 2, "state");
+    return 0;
+}
+
+int MemoriesLuaYfm_HasState(MemoriesLua *lua)
+{
+    int has = 0;
+    return MemoriesLua_Run(lua, has_state, &has, "yfm.state", MEMORIES_LUA_CALLBACK_BUDGET) && has;
+}
+
+int MemoriesLuaYfm_PackState(MemoriesLua *lua, unsigned char *buffer, size_t size)
+{
+    Packed p = {buffer + STATE_HEAD, NULL, 0, size - STATE_HEAD};
+    uint32_t length;
+    memset(buffer, 0, size); /* a script that fails here leaves no table */
+    if (!MemoriesLua_Run(lua, pack_state, &p, "yfm.state", MEMORIES_LUA_CALLBACK_BUDGET)) {
+        memset(buffer, 0, size);
+        return 0;
+    }
+    length = (uint32_t)p.at;
+    memcpy(buffer, "YFMS", 4);
+    memcpy(buffer + 4, &length, sizeof(length));
+    return 1;
+}
+
+int MemoriesLuaYfm_IsPacked(const unsigned char *buffer) { return !memcmp(buffer, "YFMS", 4); }
+
+int MemoriesLuaYfm_UnpackState(MemoriesLua *lua, const unsigned char *buffer, size_t size)
+{
+    Packed p = {NULL, buffer + STATE_HEAD, 0, 0};
+    uint32_t length;
+    memcpy(&length, buffer + 4, sizeof(length));
+    p.size = length > size - STATE_HEAD ? size - STATE_HEAD : length;
+    return MemoriesLua_Run(lua, unpack_state, &p, "yfm.state", MEMORIES_LUA_CALLBACK_BUDGET);
 }
 
 /* --- the table ------------------------------------------------------- */

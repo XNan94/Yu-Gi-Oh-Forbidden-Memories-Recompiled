@@ -73,6 +73,10 @@ lua_State *MemoriesLua_State(MemoriesLua *lua);
 
 /* The bytes Lua holds now, and the limit they are held to (the allocator's
  * count: what Lua asked for, the wasted part of a block aside). */
+/* `size` zeros for a script's yfm.state (mods.c), NULL for no memory. From here as this file's memory is not of the heap
+ * that a save state holds. */
+unsigned char *MemoriesLua_NewBuffer(size_t size);
+void MemoriesLua_FreeBuffer(unsigned char *buffer);
 size_t MemoriesLua_Bytes(const MemoriesLua *lua);
 size_t MemoriesLua_Limit(const MemoriesLua *lua);
 

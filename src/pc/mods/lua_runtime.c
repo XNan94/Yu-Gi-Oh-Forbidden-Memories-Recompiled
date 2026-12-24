@@ -203,6 +203,9 @@ void MemoriesLua_Free(MemoriesLua *lua)
     free(lua);
 }
 
+unsigned char *MemoriesLua_NewBuffer(size_t size) { return calloc(1, size); }
+void MemoriesLua_FreeBuffer(unsigned char *buffer) { free(buffer); }
+
 lua_State *MemoriesLua_State(MemoriesLua *lua) { return lua && !lua->disabled ? lua->state : NULL; }
 size_t MemoriesLua_Bytes(const MemoriesLua *lua) { return lua ? lua->bytes : 0; }
 size_t MemoriesLua_Limit(const MemoriesLua *lua) { return lua ? lua->limit : 0; }

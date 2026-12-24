@@ -11,6 +11,10 @@ int Mods_RegisterState(int owner, void *data, size_t size, unsigned version);
 /* What mods share with each other (host->provide/find). */
 int Mods_Provide(int owner, const char *name, void *pointer);
 void *Mods_Find(const char *qualified);
+int Mods_HasState(int owner);
+/* The state `data` of a mod is no more; another that it registered stays. */
+void Mods_DropState(int owner, const void *data);
+void Mods_UnsubscribeWith(int owner, ModsContextCallback callback);
 void Mods_VisitState(void (*visit)(int owner, void *data, size_t size, unsigned version, void *context), void *context);
 /* While on, a FUSION or EQUIP dispatched is a question (the fusion helper's:
  * what would these two cards make?): the before callbacks answer it, and no

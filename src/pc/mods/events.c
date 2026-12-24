@@ -131,6 +131,20 @@ int Mods_RegisterState(int owner, void *data, size_t size, unsigned version)
     states[owner].version = version;
     return 1;
 }
+int Mods_HasState(int owner)
+{
+    return owner >= 0 && owner < MODS_MAX && states[owner].data != NULL;
+}
+void Mods_DropState(int owner, const void *data)
+{
+    if (data && states[owner].data == data) memset(&states[owner], 0, sizeof(states[owner]));
+}
+void Mods_UnsubscribeWith(int owner, ModsContextCallback callback)
+{
+    int i;
+    for (i = count - 1; i >= 0; i--)
+        if (hooks[i].owner == owner && hooks[i].with == callback) Mods_Unsubscribe(owner, hooks[i].token);
+}
 void Mods_VisitState(void (*visit)(int, void *, size_t, unsigned, void *), void *context)
 {
     int i;
