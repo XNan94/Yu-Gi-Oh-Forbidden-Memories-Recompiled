@@ -44,6 +44,9 @@ void Mods_SetAudio(int (*load)(int mod, const char *id, const char *directory, c
 /* A code mod's own sounds (host->sound_add/sound_play/sound_free): the
  * audio replacement's clips (src/pc/audio/replace.h). Without these the
  * host answers -1 and plays nothing. */
+/* Decodes a sound file for a script (AudioReplace_Decode); NULL in tests. */
+struct AudioClip;
+void Mods_SetAudioDecoder(int (*decode)(const unsigned char *data, size_t size, struct AudioClip *clip, char *error, size_t error_size));
 void Mods_SetAudioClips(int (*add)(int mod, const char *id, const int16_t *samples, size_t frames, int channels,
                                    unsigned rate),
                         int (*play)(int mod, int handle, int volume, int pan), void (*release)(int mod, int handle));

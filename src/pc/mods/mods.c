@@ -37,6 +37,7 @@
 #include "lua_yfm.h"
 #include "lua_view.h"
 #include "lua_game.h"
+#include "pc/audio/replace.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/settings.h"
 #include "pc/platform/platform.h"
@@ -255,6 +256,7 @@ static volatile int overrides_live;
 static int override_low, override_high;
 static void activate(int index, int on);
 /* A script mod's callbacks (lua_runtime.h, at the bottom of this file). */
+static void script_pictures_bury(void);
 static void lua_call_script(int i, const char *name);
 static void lua_release_script(int i);
 static void lua_start_script(int i);
@@ -1331,6 +1333,7 @@ static int overlay_pass(MenuCanvas *canvas, int scale, void (*text)(MenuCanvas *
      * stretches used since the last whole pass remain pinned, eventually
      * forcing a scrolling menu to resample every new size on every frame. */
     if (raster) stretch_age();
+    script_pictures_bury();
     started = callback_start();
     for (int i = 0; i < mod_count; i++) {
         overlay_unclip(); /* a mod's clip is its own */
@@ -4701,6 +4704,9 @@ void Mods_SetAudio(int (*load)(int mod, const char *id, const char *directory, c
     audio_unload = unload;
 }
 
+static int (*clip_decode)(const unsigned char *, size_t, struct AudioClip *, char *, size_t);
+void Mods_SetAudioDecoder(int (*decode)(const unsigned char *, size_t, struct AudioClip *, char *, size_t)) { clip_decode = decode; }
+
 void Mods_SetAudioClips(int (*add)(int mod, const char *id, const int16_t *samples, size_t frames, int channels,
                                    unsigned rate),
                         int (*play)(int mod, int handle, int volume, int pan), void (*release)(int mod, int handle))
@@ -6599,6 +6605,123 @@ static void script_fill(void *context, int x, int y, int w, int h, unsigned long
     host_fill(HOST(context), x, y, w, h, (uint32_t)rgb, alpha);
 }
 
+/* The scripts' pictures and sounds: a script holds a number, never the memory, and what is here goes with it. */
+#define SCRIPT_PICTURES 256
+#define SCRIPT_SOUNDS 256
+#define SCRIPT_FILE_MAX (64L << 20)
+static struct { int mod; uint32_t *pixels; int w, h; } script_pictures[SCRIPT_PICTURES];
+static struct { int mod, handle; } script_sounds[SCRIPT_SOUNDS];
+
+static int script_picture_load(void *context, const char *file, int *w, int *h, char *why, size_t why_size)
+{
+    int i = 0;
+    while (i < SCRIPT_PICTURES && script_pictures[i].pixels) i++;
+    if (i == SCRIPT_PICTURES) {
+        snprintf(why, why_size, "the scripts have %d pictures already", SCRIPT_PICTURES);
+        return 0;
+    }
+    script_pictures[i].pixels = host_load_image(HOST(context), file, w, h);
+    if (!script_pictures[i].pixels) {
+        snprintf(why, why_size, "%s is no PNG picture in the mod's folder", file);
+        return 0;
+    }
+    script_pictures[i].mod = (int)(owner(HOST(context)) - mods);
+    script_pictures[i].w = *w, script_pictures[i].h = *h;
+    return i + 1;
+}
+static int script_picture(const void *context, int picture)
+{
+    return picture >= 1 && picture <= SCRIPT_PICTURES && script_pictures[picture - 1].pixels &&
+           script_pictures[picture - 1].mod == (int)(owner(HOST(context)) - mods);
+}
+static void script_picture_draw(void *context, int picture, int x, int y, int w, int h, unsigned alpha)
+{
+    if (!script_picture(context, picture)) return;
+    host_draw_image(HOST(context), script_pictures[picture - 1].pixels, script_pictures[picture - 1].w,
+                    script_pictures[picture - 1].h, x, y, w ? w : script_pictures[picture - 1].w,
+                    h ? h : script_pictures[picture - 1].h, alpha);
+}
+/* Let go of in the overlay callback, a picture may be on the list of what is drawn once the callbacks are back
+ * (overlay_to_sink): it is freed as the next pass begins. */
+typedef struct BuriedPicture {
+    struct BuriedPicture *next;
+    uint32_t *pixels;
+} BuriedPicture;
+static BuriedPicture *buried_pictures;
+static void script_pictures_bury(void)
+{
+    while (buried_pictures) {
+        BuriedPicture *one = buried_pictures;
+        buried_pictures = one->next;
+        host_free_image(NULL, one->pixels);
+        free(one);
+    }
+}
+static void script_picture_free(void *context, int picture)
+{
+    BuriedPicture *one;
+    if (!script_picture(context, picture)) return;
+    if (!overlay.whole) {
+        host_free_image(HOST(context), script_pictures[picture - 1].pixels);
+    } else if ((one = malloc(sizeof(*one)))) {
+        one->pixels = script_pictures[picture - 1].pixels;
+        one->next = buried_pictures;
+        buried_pictures = one;
+    } /* no memory for the note: the pixels stay, rather than go while they may still be drawn */
+    script_pictures[picture - 1].pixels = NULL;
+}
+static void script_clip(void *context, int x, int y, int w, int h) { host_clip(HOST(context), x, y, w, h); }
+
+static int script_sound_load(void *context, const char *file, char *why, size_t why_size)
+{
+    struct AudioClip clip = {NULL, 0};
+    unsigned char *data = NULL;
+    FILE *in = host_open_asset(HOST(context), file);
+    long size = -1;
+    int i = 0;
+    while (i < SCRIPT_SOUNDS && script_sounds[i].handle) i++;
+    if (i == SCRIPT_SOUNDS) snprintf(why, why_size, "the scripts have %d sounds already", SCRIPT_SOUNDS);
+    else if (!clip_decode) snprintf(why, why_size, "there is no sound here");
+    else if (!in) snprintf(why, why_size, "%s is no file in the mod's folder", file);
+    else if (fseek(in, 0, SEEK_END) || (size = ftell(in)) <= 0 || size > SCRIPT_FILE_MAX || fseek(in, 0, SEEK_SET))
+        snprintf(why, why_size, "%s is empty or over %ld MiB", file, SCRIPT_FILE_MAX >> 20);
+    else if (!(data = malloc((size_t)size)) || fread(data, 1, (size_t)size, in) != (size_t)size)
+        snprintf(why, why_size, "%s cannot be read", file);
+    else if (!clip_decode(data, (size_t)size, &clip, why, why_size)) {
+        script_sounds[i].mod = (int)(owner(HOST(context)) - mods);
+        script_sounds[i].handle = host_sound_add(HOST(context), clip.frames, clip.count, 2, AUDIO_RATE);
+        if (script_sounds[i].handle <= 0) {
+            script_sounds[i].handle = 0;
+            snprintf(why, why_size, "%s: no room for the sound", file);
+        }
+    }
+    if (in) fclose(in);
+    free(data);
+    free(clip.frames);
+    return i < SCRIPT_SOUNDS && script_sounds[i].handle ? i + 1 : 0;
+}
+static int script_sound(const void *context, int sound)
+{
+    return sound >= 1 && sound <= SCRIPT_SOUNDS && script_sounds[sound - 1].handle &&
+           script_sounds[sound - 1].mod == (int)(owner(HOST(context)) - mods);
+}
+static int script_sound_play(void *context, int sound, int volume, int pan)
+{
+    return script_sound(context, sound) && host_sound_play(HOST(context), script_sounds[sound - 1].handle, volume, pan);
+}
+static void script_sound_free(void *context, int sound)
+{
+    if (!script_sound(context, sound)) return;
+    host_sound_free(HOST(context), script_sounds[sound - 1].handle);
+    script_sounds[sound - 1].handle = 0;
+}
+static void script_media_free(int mod)
+{
+    int i;
+    for (i = 1; i <= SCRIPT_PICTURES; i++) script_picture_free(&mods[mod].host, i);
+    for (i = 1; i <= SCRIPT_SOUNDS; i++) script_sound_free(&mods[mod].host, i);
+}
+
 static const MemoriesLuaView *lua_view;
 static int starting_script;
 void MemoriesLuaView_Set(const MemoriesLuaView *view) { lua_view = view; }
@@ -6683,6 +6806,7 @@ static void game_failed(MemoriesLua *lua) { lua_ended(script_mod(lua)); }
 static void lua_close_script(int i)
 {
     LuaGame_Close(mods[i].lua);
+    script_media_free(i);
     Mods_UnsubscribeWith(i, script_save);
     for (int k = 0; k < SCRIPT_HANDLERS; k++) {
         if (!script_handlers[k].token || script_handlers[k].mod != i) continue;
@@ -6741,6 +6865,8 @@ static void lua_start_script(int i)
         .write_data = script_write_data, .pad = script_pad, .rand = script_rand,
         .overlay_size = script_overlay_size, .draw_text = script_draw_text, .text_width = script_text_width,
         .fill = script_fill, .subscribe = script_subscribe, .view = &lua_view,
+        .picture_load = script_picture_load, .picture_draw = script_picture_draw, .picture_free = script_picture_free,
+        .clip = script_clip, .sound_load = script_sound_load, .sound_play = script_sound_play, .sound_free = script_sound_free,
     };
     size_t limit;
     if (!mod->script[0] || mod->lua) return;

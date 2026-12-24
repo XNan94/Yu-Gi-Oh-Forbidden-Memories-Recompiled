@@ -58,6 +58,15 @@ typedef struct MemoriesLuaHost {
     void (*fill)(void *context, int x, int y, int w, int h, unsigned long rgb, unsigned alpha);
     /* yfm.on and yfm.after: a handler (a registry reference) of an event (mod_types.h) in a phase. 0 when it is refused. */
     int (*subscribe)(void *context, unsigned event, int phase, int priority, int handler);
+    /* The mod's own pictures (PNG) and sounds (WAV, Ogg Vorbis), by a number from 1 up that is the script's: 0 when it
+     * cannot, with why. Drawn only in the overlay callback, and freed with the script. */
+    int (*picture_load)(void *context, const char *file, int *w, int *h, char *why, size_t why_size);
+    void (*picture_draw)(void *context, int picture, int x, int y, int w, int h, unsigned alpha);
+    void (*picture_free)(void *context, int picture);
+    void (*clip)(void *context, int x, int y, int w, int h);
+    int (*sound_load)(void *context, const char *file, char *why, size_t why_size);
+    int (*sound_play)(void *context, int sound, int volume, int pan);
+    void (*sound_free)(void *context, int sound);
     const struct MemoriesLuaView *const *view; /* what it reads of the game (lua_view.h), NULL there until the cards are built */
 } MemoriesLuaHost;
 

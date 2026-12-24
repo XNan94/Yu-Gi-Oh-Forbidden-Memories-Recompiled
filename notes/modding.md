@@ -3592,6 +3592,33 @@ as if it had not been.
 `examples/mods/lua-rules` is `gameplay-rules`, the C example beside it, as a script. `examples/mods/lua-reward-pool` is the
 Reward Pool Selector mod that comes with the game, 35 lines of C, in four of Lua.
 
+### Pictures and sounds of the mod's own
+
+```lua
+local badge, w, h = yfm.draw.load("badge.png")
+local cheer = yfm.sound.load("cheer.ogg")
+
+function overlay()
+    if badge and yfm.duel() then yfm.draw.picture(badge, 20, 20, w * 2, h * 2) end
+end
+
+yfm.after("fusion", function(e)
+    if cheer and e.made > 0 then yfm.sound.play(cheer) end
+end)
+```
+
+| call | what it does |
+|---|---|
+| `yfm.draw.load(file)` | a PNG of the mod's folder: the picture, its width and its height |
+| `yfm.draw.picture(picture, x, y[, w, h[, alpha]])` | draws it, in `overlay()` only: at its own size, or stretched to `w` x `h`; `alpha` 0 to 255 |
+| `yfm.draw.clip(x, y, w, h)` | what is drawn next stays inside; `clip()` ends it |
+| `yfm.sound.load(file)` | a WAV or Ogg Vorbis file of the mod's folder: the sound |
+| `yfm.sound.play(sound[, volume[, pan]])` | plays it once, `volume` 0 to 255 and `pan` -128 (left) to 128 (right): whether it does. One still playing starts again |
+| `yfm.draw.free(picture)`, `yfm.sound.free(sound)` | lets go of one that is not needed any more |
+
+A `load` that cannot gives `nil` and why. Load at the top of the script, not in `overlay()` or `frame()`: the file is read there and then.
+All scripts together have 256 pictures and 256 sounds, and a script's go with it when it ends or its mod is turned off.
+
 ### Reading the cards and the duel
 
 ```lua

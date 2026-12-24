@@ -718,7 +718,101 @@ static const luaL_Reg input_functions[] = {
     {NULL, NULL}
 };
 
+/* --- pictures and sounds ------------------------------------------------- */
+
+static int not_loaded(lua_State *L, const char *why)
+{
+    lua_pushnil(L);
+    lua_pushstring(L, why);
+    return 2;
+}
+
+/* yfm.draw.load(file): the picture, its width and its height; nil and why. */
+static int yfm_load_picture(lua_State *L)
+{
+    const MemoriesLuaHost *host = host_of(L);
+    char why[256] = "there are no pictures here";
+    int w = 0, h = 0;
+    const char *file = luaL_checkstring(L, 1);
+    const int picture = host && host->picture_load ? host->picture_load(host->context, file, &w, &h, why, sizeof(why)) : 0;
+    if (!picture) return not_loaded(L, why);
+    lua_pushinteger(L, picture);
+    lua_pushinteger(L, w);
+    lua_pushinteger(L, h);
+    return 3;
+}
+
+/* yfm.draw.picture(picture, x, y[, w, h[, alpha]]): at its own size without w and h. */
+static int yfm_picture(lua_State *L)
+{
+    const MemoriesLuaHost *host = host_of(L);
+    const int picture = (int)luaL_checkinteger(L, 1), x = (int)luaL_checkinteger(L, 2), y = (int)luaL_checkinteger(L, 3);
+    const int w = (int)luaL_optinteger(L, 4, 0), h = (int)luaL_optinteger(L, 5, 0);
+    const lua_Integer alpha = luaL_optinteger(L, 6, 255);
+    luaL_argcheck(L, alpha >= 0 && alpha <= 255, 6, "alpha is 0 to 255");
+    if (drawing(L) && host->picture_draw) host->picture_draw(host->context, picture, x, y, w, h, (unsigned)alpha);
+    return 0;
+}
+
+static int yfm_free_picture(lua_State *L)
+{
+    const MemoriesLuaHost *host = host_of(L);
+    if (host && host->picture_free) host->picture_free(host->context, (int)luaL_checkinteger(L, 1));
+    return 0;
+}
+
+/* yfm.draw.clip(x, y, w, h), or clip() for none: what is drawn next stays inside. */
+static int yfm_clip(lua_State *L)
+{
+    const MemoriesLuaHost *host = host_of(L);
+    if (drawing(L) && host->clip)
+        host->clip(host->context, (int)luaL_optinteger(L, 1, 0), (int)luaL_optinteger(L, 2, 0),
+                   (int)luaL_optinteger(L, 3, 0), (int)luaL_optinteger(L, 4, 0));
+    return 0;
+}
+
+static int yfm_load_sound(lua_State *L)
+{
+    const MemoriesLuaHost *host = host_of(L);
+    char why[256] = "there is no sound here";
+    const char *file = luaL_checkstring(L, 1);
+    const int sound = host && host->sound_load ? host->sound_load(host->context, file, why, sizeof(why)) : 0;
+    if (!sound) return not_loaded(L, why);
+    lua_pushinteger(L, sound);
+    return 1;
+}
+
+/* yfm.sound.play(sound[, volume[, pan]]): whether it plays. */
+static int yfm_play(lua_State *L)
+{
+    const MemoriesLuaHost *host = host_of(L);
+    const int sound = (int)luaL_checkinteger(L, 1);
+    const lua_Integer volume = luaL_optinteger(L, 2, 255), pan = luaL_optinteger(L, 3, 0);
+    luaL_argcheck(L, volume >= 0 && volume <= 255, 2, "a volume is 0 to 255");
+    luaL_argcheck(L, pan >= -128 && pan <= 128, 3, "a pan is -128 (left) to 128 (right)");
+    lua_pushboolean(L, host && host->sound_play && host->sound_play(host->context, sound, (int)volume, (int)pan));
+    return 1;
+}
+
+static int yfm_free_sound(lua_State *L)
+{
+    const MemoriesLuaHost *host = host_of(L);
+    if (host && host->sound_free) host->sound_free(host->context, (int)luaL_checkinteger(L, 1));
+    return 0;
+}
+
+static const luaL_Reg sound_functions[] = {
+    {"free", yfm_free_sound},
+    {"load", yfm_load_sound},
+    {"play", yfm_play},
+    {NULL, NULL}
+};
+
 static const luaL_Reg draw_functions[] = {
+    {"clip", yfm_clip},
+    {"free", yfm_free_picture},
+    {"load", yfm_load_picture},
+    {"picture", yfm_picture},
     {"fill", yfm_fill},
     {"size", yfm_size},
     {"text_width", yfm_text_width},
@@ -767,6 +861,7 @@ void MemoriesLuaYfm_Install(lua_State *L, MemoriesLua *lua, const MemoriesLuaHos
     open_table(L, "input", input_functions);
     open_table(L, "draw", draw_functions);
     open_table(L, "cards", card_functions);
+    open_table(L, "sound", sound_functions);
     open_table(L, "game", LuaGame_Functions);
     lua_setglobal(L, "yfm");
     lua_settop(L, 0);
