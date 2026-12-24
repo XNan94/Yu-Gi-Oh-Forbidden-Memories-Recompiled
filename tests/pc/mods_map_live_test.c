@@ -164,6 +164,39 @@ static void refused(const char *id, const char *name)
     printf("ok %s\n", name);
 }
 
+/* Mod "cast"'s, with these duelists. */
+static void save_duelists(const char *list)
+{
+    char text[600];
+    snprintf(text, sizeof(text), "{\"id\":\"cast\",\"name\":\"cast\",\"version\":\"1.0\",\"enabled\":true,\"duelists\":%s}", list);
+    write_text("mods/cast/mod.json", text);
+}
+
+/* Which changes of the duelists a Save may bring: a face, or an entry that is nothing else (duelists_test.c has what
+ * the game makes of them). */
+static void duelists(void)
+{
+    char why[300] = "";
+#define EX "{\"id\":\"x\",\"copy\":\"Heishin\",\"name\":\"Ex\""
+#define TEANA "{\"replace\":\"Teana\",\"portrait\":\"a.png\"}"
+    static const char *const good[] = {"[" EX ",\"portrait\":\"a.png\"}]", "[" EX ",\"portrait\":\"b.png\"}," TEANA "]",
+        "[" EX "}," TEANA ",{\"replace\":\"Jono\"}]", "[" EX "}]"};
+    static const char *const bad[] = {"[{\"id\":\"x\",\"copy\":\"Heishin\",\"name\":\"Ey\"}]", "[" EX ",\"slot\":44}]", "[]", "[" TEANA "," EX "}]", "[" EX "}," EX "}]",
+        "[" EX "},{\"replace\":\"Teana\",\"name\":\"Tea\"}]", "[" EX "},{\"replace\":2}]", "[" EX "},3]", "\"duelists.json\""};
+    int i;
+    for (i = 0; i < 4; i++) {
+        save_duelists(good[i]);
+        if (!Mods_RereadCards(find("cast"), why, sizeof(why))) {
+            printf("%s: refused: %s\n", good[i], why);
+            exit(1);
+        }
+    }
+    for (i = 0; i < 9; i++) {
+        save_duelists(bad[i]);
+        refused("cast", bad[i]);
+    }
+}
+
 int main(int argc, char **argv)
 {
     /* By sector number: of no file, so the map's file is only named while some mod patches the map. */
@@ -188,6 +221,8 @@ int main(int argc, char **argv)
     save("three", run(TABLE_A + 100, "01 02"), outside);
     make_dir("mods/zed"); /* of another file, after them all: which file comes first is in the signature */
     save("zed", other, NULL);
+    make_dir("mods/cast");
+    save_duelists("[{\"id\":\"x\",\"copy\":\"Heishin\",\"name\":\"Ex\"}]");
     start();
     check("start");
     assert(a(4) == 0x11 && a(6) == 0xAA && a(100) == 0x01);
@@ -250,5 +285,7 @@ int main(int argc, char **argv)
     save("one", run(TABLE_A + 6, "EA EB"), NULL);
     taken("one", "and by a mod before it");
     assert(a(6) == 0xDA);
+
+    duelists();
     return 0;
 }

@@ -1752,7 +1752,7 @@ static int project_apply(lua_State *L)
         return 2;
     }
     if (!Cards_RefreshCheck(why, sizeof(why)) || !PackShop_CanRefresh(why, sizeof(why)) ||
-        !Tower_ScreenCanRefresh(why, sizeof(why))) {
+        !Tower_ScreenCanRefresh(why, sizeof(why)) || !Duelists_PortraitsCheck(why, sizeof(why))) {
         Mods_RereadUndo(found);
         lua_pushnil(L);
         lua_pushstring(L, why);
@@ -1780,7 +1780,8 @@ static int project_apply(lua_State *L)
     Tables_RefreshPasswords();
     DuelUi_Refresh();
     PackShop_Refresh();
-    Tower_ScreenRefresh();
+    Duelists_PortraitsRefresh();
+    Tower_ScreenRefresh(); /* after the faces: it draws its floor's opponent again */
     Map_Refresh();
     lua_pushboolean(L, 1);
     return 1;
