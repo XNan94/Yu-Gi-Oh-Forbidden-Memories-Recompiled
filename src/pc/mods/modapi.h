@@ -102,6 +102,8 @@
  *  34  monster effects "battle_immunity" and "piercing", and a face-up effect's "conditions"
  *      (notes/monster-effects.md); manifest only; no host layout or event change
  *  35  loop_end in the audio table (notes/modding.md, "Audio"); no host layout or event change
+ *  36  link_open, link_state, link_port, link_send, link_recv, link_close: one TCP link to another copy of the
+ *      game, for a mod that plays across two devices (notes/modding.md, "The link between two devices (API 36)")
  * A data mod declares its required version with min_api in mod.json. */
 #include "mod_types.h"
 
@@ -522,6 +524,30 @@ struct MemoriesModHost {
     void (*draw_text_px)(const MemoriesModHost *, int x, int middle, const char *text, uint32_t rgb, int px,
                          unsigned alpha);
     int (*text_width_px)(const MemoriesModHost *, const char *text, int px);
+
+    /* --- API 36 ---
+     * One TCP link to another copy of the game, for a mod that plays across
+     * two devices. Messages, not a byte stream: what link_send sends arrives
+     * as one link_recv of the same size (1 to 4096 bytes), in order. Nothing
+     * waits: a mod calls link_state or link_recv every frame.
+     *   link_open(host, as_host, address, port): as_host 1 listens on `port`
+     *     (0: any free one, then link_port says which); 0 connects to the
+     *     host at `address` (a dotted IPv4 address or a name) and `port`.
+     *     Closes any link already open. 0 on success, -1 when it could not
+     *     start. The link is one at a time, and shared by all mods.
+     *   link_state: 0 closed (not open, the connect failed, or the other side
+     *     left), 1 waiting (listening, or connecting), 2 connected.
+     *   link_port: the port a host listens on, else 0.
+     *   link_send(host, data, size): 0, or -1 (not connected, empty, too big).
+     *   link_recv(host, buffer, size): the next message's length (cut to
+     *     `size`), 0 when none is waiting.
+     *   link_close: closes it. A link is also closed when the game ends. */
+    int (*link_open)(const MemoriesModHost *, int as_host, const char *address, unsigned port);
+    int (*link_state)(const MemoriesModHost *);
+    unsigned (*link_port)(const MemoriesModHost *);
+    int (*link_send)(const MemoriesModHost *, const void *data, size_t size);
+    int (*link_recv)(const MemoriesModHost *, void *buffer, size_t size);
+    void (*link_close)(const MemoriesModHost *);
 };
 
 #define MEMORIES_KEY_BACKSPACE 8

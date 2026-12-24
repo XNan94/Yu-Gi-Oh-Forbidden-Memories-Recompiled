@@ -215,6 +215,7 @@ static int region_count;
 #include "saved_text.inc"
 #include "pc/free_duel/face_entry.h"
 #include "mod_budget.h"
+#include "link.h"
 typedef struct {
     int mod;
     char *name;
@@ -1190,6 +1191,37 @@ static void host_draw_text_px(const MemoriesModHost *host, int x, int middle, co
 static int host_text_width_px(const MemoriesModHost *host, const char *text, int px)
 {
     return owner(host) && overlay.width && text ? overlay.width(text, text_px(px)) : 0;
+}
+
+/* link_open and the rest (API 36): the one link between two copies of the game (link.c). */
+static int host_link_open(const MemoriesModHost *host, int as_host, const char *address, unsigned port)
+{
+    return owner(host) ? Link_Open(as_host, address, port) : -1;
+}
+
+static int host_link_state(const MemoriesModHost *host)
+{
+    return owner(host) ? Link_State() : 0;
+}
+
+static unsigned host_link_port(const MemoriesModHost *host)
+{
+    return owner(host) ? Link_Port() : 0;
+}
+
+static int host_link_send(const MemoriesModHost *host, const void *data, size_t size)
+{
+    return owner(host) ? Link_Send(data, size) : -1;
+}
+
+static int host_link_recv(const MemoriesModHost *host, void *buffer, size_t size)
+{
+    return owner(host) ? Link_Recv(buffer, size) : 0;
+}
+
+static void host_link_close(const MemoriesModHost *host)
+{
+    if (owner(host)) Link_Close();
 }
 
 /* x / 255 for x up to 255 * 255, without the division: the overlay is
@@ -2544,6 +2576,12 @@ static void fill_host(Mod *mod)
     mod->host.text_key = host_text_key;
     mod->host.draw_text_px = host_draw_text_px;
     mod->host.text_width_px = host_text_width_px;
+    mod->host.link_open = host_link_open;
+    mod->host.link_state = host_link_state;
+    mod->host.link_port = host_link_port;
+    mod->host.link_send = host_link_send;
+    mod->host.link_recv = host_link_recv;
+    mod->host.link_close = host_link_close;
     mod->host.api = MEMORIES_MOD_API;
     mod->host.id = mod->id;
     mod->host.directory = mod->directory;
@@ -6337,6 +6375,7 @@ void Mods_Shutdown(void)
      * frame and reset hooks stop: the process is on its way out, and a hook
      * may free what the callbacks use. The caller stops the clock first. */
     shut_down = 1;
+    Link_Close();
     for (i = 0; i < mod_count; i++) {
         Mods_ClearHooks(i);
         ModelRows_Clear(i);
