@@ -809,6 +809,8 @@ typedef struct SaveRituals {
  * JSON text. */
 typedef struct SaveDuelists {
     ModProjectDuelist *edits;
+    ModProjectFace *faces; /* one per edit at most, as many as `room` */
+    int face_count;
     JsonText *entries; /* one per edit: an added entry's text, built here */
     int count, room;
 } SaveDuelists;
@@ -854,12 +856,13 @@ static void add_duelist_value(lua_State *L, JsonText *out, int index, int depth)
     } else luaL_error(L, "a duelist's entry holds a value JSON cannot (a number, a text, true or false, or a list of them)");
 }
 
-/* The duelist edits the script changed: {{place =, name =, present = false}|{entry = {...}}, ...} --
+/* The duelist edits the script changed: {{place =, name =, keep_name =, face =, present = false}|{entry = {...}}, ...} --
  * an edit of the file's entry at that place (renamed, or taken away with present false), or an added
  * entry to append. */
 static int collect_duelists(lua_State *L)
 {
     SaveDuelists *duelists = lua_touserdata(L, 1);
+    int keep_name;
     luaL_checktype(L, 2, LUA_TTABLE);
     for (lua_Integer i = 1; i <= (lua_Integer)lua_rawlen(L, 2); i++) {
         ModProjectDuelist *edit;
@@ -888,6 +891,19 @@ static int collect_duelists(lua_State *L)
             edit->name = name;
         }
         lua_pop(L, 1);
+        lua_getfield(L, -1, "keep_name"); /* its name is not touched */
+        keep_name = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "face"); /* its portrait's path, or false for none */
+        if (!lua_isnil(L, -1)) {
+            ModProjectFace *face = &duelists->faces[duelists->face_count];
+            if (!edit->place || (lua_type(L, -1) != LUA_TSTRING && !(lua_isboolean(L, -1) && !lua_toboolean(L, -1))))
+                return luaL_error(L, "a duelist's face is a path or false, of an entry of the file");
+            face->place = edit->place;
+            face->portrait = lua_tostring(L, -1); /* NULL for false */
+            duelists->face_count++;
+        }
+        lua_pop(L, 1);
         lua_getfield(L, -1, "entry");
         if (!lua_isnil(L, -1)) {
             JsonText *text = &duelists->entries[duelists->count];
@@ -912,7 +928,7 @@ static int collect_duelists(lua_State *L)
         }
         lua_pop(L, 1);
         lua_pop(L, 1);
-        duelists->count++;
+        if (!keep_name || !edit->place || !edit->present) duelists->count++;
     }
     return 0;
 }
@@ -1473,6 +1489,7 @@ static int project_save(lua_State *L)
     static ModProjectEquip equip_edits[EQUIP_EDITS_MAX];
     /* One more than the edits, as `fields`: the entry under construction on an error. */
     static ModProjectDuelist duelist_edits[DUELIST_EDITS_MAX];
+    static ModProjectFace duelist_faces[DUELIST_EDITS_MAX];
     static JsonText duelist_texts[DUELIST_EDITS_MAX + 1];
     static ModProjectPassword password_edits[CARD_COUNT];
     static const char *password_keys[CARD_COUNT][PASSWORD_KEYS_MAX + 1];
@@ -1488,7 +1505,7 @@ static int project_save(lua_State *L)
     SaveOwn own = {NULL, 0, OWN_EDITS_MAX};
     SaveEquips equips = {equip_entries, 0, EQUIP_EDITS_MAX, NULL, 0, NULL, 0};
     SaveRituals rituals = {ritual_edits, ritual_bodies, 0, RITUAL_EDITS_MAX};
-    SaveDuelists duelists_written = {duelist_edits, duelist_texts, 0, DUELIST_EDITS_MAX};
+    SaveDuelists duelists_written = {duelist_edits, duelist_faces, 0, duelist_texts, 0, DUELIST_EDITS_MAX};
     ModProject project = {.id = folder, .name = name, .cards = cards, .card_named = card_named,
                           .pools = edits,
                           .fusions = fusion_edits, .fusion_removed = fusion_removed,
@@ -1605,6 +1622,8 @@ static int project_save(lua_State *L)
         project.ritual_count = rituals.count;
         project.duelists = duelist_edits;
         project.duelist_count = duelists_written.count;
+        project.faces = duelist_faces;
+        project.face_count = duelists_written.face_count;
         project.added = added_cards.count ? added_edits : NULL;
         project.added_count = added_cards.count;
         project.own = own.count ? own.cards : NULL;

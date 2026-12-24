@@ -144,6 +144,23 @@ int CardArt_FromImageSeeThrough(const char *path, unsigned char *record, char *w
     return 1;
 }
 
+static int face_calls;
+int CardArt_PortraitFromImage(const char *path, unsigned char *record, char *why, size_t why_size)
+{
+    int i;
+    face_calls++;
+    if (strstr(path, "missing") != NULL) {
+        snprintf(why, why_size, "%s is not a PNG it could read", path);
+        return 0;
+    }
+    /* Its left half red, its right half blue. */
+    memset(record, 0, PORTRAIT_RECORD);
+    for (i = 0; i < PORTRAIT_PIXELS; i++) record[i] = i % PORTRAIT_SIDE >= PORTRAIT_SIDE / 2;
+    record[PORTRAIT_PIXELS] = 0x1F;
+    record[PORTRAIT_PIXELS + 3] = 0x7C;
+    return 1;
+}
+
 /* --- harness ------------------------------------------------------------ */
 
 /* The editor's chooser (EditorWindow_SetPicturePicker's pick, yfm.ui.choose_picture). */
@@ -307,6 +324,25 @@ static void case_thumbnail(void)
     assert(at(30 + 39, 40 + 31) == RGBA(THUMB_LAST));
     assert(at(32, 40) == CANVAS_FILL); /* see-through */
     outside_unchanged(30, 40, 40, 32);
+}
+
+/* 3b. a duelist's face: its own reading of the PNG, beside the same file as a card's picture; none of the disc's. */
+static void case_face(void)
+{
+    reset_ui();
+    run("yfm.ui.folder('x')");
+    run("ok = yfm.ui.picture(10, 20, 96, 96, 'images/a.png', 'face', false)");
+    assert(global_is_true("ok") && face_calls == 1 && art_calls == 0);
+    assert(at(10, 20) == 0xFFFF0000u && at(57, 115) == 0xFFFF0000u && at(58, 20) == 0xFF0000FFu && at(105, 115) == 0xFF0000FFu);
+    outside_unchanged(10, 20, 96, 96);
+    run("yfm.ui.picture(10, 20, 96, 96, 'images/a.png', 'face', false)");
+    assert(face_calls == 1);
+    run("yfm.ui.picture(10, 20, 102, 96, 'images/a.png', false, false)");
+    assert(face_calls == 1 && art_calls == 1);
+    run("ok, why = yfm.ui.picture(0, 0, 48, 48, 'images/missing.png', 'face')");
+    assert(global_is_nil("ok") && global_text("why")[0] != '\0');
+    run("ok, why = yfm.ui.picture(0, 0, 48, 48, '5', 'face')");
+    assert(global_is_nil("ok") && disc_calls == 0);
 }
 
 /* 4. the clip: only inside it changes; x and y negative show the picture's right part. */
@@ -521,6 +557,7 @@ int main(void)
     case_card_5();
     case_card_5_double();
     case_thumbnail();
+    case_face();
     case_clip();
     case_sources();
     case_paths();

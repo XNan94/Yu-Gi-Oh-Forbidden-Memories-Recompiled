@@ -5955,6 +5955,80 @@ check("48c. packs of a file written by hand: an id twice, and a picture that is 
     assert(packs[1].image == nil and packs[2].image == "images/a.png", "and saved there")
 end)
 
+check("48d. decks: an opponent's face, chosen, changed, taken out", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start({mods = {{name = "Old", folder = "old"}},
+               manifests = {old = {id = "mod", name = "Old", duelists = setmetatable({
+                   {id = "a", copy = "Simon Muran", name = "Dark Simon"}, {replace = "Teana", name = "Tea"}}, {__list = true})}}})
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        local function drops(path)
+            local n = 0
+            for _, each in ipairs(dropped) do if each.path == path then n = n + 1 end end
+            return n
+        end
+        local function answer(path)
+            event({type = "picture", card = "x", path = path})
+            show()
+        end
+        local function row(name)
+            for _ = 1, 40 do
+                if has(name) then return press(name) end
+                event({type = "wheel", x = 100, y = 400, wheel = -1})
+                show()
+            end
+            error(touch .. ": no " .. name)
+        end
+        press("Old")
+        tab("Decks")
+        press("Simon Muran")
+        press("Face...")
+        assert(has("The disc's own") and button_of("Take out").color == dofile(folder .. "widgets.lua").colors.disabled, touch .. ": none")
+        press("Choose...")
+        assert(chosen[#chosen].card == "face-1", touch .. ": asked for by its number")
+        answer("images/a.png")
+        assert(pictures[#pictures].source == "images/a.png" and pictures[#pictures].small == "face", touch .. ": drawn as a face")
+        press("Choose...")
+        answer("images/b.png")
+        press("Done")
+        assert(has("Face... *"), touch .. ": marked")
+        row("Tea")
+        press("Face...")
+        press("Choose...")
+        row("Dark Simon") -- another opponent by the time the answer comes
+        answer("images/joey.png")
+        press("Face...")
+        assert(has("Its base's"), touch .. ": not on the one now chosen")
+        press("Choose...")
+        assert(chosen[#chosen].card == "face-mod-a", touch .. ": an own one by its name")
+        answer("images/dark.png")
+        press("Save")
+        local edits = saved[1].duelists
+        local face, whole, made = {}, 0, nil
+        for _, each in ipairs(edits) do
+            if each.entry then made = each.entry else face[each.place] = each.face whole = whole + (each.keep_name and 0 or 1) end
+        end
+        assert(#edits == 3 and whole == 0 and face[1] == "images/dark.png" and face[2] == "images/joey.png", touch .. ": the file's two")
+        assert(made.replace == "Simon Muran" and made.portrait == "images/b.png" and made.name == nil, touch .. ": and one that is only a face")
+        assert(drops("images/a.png") == 1 and drops("images/b.png") + drops("images/joey.png") + drops("images/dark.png") == 0, touch .. ": files")
+        press("Take out")
+        press("Done")
+        for _ = 1, 40 do event({type = "wheel", x = 100, y = 400, wheel = 1}) end
+        show()
+        press("Simon Muran")
+        press("Face... *")
+        press("Take out")
+        assert(has("The disc's own"), touch .. ": the disc's again")
+        press("Save")
+        edits = saved[2].duelists
+        assert(#edits == 2 and edits[1].place == 1 and edits[1].face == false and edits[1].keep_name, touch .. ": taken out of its entry")
+        assert(edits[2].place == 3 and edits[2].present == false, touch .. ": the entry that was only a face goes")
+        assert(drops("images/b.png") == 1 and drops("images/dark.png") == 1 and drops("images/joey.png") == 0, touch .. ": and their files")
+        assert(not project_unsaved(), touch .. ": all saved")
+    end
+    ui.touch = 0
+end)
+
 check("49. the tower: a floor with its opponent, deck and reward", function()
     for _, touch in ipairs({0, 44}) do
         ui.touch = touch

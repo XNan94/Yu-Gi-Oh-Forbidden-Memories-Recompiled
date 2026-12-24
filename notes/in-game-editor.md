@@ -461,6 +461,10 @@ What it does, and what it writes:
 
 What it does, and what it writes:
 
+- An opponent's **face** is on the Decks screen, where EDIT on the Free Duel screen opens: **Face...** shows the PNG its
+  entry's `"portrait"` names, as the grid has it (48 by 48, 64 colours), and chooses another. A stock duelist no entry of
+  the mod replaces gets one that is only a face (`{"replace": "Jono", "portrait": ...}`), which goes again with **Take
+  out**. A face given by its place alone (`portraits/<id>.png`) is not seen here. A Save shows it at once.
 - It shows the mod's `"duelists"` list as the game reads it (`src/pc/free_duel/duelists.c` `read_one_duelist`,
   `Duelists_Name`): the entries in order, each with the identity the game knows it by (its `"id"`, or its place
   for one without), the name it shows (its own, else its base's), and whether it copies or replaces a stock

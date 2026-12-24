@@ -18,6 +18,14 @@ static uint32_t colour_rgba(unsigned short colour)
     return 0xFF000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
 }
 
+void CardPicture_FromPortrait(const unsigned char *record, uint32_t *rgba)
+{
+    const unsigned char *clut = record + PORTRAIT_PIXELS;
+    int i;
+    for (i = 0; i < PORTRAIT_PIXELS; i++)
+        rgba[i] = record[i] < 64 ? colour_rgba((unsigned short)(clut[record[i] * 2] | clut[record[i] * 2 + 1] << 8)) : 0;
+}
+
 int CardPicture_FromRecord(const unsigned char *record, int thumbnail, uint32_t *rgba)
 {
     const unsigned char *pixels, *clut;

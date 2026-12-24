@@ -83,6 +83,9 @@ typedef struct ModProjectRitual {
  * for none. `present` 0 takes the entry away; otherwise `name` is the entry's new "name" (NULL: its old one, or
  * none), and the entry keeps every other member it has, in its order. */
 typedef struct ModProjectDuelist { int place; int present; const char *name; const char *entry; } ModProjectDuelist;
+/* An old entry's face, changed: "portrait" set, or taken away when NULL. It may go with a ModProjectDuelist
+ * of the same place, or stand alone. */
+typedef struct ModProjectFace { int place; const char *portrait; } ModProjectFace;
 
 /* One card's password and price the editor changed, as the game reads a "passwords" entry
  * (tables.c read_passwords, read_shop_entry): `card` the disc card's number (1 to 722), `keys` the
@@ -124,6 +127,8 @@ typedef struct ModProject {
     int ritual_count;
     const ModProjectDuelist *duelists; /* no place twice; may be NULL when duelist_count is 0 */
     int duelist_count;
+    const ModProjectFace *faces; /* no place twice; may be NULL when face_count is 0 */
+    int face_count;
     const ModProjectMember *members; /* no name twice; may be NULL when member_count is 0 */
     int member_count;
     const ModProjectPassword *passwords; /* no card twice; may be NULL when password_count is 0 */

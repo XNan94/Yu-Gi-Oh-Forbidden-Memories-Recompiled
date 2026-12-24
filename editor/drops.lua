@@ -7,6 +7,8 @@ return function(app, kind)
     local adding, search, found = false, "", {}
     local typed = {}   -- the weight field as it is being typed
     local announced = false -- the Decks tab names the duelist on the screen only the first time
+    local facing = false    -- the pane of the opponent's face, on the Decks screen
+    local asked = {}        -- the opponent a face is being chosen for: {project =, opponent =}
     local screen = {}
 
     local POOLS = decks and {{key = "deck", title = "Deck"}} or
@@ -17,7 +19,7 @@ return function(app, kind)
         -- disc's; every opponent has a row here, unlike the Duelists tab.
         local first = app.start_opponent()
         opponent, pool, chosen, adding, typed = first or 1, POOLS[1].key, nil, false, {}
-        search, found = "", {}
+        search, found, facing = "", {}, false
         for i, each in ipairs(app.project:opponent_list()) do
             if each == opponent then w:scroll_to("opponents", i) end
         end
@@ -29,6 +31,7 @@ return function(app, kind)
 
     -- Escape leaves the search, then the screen.
     function screen.back()
+        if facing then facing = false return true end
         if not adding then return false end
         adding = false
         return true
@@ -63,9 +66,38 @@ return function(app, kind)
         if done then screen.act(done) end
     end
 
+    -- The opponent's face as the Free Duel screen has it, its file, and what changes it.
+    local function draw_face(x, y, room, height, gap)
+        local done = ui.text_width("Done") + 24 * ui.unit
+        local path, why = app.project:face(opponent), nil
+        ui.folder(app.project.folder) -- where its picture is read, and a chosen one goes
+        w:label(x, y, room - done - gap, app.project:opponent_name(opponent))
+        w:button("face_done", x + room - done, y, done, "Done")
+        y = y + w.row + gap
+        if path then
+            local side = math.max(math.min(room * 2 // 5, height - y - gap), 1)
+            local ok, wrong = ui.picture(x, y, side, side, path, "face", false)
+            if not ok then why = wrong end
+            x, room = x + side + gap, room - side - gap
+        end
+        w:label(x, y, room, path or type(opponent) == "number" and "The disc's own" or "Its base's", app.colors.muted)
+        w:button("face_choose", x, y + w.row + gap // 2, room, "Choose...")
+        w:button("face_none", x, y + 2 * (w.row + gap // 2), room, "Take out", {disabled = not path})
+        if why then w:label(x, y + 3 * (w.row + gap // 2), room, why) end
+    end
+
     -- The lines of the right side, each a function drawing itself at y: while a finger's keyboard covers the lower
     -- half, the line being typed in comes first, as cards.lua does.
+    local function face_button(x, y, room)
+        if app.project.duelist_lock then return 0 end
+        local text = app.project:face(opponent) and "Face... *" or "Face..."
+        local wide = ui.text_width(text) + 24 * ui.unit
+        w:button("face", x + room - wide, y, wide, text)
+        return wide
+    end
+
     local function draw_lines(x, y, room, height, gap)
+        if facing then return draw_face(x, y, room, height, gap) end
         local u = ui.unit
         local focused = w:focused()
         local lines = {}
@@ -93,14 +125,17 @@ return function(app, kind)
                     w:label(x, y, room, "This deck is fixed by the mod: 40 cards written down, so it is shown only.",
                             app.colors.muted)
                 end)
-                line({}, function() w:label(x, y, room, "a fixed deck: edit it in mod.json", app.colors.muted) end)
+                line({}, function()
+                    w:label(x, y, room - face_button(x, y, room) - gap, "a fixed deck: edit it in mod.json", app.colors.muted)
+                end)
             elseif not lock then
                 line({}, function()
+                    local left = room - face_button(x, y, room) - gap
                     if why then
-                        w:label(x, y, room, "The fixed deck is not used: " .. why .. "; the deck below is.",
+                        w:label(x, y, left, "The fixed deck is not used: " .. why .. "; the deck below is.",
                                 app.colors.muted)
                     elseif app.project:deck_warning(opponent) then
-                        w:label(x, y, room, "The game keeps the old deck under 14 cards.", app.colors.muted)
+                        w:label(x, y, left, "The game keeps the old deck under 14 cards.", app.colors.muted)
                     end
                 end)
             end
@@ -188,7 +223,7 @@ return function(app, kind)
     function screen.act(action)
         local key, id = action.id, action.id
         if key == "opponents" and action.row then
-            opponent, chosen, typed = app.project:opponent_list()[action.row] or opponent, nil, {}
+            opponent, chosen, typed, facing = app.project:opponent_list()[action.row] or opponent, nil, {}, false
         elseif key == "drops" and action.row then
             local cards = app.project:pool_cards(opponent, pool)
             chosen, typed = cards[action.row], {}
@@ -233,9 +268,40 @@ return function(app, kind)
         elseif key == "reset_pool" then
             app.project:reset_pool(opponent, pool)
             chosen, typed = nil, {}
+        elseif key == "face" then
+            facing = true
+            ui.folder() -- the PNGs are read again: one may have been painted over since
+        elseif key == "face_done" then facing = false
+        elseif key == "face_none" then app.project:set_face(opponent, nil)
+        elseif key == "face_choose" then
+            -- The chooser's answer comes later, as an event (screen.picture).
+            local ok, why = ui.choose_picture(("face-" .. opponent):gsub("[^%w_%-]", "-"):sub(1, 80))
+            if ok then asked, app.picture_to = {project = app.project, opponent = opponent}, "decks" else app.message = why end
         elseif key == "found" or key == "drops" then
             return
         end
+    end
+
+    -- The chooser's answer. The duelist may be gone by now, or have changes that this one would undo (set_face).
+    function screen.picture(e)
+        local project, whose = asked.project, asked.opponent
+        asked = {}
+        if not e.path then
+            if e.why then app.message = e.why end
+            return
+        end
+        ui.folder() -- the name may be one a dropped picture had: what was kept of it to draw is let go
+        local taken, why
+        if project and project == app.project then taken, why = project:set_face(whose, e.path) end
+        if taken then
+            app.copies[#app.copies + 1] = {path = e.path} -- in the mod's folder already: main.lua settle_copies
+            app.message = ""
+        else
+            ui.folder((project or app.project).folder)
+            ui.drop_picture(e.path)
+            if why then app.message = why end
+        end
+        ui.folder(app.project.folder)
     end
 
     return screen

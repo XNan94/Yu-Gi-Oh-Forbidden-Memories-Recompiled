@@ -133,7 +133,7 @@ function Project.new(game, names, folder, name, manifest, pools, rules) -- mod_i
                                equip_file = {}, equip_screen = {}, equip_written = {}, card_effects = {}, effect_text = {}, card_notes = {}, card_pictures = {}, trap_points = {}, trap_table = {}, bonus_edits = {}, effect_lists = {}, file_members = {}, member_edits = {},
                                ritual_file = {}, ritual_screen = {}, ritual_dropped = {}, ritual_entries = 0,
                                password_file = {}, password_of = {}, password_own = {}, password_written = {}, password_lock = false,
-                               info = {}, info_edits = {}, duelist_name_edits = {}, duelist_removed = {}, duelist_adds = {},
+                               info = {}, info_edits = {}, duelist_name_edits = {}, duelist_face_edits = {}, duelist_removed = {}, duelist_adds = {},
                                declared = declared_settings(manifest),
                                monster_types = declared_types(manifest, names.first_magic or 20)}, Project)
     -- The added cards' rules (main.lua sets Project.Added), made with the helpers this file has: given, they
@@ -4285,12 +4285,14 @@ function Project:duelist_touched()
     self:pools_forget()
 end
 
--- An entry with its "name" set (nil: none), as a copy: the file's entry is never changed, and its
--- metatable (the file's order and nulls) is shared, never changed.
-local function with_name(entry, name)
+-- An entry with its "name" and "portrait" as edited (nil: as it is, false: none), as a copy: the file's entry is
+-- never changed, and its metatable (the file's order and nulls) is shared, never changed.
+local function with_edits(entry, name, face)
+    if name == nil and face == nil then return entry end
     local out = {}
     for key, value in pairs(entry) do out[key] = value end
-    out.name = name or nil
+    if name ~= nil then out.name = name or nil end
+    if face ~= nil then out.portrait = face or nil end
     return setmetatable(out, getmetatable(entry))
 end
 
@@ -4302,14 +4304,14 @@ function Project:duelist_projected()
     local out, keys = {}, {}
     for at, item in ipairs(self.duelist_items or {}) do
         if not self.duelist_removed[at] then
-            local key, edit = "f" .. at, self.duelist_name_edits["f" .. at]
-            out[#out + 1] = edit ~= nil and with_name(item, edit) or item
+            local key = "f" .. at
+            out[#out + 1] = with_edits(item, self.duelist_name_edits[key], self.duelist_face_edits[key])
             keys[#keys + 1] = key
         end
     end
     for i, add in ipairs(self.duelist_adds) do
-        local key, edit = "a" .. i, self.duelist_name_edits["a" .. i]
-        out[#out + 1] = edit ~= nil and with_name(add, edit) or add
+        local key = "a" .. i
+        out[#out + 1] = with_edits(add, self.duelist_name_edits[key], self.duelist_face_edits[key])
         keys[#keys + 1] = key
     end
     self.duelist_projection, self.duelist_keys = out, keys
@@ -4317,23 +4319,22 @@ function Project:duelist_projected()
 end
 
 -- The edits Save hands to C (mod_project.c add_duelists): one for each entry the screen changed,
--- {place = (the file's place, 1-based), name = (the new name; none for no "name"), present = false
--- for a removed entry}, then the added ones, {entry = the entry to append}. nil when there is
+-- {place = (the file's place, 1-based), name = (the new name; none for no "name"), keep_name = (it is not
+-- edited), face = (the new "portrait"; false for none), present = false for a removed entry}, then the added ones, {entry = the entry to append}. nil when there is
 -- nothing to write (no edit, or a list the tab cannot edit).
 function Project:duelist_value()
     if self.duelist_lock then return nil end
     local edits = {}
     for at = 1, #(self.duelist_items or {}) do
-        local edit = self.duelist_name_edits["f" .. at]
+        local edit, face = self.duelist_name_edits["f" .. at], self.duelist_face_edits["f" .. at]
         if self.duelist_removed[at] then
             edits[#edits + 1] = {place = at, present = false}
-        elseif edit ~= nil then
-            edits[#edits + 1] = {place = at, name = edit ~= false and edit or nil}
+        elseif edit ~= nil or face ~= nil then
+            edits[#edits + 1] = {place = at, name = edit or nil, keep_name = edit == nil, face = face}
         end
     end
     for i, add in ipairs(self.duelist_adds) do
-        local edit = self.duelist_name_edits["a" .. i]
-        edits[#edits + 1] = {entry = edit ~= nil and with_name(add, edit) or add}
+        edits[#edits + 1] = {entry = with_edits(add, self.duelist_name_edits["a" .. i], self.duelist_face_edits["a" .. i])}
     end
     if #edits == 0 then return nil end
     return edits
@@ -4341,13 +4342,14 @@ end
 
 -- Whether the duelists are what is unsaved.
 function Project:duelist_unsaved()
-    return next(self.duelist_removed) ~= nil or next(self.duelist_name_edits) ~= nil or #self.duelist_adds > 0
+    return next(self.duelist_removed) ~= nil or next(self.duelist_name_edits) ~= nil or
+        next(self.duelist_face_edits) ~= nil or #self.duelist_adds > 0
 end
 
 function Project:duelist_saved()
     local written = self:duelist_value()
     if written then self.duelist_items = self:duelist_projected() end
-    self.duelist_removed, self.duelist_name_edits, self.duelist_adds = {}, {}, {}
+    self.duelist_removed, self.duelist_name_edits, self.duelist_face_edits, self.duelist_adds = {}, {}, {}, {}
     self:duelist_touched()
 end
 
@@ -4481,6 +4483,53 @@ function Project:set_duelist_name(identity, name)
     end)
 end
 
+-- The row that gives an opponent of the Decks screen its face: its own entry, or for a stock duelist the last one that
+-- replaces it, nil for none.
+function Project:face_row(opponent)
+    if type(opponent) ~= "string" then return self:replacement(opponent) end
+    for _, row in ipairs(self:duelist_rows()) do
+        if not row.refused and row.kind == "copy" and self:mod_id() .. ":" .. row.identity == opponent then return row end
+    end
+    return nil
+end
+
+-- The picture mod.json names for an opponent's face ("portrait"), or nil.
+function Project:face(opponent)
+    local row = self:face_row(opponent)
+    local entry = row and self:duelist_projected()[row.at]
+    return entry and is_text(entry.portrait) and entry.portrait or nil
+end
+
+-- Its face: a PNG of the mod's, or nil for none. A stock duelist no entry replaces gets one that is only a face
+-- (duelists.c, face_entry.h), and such an entry goes with its picture. False when it cannot be.
+function Project:set_face(opponent, path)
+    if self.duelist_lock or path ~= nil and not is_text(path) then return false end
+    local row = self:face_row(opponent)
+    if not row then
+        if not path or type(opponent) ~= "number" then return false end
+        return self:change_duelists(function()
+            self.duelist_adds[#self.duelist_adds + 1] = {replace = self:stock_name(opponent), portrait = path}
+            return true
+        end)
+    end
+    local only = not path
+    for key in pairs(self:duelist_projected()[row.at]) do only = only and (key == "replace" or key == "portrait") end
+    if only and self:remove_duelist(row.identity) then return true end
+    return self:change_duelists(function()
+        self.duelist_face_edits[row.key] = path or false
+        return true
+    end)
+end
+
+-- The files the duelists' faces are, {[path] = true}.
+function Project:faces()
+    local out = {}
+    for _, entry in ipairs(self:duelist_projected()) do
+        if type(entry) == "table" and is_text(entry.portrait) then out[entry.portrait] = true end
+    end
+    return out
+end
+
 -- Takes an entry away whole: the file's list loses it, an added one is dropped.
 function Project:remove_duelist(identity)
     if self.duelist_lock then return false end
@@ -4509,8 +4558,9 @@ function Project:take_duelist(row)
         -- An added entry is not in the file: it is dropped whole (its rename too), and the adds after
         -- it move up a place with their edits, so that its id may be added again.
         table.remove(self.duelist_adds, n)
-        for i = n, #self.duelist_adds do self.duelist_name_edits["a" .. i] = self.duelist_name_edits["a" .. (i + 1)] end
-        self.duelist_name_edits["a" .. (#self.duelist_adds + 1)] = nil
+        for _, edits in ipairs({self.duelist_name_edits, self.duelist_face_edits}) do
+            for i = n, #self.duelist_adds + 1 do edits["a" .. i] = edits["a" .. (i + 1)] end
+        end
     else
         self.duelist_removed[n] = true
     end
@@ -4936,6 +4986,7 @@ function Project:change_duelists(change)
         return out
     end
     local names, removed, adds = copy(self.duelist_name_edits), copy(self.duelist_removed), copy(self.duelist_adds)
+    local faces = copy(self.duelist_face_edits)
     if not change() then return false end
     self:duelist_touched()
     for key, each in pairs(before) do
@@ -4943,6 +4994,7 @@ function Project:change_duelists(change)
         each.other = each.gone or self:pool_signature(each.opponent, each.pool) ~= each.signature
         if each.other and not each.gone and self.drop_pools[key] then
             self.duelist_name_edits, self.duelist_removed, self.duelist_adds = names, removed, adds
+            self.duelist_face_edits = faces
             self:duelist_touched()
             return false, string.format("The drops or deck of %s has changes this would undo: save them first",
                                         self:opponent_name(each.opponent))
