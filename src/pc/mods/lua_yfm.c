@@ -16,7 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define YFM_VERSION 2 /* 2: yfm.on, yfm.after, yfm.state, yfm.cards, yfm.duel */
+#define YFM_VERSION 2 /* 2: yfm.on, yfm.after, yfm.state, yfm.cards, yfm.duel, yfm.game, yfm.left */
 
 /* The host and the runtime, as upvalues of every function (lua_yfm.h). */
 static MemoriesLuaHost *host_of(lua_State *L) { return (MemoriesLuaHost *)lua_touserdata(L, lua_upvalueindex(1)); }
@@ -686,7 +686,15 @@ static int yfm_duel(lua_State *L)
 
 /* --- the table ------------------------------------------------------- */
 
+/* yfm.left(): what a long job looks at to stop in time and go on in the next frame. */
+static int yfm_left(lua_State *L)
+{
+    lua_pushinteger(L, MemoriesLua_Left(*(MemoriesLua **)lua_getextraspace(L)));
+    return 1;
+}
+
 static const luaL_Reg yfm_functions[] = {
+    {"left", yfm_left},
     {"duel", yfm_duel},
     {"after", yfm_after},
     {"log_enabled", yfm_log_enabled},

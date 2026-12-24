@@ -908,6 +908,13 @@ if(BUILD_TESTING)
         add_test(NAME pc_${test} COMMAND memories_${test}_test)
     endforeach()
     # A script mod in the mod system (mods.c), over the mods test's fixtures.
+    # AI Hard Mode in C and as a script (examples/mods/lua-ai-hard-mode): every decision the same.
+    add_executable(memories_ai_hard_lua_test tests/pc/ai_hard_lua_test.c mods/ai-hard-mode/planner.c ${MEMORIES_LUA_LIBRARY})
+    target_include_directories(memories_ai_hard_lua_test PRIVATE src)
+    if(UNIX)
+        target_link_libraries(memories_ai_hard_lua_test PRIVATE m)
+    endif()
+    add_test(NAME pc_ai_hard_lua COMMAND memories_ai_hard_lua_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_executable(memories_lua_mods_test tests/pc/lua_mods_test.c ${MOD_TEST_SOURCES})
     target_include_directories(memories_lua_mods_test PRIVATE src)
     target_link_libraries(memories_lua_mods_test PRIVATE m Threads::Threads PNG::PNG)

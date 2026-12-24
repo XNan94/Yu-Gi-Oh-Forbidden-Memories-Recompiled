@@ -78,6 +78,8 @@ lua_State *MemoriesLua_State(MemoriesLua *lua);
  * that a save state holds. */
 unsigned char *MemoriesLua_NewBuffer(size_t size);
 void MemoriesLua_FreeBuffer(unsigned char *buffer);
+/* What is left of the instructions of the call running now, to the thousand; 0 between calls. */
+long MemoriesLua_Left(const MemoriesLua *lua);
 size_t MemoriesLua_Bytes(const MemoriesLua *lua);
 size_t MemoriesLua_Limit(const MemoriesLua *lua);
 

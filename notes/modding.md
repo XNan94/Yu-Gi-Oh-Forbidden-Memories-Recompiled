@@ -3535,6 +3535,7 @@ reaches the host only through `yfm`:
 | `yfm.draw.size()`, `.text(x, middle, text[, color[, scale]])`, `.text_width(text[, scale])`, `.fill(x, y, w, h[, color[, alpha]])` | the overlay, as `host->overlay_size` and friends (only inside `overlay()`) |
 | `yfm.on(event, fn[, priority])`, `yfm.after(event, fn[, priority])` | take part in the game's rules, below |
 | `yfm.state` | a table the script keeps in save states, below |
+| `yfm.left()` | the instructions left to the callback or handler running now, to the thousand: a long job stops in time (a coroutine that yields) and goes on in the next frame |
 | `yfm.cards`, `yfm.duel()` | the cards, and the duel as it is now, below |
 | `yfm.game` | the game's own functions and variables, for a mod that asks for them, below |
 | `yfm.random([low[, high]])` | the mods' random sequence, the one C mods get and a save state carries |
@@ -3646,10 +3647,12 @@ end)
 |---|---|
 | `hook(name, fn)` | `fn(original, ...)` runs in the function's place, with its arguments and a function that calls the original; what it returns is the result. Hooks chain with other mods' |
 | `call(name, ...)` | calls the function: the result, or `nil` when it has none |
-| `read(at, type[, offset])`, `write(at, type, offset, value)` | a number at a variable's name, or at a pointer that a call or a read gave, `offset` bytes further. `type`: `"s8"`, `"u8"`, `"s16"`, `"u16"`, `"s32"`, `"u32"`, `"pointer"`, `"function"` |
+| `read(at, type[, offset])`, `write(at, type, offset, value)` | a number at a variable's name, or at a pointer that a call or a read gave, `offset` bytes further. `type`: `"s8"`, `"u8"`, `"s16"`, `"u16"`, `"s32"`, `"u32"`, `"pointer"`, `"function"` (as the game's structures keep them), `"written"` (a pointer that a function wrote through a parameter) |
+| `buffer(bytes)` | memory of the script's own, zeros, for a function that writes through a pointer: its address. 64 KiB for all scripts, given back when the script ends; no save state has it |
 | `address(name)` | where it is, to compare with a pointer |
 
-The functions are those of `src/pc/mods/script_functions.inc`, about 1,300, with what each takes; the names, structures and
+The functions are those of `src/pc/mods/script_functions.inc`, about 1,300, with what each takes, and a few of the port's that
+read cards, monster effects and tables; the names, structures and
 offsets are in `src/game`. The same script runs on every system. This is **experimental**, and it is less than a promise:
 
 - A wrong pointer or value can stop the game, as in a native mod. An error in the script itself ends the script with its
@@ -3659,7 +3662,9 @@ offsets are in `src/game`. The same script runs on every system. This is **exper
 - A function that the game calls from its VBlank stays the original there, and so does one called from inside its own hook.
 - A script may replace 128 functions in all, together with the other scripts, and a hook has a callback's budget.
 
-`examples/mods/lua-hand-camera` is the Hand camera mod that comes with the game, in C, as a script.
+`examples/mods/lua-hand-camera` is the Hand camera mod that comes with the game, in C, as a script. `examples/mods/lua-ai-hard-mode`
+is AI Hard Mode, 1,500 lines of C: it decides the same (`tests/pc/ai_hard_lua_test.c`), and shows how a long job is spread
+over frames, with a coroutine and `yfm.left()`.
 
 ### What a script remembers in a save state
 
