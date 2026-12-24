@@ -3578,14 +3578,17 @@ end)
 | `"reward"` | `card` *: the card won | `false` for no card | |
 | `"starchip"` | `prize` * | `false` for none | `given` |
 | `"monster"` | `card`, `side`, `zone` (1 to 5, `nil` elsewhere), `what`: `"summon"`, `"flip"`, `"draw"`, `"combat"`, `"destroyed"`, `"destroy_opponent"` | `false`: its own effects are skipped this time | |
+| `"drop"` | `pool` *: 1 (S/A-POW), 2 (B/C/D) or 3 (S/A-TEC), once for each card a won duel gives | a card's number, to give that one | `card` |
+| `"turn"` | `side`, whose turn begins; the first turn too | nothing | |
 
-They are the C mods' events ([API 3 guide](mod-api-3.md)) and take turns with them: the highest `priority` (0 if none is
+All but the last two are the C mods' events too ([API 3 guide](mod-api-3.md)) and take turns with them: the highest `priority` (0 if none is
 given) first, and the first that returns an outcome has the last word. `"fusion"` is also asked when nothing is fused, as
 the CPU looks for one: answer in `yfm.on`, count in `yfm.after`. `e` is the same table at the next call: copy out of it
 what is to be kept. A handler has a callback's budget; one that fails ends the script, and what it was asked about goes on
 as if it had not been.
 
-`examples/mods/lua-rules` is `gameplay-rules`, the C example beside it, as a script.
+`examples/mods/lua-rules` is `gameplay-rules`, the C example beside it, as a script. `examples/mods/lua-reward-pool` is the
+Reward Pool Selector mod that comes with the game, 35 lines of C, in four of Lua.
 
 ### Reading the cards and the duel
 

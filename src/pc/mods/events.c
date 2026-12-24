@@ -21,7 +21,7 @@ typedef struct {
 /* Input can arrive from VBlank: dispatch must never allocate. Distinct event
  * kinds have separate snapshots; same-kind recursion is explicitly bypassed. */
 #define HOOK_LIMIT 4096
-static Hook hooks[HOOK_LIMIT], snapshots[MEMORIES_EVENT_COUNT][HOOK_LIMIT];
+static Hook hooks[HOOK_LIMIT], snapshots[MODS_EVENT_COUNT][HOOK_LIMIT];
 static int count, serial;
 static unsigned generation;
 unsigned Mods_EventsGeneration(void) { return generation; }
@@ -37,7 +37,7 @@ static int subscribe(int owner, unsigned event, int priority, MemoriesModCallbac
 {
     int i;
     Hook hook;
-    if (owner < 0 || owner >= Mods_Count() || (!callback && !with) || event >= MEMORIES_EVENT_COUNT || serial == 0x7fffffff)
+    if (owner < 0 || owner >= Mods_Count() || (!callback && !with) || event >= MODS_EVENT_COUNT || serial == 0x7fffffff)
         return 0;
     if (count == HOOK_LIMIT)
         return 0;
@@ -60,6 +60,7 @@ static int subscribe(int owner, unsigned event, int priority, MemoriesModCallbac
 }
 int Mods_Subscribe(int owner, unsigned event, int priority, MemoriesModCallback callback)
 {
+    if (event >= MEMORIES_EVENT_COUNT) return 0; /* a script's only (events.h) */
     return subscribe(owner, event, priority, callback, NULL, NULL);
 }
 int Mods_SubscribeWith(int owner, unsigned event, int priority, ModsContextCallback callback, void *context)
@@ -162,7 +163,7 @@ void Mods_Dispatch(MemoriesModEvent *event)
     unsigned bit;
     if (event && event->type == MEMORIES_EVENT_SETTINGS)
         generation++; /* a mod may answer otherwise with its option changed */
-    if (!event || event->type >= MEMORIES_EVENT_COUNT || !n || mutating)
+    if (!event || event->type >= MODS_EVENT_COUNT || !n || mutating)
         return;
     if (asking && event->phase == MEMORIES_AFTER &&
         (event->type == MEMORIES_EVENT_FUSION || event->type == MEMORIES_EVENT_EQUIP))
@@ -198,6 +199,24 @@ int Mods_Notify(unsigned type, int a, int b, int c)
     MemoriesModEvent event = {type, MEMORIES_BEFORE, a, b, c, 0, 0};
     Mods_Dispatch(&event);
     return event.handled;
+}
+
+int Mods_RollDrop(int pool, int (*roll)(int), int (*valid)(int))
+{
+    MemoriesModEvent event = {MODS_EVENT_DROP, MEMORIES_BEFORE, pool + 1, 0, 0, 0, 0};
+    Mods_Dispatch(&event);
+    if (event.a < 1 || event.a > 3) event.a = pool + 1;
+    if (!event.handled || !valid(event.result)) event.result = roll(event.a - 1);
+    event.phase = MEMORIES_AFTER;
+    Mods_Dispatch(&event);
+    return event.result;
+}
+void Mods_TurnBegan(int side)
+{
+    MemoriesModEvent event = {MODS_EVENT_TURN, MEMORIES_BEFORE, side, 0, 0, 0, 0};
+    Mods_Dispatch(&event);
+    event.phase = MEMORIES_AFTER;
+    Mods_Dispatch(&event);
 }
 
 int Mods_DamageLife(int side, int life, int damage, int kind)

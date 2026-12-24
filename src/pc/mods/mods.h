@@ -615,6 +615,9 @@ unsigned Mods_DataHash(int mod);
  * if they have to be told: written in `out` like snprintf, the length they need without the NUL. */
 size_t Mods_ReplaySetLine(char *out, size_t size);
 size_t Mods_ReplaySettingsLine(char *out, size_t size);
+/* A won duel's card from `pool` (0 to 2, Duel_SelectCardDrop's), rolled by `roll` unless a script names the card. */
+int Mods_RollDrop(int pool, int (*roll)(int pool), int (*valid)(int card));
+void Mods_TurnBegan(int side);
 int Mods_DamageLife(int side, int life, int damage, int kind);
 /* The mods' "limits" by name (pc/cards/tables.h, Tables_Limit), which the
  * card tables hand over once they are built; `fallback` until then, and for

@@ -8,6 +8,7 @@
 #include "pc/third_party/lua/lauxlib.h"
 #include "pc/third_party/lua/lualib.h"
 #include "mod_types.h"
+#include "events.h"
 #include "pc/platform/paths.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -227,7 +228,7 @@ static int yfm_random_seed(lua_State *L)
 /* The gameplay events a script may take part in (notes/modding.md), with the names of their numbers a, b and c, the one
  * it may edit first where there is one, and what an answer is. INPUT is no script's: it can come from an interrupt,
  * where nothing may be allocated. */
-enum { ANSWER_LIFE, ANSWER_CARD, ANSWER_YES_NO, ANSWER_CANCEL };
+enum { ANSWER_LIFE, ANSWER_CARD, ANSWER_YES_NO, ANSWER_CANCEL, ANSWER_NONE };
 static const struct {
     const char *name;
     unsigned event;
@@ -242,6 +243,8 @@ static const struct {
     {"reward", MEMORIES_EVENT_REWARD, {"card", NULL, NULL}, 0, ANSWER_CANCEL, NULL},
     {"starchip", MEMORIES_EVENT_STARCHIP, {"prize", NULL, NULL}, 0, ANSWER_CANCEL, "given"},
     {"monster", MEMORIES_EVENT_MONSTER, {"card", NULL, NULL}, -1, ANSWER_CANCEL, NULL},
+    {"drop", MODS_EVENT_DROP, {"pool", NULL, NULL}, 0, ANSWER_CARD, "card"},
+    {"turn", MODS_EVENT_TURN, {"side", NULL, NULL}, -1, ANSWER_NONE, NULL},
 };
 #define EVENTS ((int)(sizeof(events) / sizeof(events[0])))
 #define EVENT_KEY "yfm.events" /* the registry's: a table for each, used again at every call */
@@ -327,6 +330,8 @@ static int answered(lua_State *L, int answer, int *result)
     case ANSWER_CANCEL:
         if (!no) return luaL_error(L, "this handler returns false, to leave it out, or nothing");
         return 1;
+    case ANSWER_NONE:
+        return luaL_error(L, "nothing is asked of this handler: it returns nothing");
     case ANSWER_CARD:
         if (no) {
             *result = 0;
@@ -337,7 +342,7 @@ static int answered(lua_State *L, int answer, int *result)
         break;
     }
     if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 0 || lua_tointeger(L, -1) > 65535)
-        return luaL_error(L, answer == ANSWER_CARD ? "a \"fusion\" handler returns a card's number, false or nothing" :
+        return luaL_error(L, answer == ANSWER_CARD ? "this handler returns a card's number, false or nothing" :
                                                      "a \"damage\" handler returns the life points left, or nothing");
     *result = (int)lua_tointeger(L, -1);
     return 1;
@@ -362,6 +367,8 @@ static int call_handler(lua_State *L)
         lua_getfield(L, 2, events[which].fields[edited]);
         if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 0 || lua_tointeger(L, -1) > 0x7FFFFFFF)
             return luaL_error(L, "\"%s\" is a whole number, 0 or more", events[which].fields[edited]);
+        if (event.type == MODS_EVENT_DROP && (lua_tointeger(L, -1) < 1 || lua_tointeger(L, -1) > 3))
+            return luaL_error(L, "a \"pool\" is 1 (S/A-POW), 2 (B/C/D) or 3 (S/A-TEC)");
         *(edited ? &event.b : &event.a) = (int)lua_tointeger(L, -1);
     }
     if (handled) event.handled = 1;
