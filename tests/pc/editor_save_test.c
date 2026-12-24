@@ -229,6 +229,7 @@ int Tower_ScreenCanRefresh(char *why, size_t size) { (void)why; (void)size; retu
 void Tower_ScreenRefresh(void) {}
 int Duelists_PortraitsCheck(char *why, size_t size) { (void)why; (void)size; return 1; }
 void Duelists_PortraitsRefresh(void) {}
+void Stars_Refresh(void) {}
 int Cards_OnScreenPlace(void) { return -1; }
 int Cards_NameUtf8(int id, char *out, size_t size) { snprintf(out, size, "Card %d", id); return 1; }
 void Cards_OnScreenRefresh(void) {}

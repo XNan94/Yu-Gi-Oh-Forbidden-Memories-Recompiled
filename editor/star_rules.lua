@@ -1,6 +1,6 @@
 -- The Guardian Stars of the mod open ("guardian_stars"), as src/pc/cards/stars.c reads them: what each is called, and the bonus
 -- a monster of one gets attacking a monster of another. A change gives the member of mod.json a new value, the rest of it
--- (icons, the names of other languages, what the editor does not know) as the file has it.
+-- (the names of other languages, what the editor does not know) as the file has it.
 local Stars = {DISC = 10, MOST = 15, BONUS = 500, BONUS_MAX = 32767, CHOICES = {"ask", "first", "best"}}
 
 local function is_object(value)
@@ -17,7 +17,7 @@ local function with(t, name, value)
     local meta, out, order = getmetatable(t) or {}, {}, {}
     for _, each in ipairs(meta.__order or {}) do order[#order + 1] = each end
     for key, each in pairs(t) do out[key] = each end
-    if out[name] == nil then order[#order + 1] = name end
+    if out[name] == nil and value ~= nil then order[#order + 1] = name end
     out[name] = value
     return setmetatable(out, {__order = order, __null = meta.__null, __again = meta.__again})
 end
@@ -84,6 +84,67 @@ function Stars.names(project)
     for star = Stars.DISC + 1, Stars.MOST do if #entries(section, star) > 0 then last = star end end
     local out = {[0] = project.names.stars[0]}
     for star = 1, last do out[star] = name_in(project, section, star) end
+    return out
+end
+
+-- A star's icon: the file its last entry with one names, or nil.
+function Stars.icon(project, star)
+    local out
+    for _, each in ipairs(entries(Stars.section(project), star)) do
+        if type(each.entry.icon) == "string" and each.entry.icon ~= "" then out = each.entry.icon end
+    end
+    return out
+end
+
+-- Whether it keeps the PNG's colours ("palette": "own"), else it is drawn in the stars' own: the last entry that says has it.
+function Stars.own_colours(project, star)
+    local out = false
+    for _, each in ipairs(entries(Stars.section(project), star)) do
+        local palette = type(each.entry.palette) == "string" and letters(each.entry.palette)
+        if palette == "own" or palette == "game" then out = palette == "own" end
+    end
+    return out
+end
+
+-- `change(entry)` gives each entry of a star anew; one of a disc star with nothing left but its number says nothing, and goes.
+local function each_entry(project, star, change)
+    local out = {}
+    for _, each in ipairs(list_of(Stars.section(project).stars)) do
+        if is_object(each) and each.id == star then
+            each = change(each)
+            local more = star > Stars.DISC
+            for key in pairs(each) do more = more or key ~= "id" end
+            if not more then each = nil end
+        end
+        out[#out + 1] = each
+    end
+    put(project, "stars", listed(out))
+end
+
+function Stars.set_icon(project, star, path)
+    if not path then
+        return each_entry(project, star, function(entry) return with(with(entry, "icon", nil), "palette", nil) end)
+    end
+    local own = entries(Stars.section(project), star)
+    local target = own[#own]
+    for _, each in ipairs(own) do if type(each.entry.icon) == "string" then target = each end end
+    local items = {table.unpack(list_of(Stars.section(project).stars))}
+    items[target and target.at or #items + 1] = with(target and target.entry or with({}, "id", star), "icon", path)
+    put(project, "stars", listed(items))
+end
+
+function Stars.set_own_colours(project, star, on)
+    each_entry(project, star, function(entry)
+        return with(entry, "palette", on and type(entry.icon) == "string" and "own" or nil)
+    end)
+end
+
+-- The files the stars' icons are, {[path] = true}.
+function Stars.icons(project)
+    local out = {}
+    for _, entry in ipairs(list_of(Stars.section(project).stars)) do
+        if is_object(entry) and type(entry.icon) == "string" then out[entry.icon] = true end
+    end
     return out
 end
 

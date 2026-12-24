@@ -99,8 +99,10 @@ each opens what the other saved.
   itself, not the map in play (`src/pc/cards/disc_map.c`). The map's pictures are the FM Editor's still.
 - **Stars**: the Guardian Stars. **All of them** has the default bonus, whether the disc's two cycles are kept, and what happens at
   a summon. A star has its name and the bonus it gets attacking each of the others, typed for both ways at once or for one;
-  **New star** makes 11 to 15, and the lists of a card's stars have them by their names. Their icons are kept, and not
-  changed here (`"guardian_stars"`, `editor/star_rules.lua`).
+  **New star** makes 11 to 15, and the lists of a card's stars have them by their names (`"guardian_stars"`,
+  `editor/star_rules.lua`).
+  **Icon...** chooses a PNG for it (`"icon"`), drawn in the stars' own colours or, with **Colours: its own**, in the PNG's
+  (`"palette": "own"`).
 - **Values**: the game's numbers, in groups: starting life points and caps, the LP of each duelist, what a few cards do, the
   attack traps, the deck and the chest, rewards, the rank score, two players and the records. Each shows what the mod says, or
   the number it has without (`not the mod's`); one pressed is typed, within the bounds shown, and emptied, or **As the game
@@ -155,7 +157,7 @@ each opens what the other saved.
   base** (the button's name there) deletes that rule. In the game a copy also counts as its base when it is a tribute,
   but a rule that names the copy takes only the copy.
 - **Save** writes the mod. When the mod is on and only cards' numbers (ATK, DEF, level, attribute, guardian stars), names,
-  texts and pictures, the opponents' decks and drops, `"packs"`, `"pack_shop"`, `"passwords"`, `"tower"`, `"data"` patches inside the campaign map's two location tables, the duel's screen (`"ui"`) and the duelists' faces changed, the running game takes them at once, on the screen that is up too, and the bar says so. When `"packs"` or `"pack_shop"` changes, `PackShop_Refresh` keeps the player's progress by pack identity and updates the open shop list (unless a pack is being opened). For the campaign map, `Mods_ReapplyMapPatches` makes the mod's patches again, as a start would leave them, and `Map_Refresh` reads the open map's table again once no move between places is running. Of `"duelists"`, a `"portrait"` may change, and an entry that is only a face (`"replace"`, with or without a `"portrait"`) come and go: `Duelists_PortraitsRefresh` takes them as a start would, the Free Duel screen draws its page again, and a face that would take a duelist from an entry with more than a face, or give it back, waits for the next start. Any other
+  texts and pictures, the opponents' decks and drops, `"packs"`, `"pack_shop"`, `"passwords"`, `"tower"`, `"guardian_stars"`, `"data"` patches inside the campaign map's two location tables, the duel's screen (`"ui"`) and the duelists' faces changed, the running game takes them at once, on the screen that is up too, and the bar says so. When `"packs"` or `"pack_shop"` changes, `PackShop_Refresh` keeps the player's progress by pack identity and updates the open shop list (unless a pack is being opened). For the campaign map, `Mods_ReapplyMapPatches` makes the mod's patches again, as a start would leave them, and `Map_Refresh` reads the open map's table again once no move between places is running. Of `"duelists"`, a `"portrait"` may change, and an entry that is only a face (`"replace"`, with or without a `"portrait"`) come and go: `Duelists_PortraitsRefresh` takes them as a start would, the Free Duel screen draws its page again, and a face that would take a duelist from an entry with more than a face, or give it back, waits for the next start. Any other
   change waits for the next start, and the bar says why. When another mod sets the same card, the bar gives the ATK and
   DEF the game shows, or the name it calls the card by (which is also another one when the game has no letter of it).
   **Play it** saves, turns the mod on and restarts the game with it.
@@ -584,6 +586,7 @@ keys and the on-screen keyboard, and the game stands still behind it. Its screen
 | `editor/tower.lua`, `editor/tower_rules.lua` | the tower: the screen, and its rules |
 | `editor/map.lua`, `editor/map_rules.lua` | the campaign map: the screen, and its rules |
 | `editor/stars.lua`, `editor/star_rules.lua` | the Guardian Stars: the screen, and their rules |
+| `editor/picture_pane.lua` | the pane that chooses a picture: a pack's, a duelist's face, a star's icon |
 | `editor/values.lua`, `editor/numbers.lua` | the game's numbers: the screen, and where each is in `mod.json` |
 | `editor/widgets.lua` | buttons, lists and text fields |
 | `editor/names.lua` | the disc's names of types, attributes and stars |

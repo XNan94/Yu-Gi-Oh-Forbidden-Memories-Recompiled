@@ -5779,6 +5779,53 @@ check("47. Guardian Stars: a new one named, its bonuses, and the card's list by 
     ui.touch = 0
 end)
 
+check("47b. stars: an icon, chosen, its colours, taken out", function()
+    for _, touch in ipairs({0, 44}) do
+        ui.touch = touch
+        start()
+        create_mod("My Mod 2!")
+        local function tab(name) while not has(name) do press("More") end press(name) end
+        local function answer(path)
+            event({type = "picture", card = "x", path = path})
+            show()
+        end
+        local function drops(path)
+            local n = 0
+            for _, each in ipairs(dropped) do if each.path == path then n = n + 1 end end
+            return n
+        end
+        tab("Stars")
+        press("Mars")
+        press("Icon...")
+        assert(has("The disc's own") and not has("Colours: the stars'"), touch .. ": none")
+        press("Choose...")
+        assert(chosen[#chosen].card == "star-1", touch .. ": asked for by its number")
+        answer("images/a.png")
+        assert(has("images/a.png") and pictures[#pictures].source == "images/a.png", touch .. ": shown")
+        press("Colours: the stars'")
+        assert(has("Colours: its own"), touch .. ": its own colours")
+        press("Save")
+        local stars = saved[1].members.guardian_stars.stars
+        assert(#stars == 1 and stars[1].id == 1 and stars[1].icon == "images/a.png" and stars[1].palette == "own", touch .. ": saved")
+        assert(drops("images/a.png") == 0, touch .. ": and its file kept")
+        press("Done")
+        press("New star")
+        press("Icon...")
+        assert(has("A plain disc"), touch .. ": a new one's")
+        press("Choose...")
+        press("Done")
+        press("Remove star")
+        answer("images/late.png")
+        assert(drops("images/late.png") == 1 and not has("Star 11"), touch .. ": it was gone")
+        press("Mars")
+        press("Icon...")
+        press("Take out")
+        press("Save")
+        assert(saved[2].members.guardian_stars == false and drops("images/a.png") == 1, touch .. ": nothing is left of it")
+    end
+    ui.touch = 0
+end)
+
 check("48. packs: made, named, priced, filled, a second rarity, and moved", function()
     for _, touch in ipairs({0, 44}) do
         ui.touch = touch
@@ -5888,7 +5935,10 @@ check("48b. packs: the picture, chosen, shown whole, taken out", function()
         assert(pack.image == "images/b.png" and pack.image_style == "full", touch .. ": saved")
         assert(drops("images/a.png") == 1 and drops("images/b.png") == 0, touch .. ": only the file no pack names is dropped")
 
-        -- A card's picture asked for after a pack's goes to the card.
+        -- A card's picture asked for after a pack's, whose chooser was cancelled, goes to the card.
+        press("Picture")
+        press("Choose...")
+        press("Done")
         press("Cards")
         press("001  Card 1")
         press("Effects, frame, text")

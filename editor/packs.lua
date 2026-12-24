@@ -4,7 +4,6 @@ return function(app)
     local ui, w = app.ui, app.w
     local Packs = ui.include("pack_rules.lua")
     local at, row, open, tier_name, chosen, adding, search, found, typed = 1, 1, nil, nil, nil, false, "", {}, nil
-    local asked = {} -- the pack a picture is being chosen for: {project =, id =, at =}
     local screen = {}
 
     local function entry() return Packs.list(app.project)[at] end
@@ -66,30 +65,6 @@ return function(app)
         if field.kind == "number" then
             w:label(x, y + w.row + gap, room, string.format("%d to %d; empty for %s", field.low, field.high, tostring(field.game or field.none)), app.colors.muted)
         end
-    end
-
-    -- The pack's picture as a card's frame shows it, its file, and what changes it.
-    local function draw_image(x, y, room, height, gap)
-        local u = ui.unit
-        local done = ui.text_width("Done") + 24 * u
-        local path = entry().image
-        if type(path) ~= "string" then path = nil end
-        ui.folder(app.project.folder) -- where its picture is read, and a chosen one goes
-        w:label(x, y, room - done - gap, Packs.name(entry(), at))
-        w:button("pack_done", x + room - done, y, done, "Done")
-        y = y + w.row + gap
-        local side, why = x, nil
-        if path then
-            local wide = math.max(math.min(room * 2 // 5, (height - y - gap) * 102 // 96), 1)
-            local ok, wrong = ui.picture(x, y, wide, math.max(wide * 96 // 102, 1), path, false, false)
-            if not ok then why = wrong end
-            side = x + wide + gap
-        end
-        room = x + room - side
-        w:label(side, y, room, path or "A card's art", app.colors.muted)
-        w:button("pack_image_choose", side, y + w.row + gap // 2, room, "Choose...")
-        w:button("pack_image_none", side, y + 2 * (w.row + gap // 2), room, "Take out", {disabled = not path})
-        if why then w:label(side, y + 3 * (w.row + gap // 2), room, why) end
     end
 
     local function draw_tier(x, y, room, height, gap)
@@ -154,7 +129,11 @@ return function(app)
         if #list == 0 then return w:label(x, top, room, "The Password screen sells no packs of this mod", app.colors.muted) end
         if type(entry()) ~= "table" then return w:label(x, top, room, Packs.problem(app.project, entry(), at)) end
         if tier_name and tier() then return draw_tier(x, top, room, height, gap) end
-        if open and open.kind == "picture" then return draw_image(x, top, room, height, gap) end
+        if open and open.kind == "picture" then 
+            local image = entry().image
+            return app.pane.draw(x, top, room, height, gap, {title = Packs.name(entry(), at), path = type(image) == "string" and image or nil,
+                                                             none = "A card's art", wide = 102, high = 96})
+        end
         if open then return draw_line(x, top, room, gap, open) end
         local problem = Packs.problem(app.project, entry(), at)
         if problem then
@@ -206,8 +185,20 @@ return function(app)
         end
     end
 
+    -- The pack's picture; by its id, as it may have moved, or be gone, when the chooser answers.
+    local function set_image()
+        local project, was = app.project, at
+        local id = Packs.id(entry())
+        return function(path)
+            local place = Packs.at(project, id, was)
+            if place then Packs.set(project, place, "image", path) end
+            return place ~= nil
+        end
+    end
+
     function screen.act(action)
         local key, project = action.id, app.project
+        if open and app.pane.act(key, "pack-" .. tostring(Packs.id(entry())), set_image()) then return end
         local typing, number = action.kind == "change", math.tointeger(tonumber(action.text))
         if key == "packs" then at, row = action.row, 1 shut()
         elseif key == "pack_new" or key == "pack_copy" then
@@ -222,7 +213,7 @@ return function(app)
         elseif key == "pack_lines" then
             row = action.row
             if not action.keys then press_line(lines()[row]) end
-        elseif key == "pack_done" then shut()
+        elseif key == "pack_done" or key == "pane_done" then shut()
         elseif key == "pack_value" and open then
             if action.text == "" then if open.key ~= "name" then Packs.set(project, at, open.key, nil) end
             elseif open.kind ~= "number" then Packs.set(project, at, open.key, action.text)
@@ -248,12 +239,6 @@ return function(app)
             filter()
             focus("pack_search")
         elseif key == "pack_cancel" then adding = false
-        elseif key == "pack_image_none" then Packs.set(project, at, "image", nil)
-        elseif key == "pack_image_choose" then
-            -- The chooser's answer comes later, as an event (screen.picture): the pack is kept by its id until then.
-            local id = Packs.id(entry())
-            local ok, why = ui.choose_picture(("pack-" .. tostring(id)):gsub("[^%w_%-]", "-"):sub(1, 80))
-            if ok then asked, app.picture_to = {project = project, id = id, at = at}, "packs" else app.message = why end
         elseif key == "pack_search" then
             if typing then
                 search = action.text
@@ -268,27 +253,6 @@ return function(app)
             if not has then Packs.set_card(project, at, tier(), chosen, 1) end
             focus("pack_weight", true)
         end
-    end
-
-    -- The chooser's answer. The pack may have moved, or be gone, by now.
-    function screen.picture(e)
-        local project = asked.project
-        local place = project and project == app.project and Packs.at(project, asked.id, asked.at)
-        asked = {}
-        if not e.path then
-            if e.why then app.message = e.why end
-            return
-        end
-        ui.folder() -- the name may be one a dropped picture had: what was kept of it to draw is let go
-        if place then
-            app.copies[#app.copies + 1] = {path = e.path} -- in the mod's folder already: main.lua settle_copies
-            Packs.set(project, place, "image", e.path)
-            app.message = ""
-        else
-            ui.folder((project or app.project).folder)
-            ui.drop_picture(e.path)
-        end
-        ui.folder(app.project.folder)
     end
 
     return screen

@@ -6744,7 +6744,7 @@ static unsigned hash_without_live(const JsonValue *root)
         unsigned mh;
         if (!strcmp(name, "drops") || !strcmp(name, "decks") || !strcmp(name, "ui") ||
             !strcmp(name, "packs") || !strcmp(name, "pack_shop") || !strcmp(name, "passwords") ||
-            !strcmp(name, "tower")) continue;
+            !strcmp(name, "tower") || !strcmp(name, "guardian_stars")) continue;
         if (!strcmp(name, "duelists") && Json_TypeOf(member) == JSON_ARRAY) {
             /* A face may change, and an entry that is only one come and go (Duelists_PortraitsRefresh); the
              * others keep their place in the list, by which one without an id is known. */
@@ -6852,7 +6852,7 @@ int Mods_RereadCards(int index, char *why, size_t why_size)
     hash = hash_without_live(root);
     new_hash = hash_without_live(new_root);
     if (hash != new_hash) {
-        snprintf(why, why_size, "more than cards, passwords, drops, decks, faces, packs, the tower, the map and the duel's screen changed");
+        snprintf(why, why_size, "more than cards, passwords, drops, decks, faces, stars, packs, the tower, the map and the duel's screen changed");
         Json_Free(temp.manifest);
         return 0;
     }

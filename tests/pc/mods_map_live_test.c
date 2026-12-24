@@ -191,6 +191,11 @@ static void duelists(void)
             exit(1);
         }
     }
+    save_duelists("[" EX "}], \"guardian_stars\": {\"stars\": [{\"id\": 11, \"name\": \"Fire\"}]}"); /* and the stars, any change */
+    if (!Mods_RereadCards(find("cast"), why, sizeof(why))) {
+        printf("the stars: refused: %s\n", why);
+        exit(1);
+    }
     for (i = 0; i < 9; i++) {
         save_duelists(bad[i]);
         refused("cast", bad[i]);
