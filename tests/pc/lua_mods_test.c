@@ -8,6 +8,7 @@
 #include "pc/platform/menu.h"
 #include "pc/mods/lua_yfm.h"
 #include "pc/mods/lua_view.h"
+#include "pc/audio/replace.h"
 
 static char drawn_text[128];
 static void text_drawn(MenuCanvas *canvas, int x, int middle, const char *text, uint32_t rgb, int scale)
@@ -341,6 +342,118 @@ static void script_moments(void)
     assert(!Mods_Subscribe(mod, MODS_EVENT_DROP, 0, c_callback) && !Mods_Subscribe(mod, MODS_EVENT_TURN, 0, c_callback));
 }
 
+/* The mod that may reach the game (yfm.game). */
+static void reach(const char *text)
+{
+    const int mod = find("reach");
+    Mods_SetEnabled(mod, 0);
+    write_text("mods/reach/main.lua", text);
+    Mods_SetEnabled(mod, 1);
+}
+
+/* yfm.draw.load and yfm.sound.load: numbers of the script's own, of files in its folder, gone with it. */
+static int sounds_added, sounds_freed, sound_played, sound_volume, sound_pan;
+static int add_sound(int mod, const char *id, const int16_t *samples, size_t frames, int channels, unsigned rate)
+{
+    (void)mod, (void)id;
+    assert(samples && frames == 3 && channels == 2 && rate == 44100);
+    return ++sounds_added;
+}
+static int play_sound(int mod, int handle, int volume, int pan)
+{
+    (void)mod;
+    sound_played = handle, sound_volume = volume, sound_pan = pan;
+    return 1;
+}
+static void free_sound(int mod, int handle) { (void)mod, (void)handle, sounds_freed++; }
+static int decode_sound(const unsigned char *data, size_t size, struct AudioClip *clip, char *error, size_t error_size)
+{
+    if (size != 4 || memcmp(data, "good", 4)) {
+        snprintf(error, error_size, "no sound this is");
+        return -1;
+    }
+    clip->frames = calloc(6, sizeof(int16_t));
+    clip->count = 3;
+    return clip->frames ? 0 : -1;
+}
+/* A sink draws what the overlays listed once they are back: a picture let go of meanwhile has to be there still. */
+static const uint32_t *gone;
+static int images_sunk, images_gone;
+static void sink_nothing(void) {}
+static void sink_fill(const int clip[4], int x, int y, int w, int h, uint32_t rgb, unsigned alpha)
+{
+    (void)clip, (void)x, (void)y, (void)w, (void)h, (void)rgb, (void)alpha;
+}
+static void sink_image(const int clip[4], const uint32_t *pixels, int w, int h, uint32_t hash, int x, int y, int dw, int dh, unsigned alpha)
+{
+    (void)clip, (void)hash, (void)x, (void)y, (void)dw, (void)dh, (void)alpha;
+    if (w != 2 || h != 1) return; /* a text's */
+    assert(pixels != gone && (pixels[0] & 0xFFFFFF) == 0xFF0000 && (pixels[1] & 0xFFFFFF) == 0x00FF00);
+    images_sunk++;
+}
+static void sink_forget(const uint32_t *pixels) { gone = pixels, images_gone++; }
+static void one_overlay(void)
+{
+    static uint32_t pixels[64 * 64];
+    MenuCanvas canvas = {pixels, 64, 64, 64, 1};
+    int box[4];
+    gone = NULL;
+    Mods_DrawOverlay(&canvas, 1, text_drawn, text_measured, &box[0], &box[1], &box[2], &box[3]);
+}
+static void script_media(void)
+{
+    static const ModsOverlaySink sink = {sink_nothing, sink_fill, sink_image, sink_nothing, sink_forget};
+    /* 2 x 1 pixels */
+    static const unsigned char png[] = {
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1,
+        8, 2, 0, 0, 0, 123, 64, 232, 221, 0, 0, 0, 15, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 192,
+        240, 159, 1, 0, 7, 255, 1, 255, 1, 127, 137, 167, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130};
+    const int mod = find("events");
+    write_file("mods/events/a.png", png, sizeof(png));
+    write_text("mods/events/a.wav", "good");
+    write_text("mods/events/b.wav", "bad!");
+    Mods_SetAudioDecoder(decode_sound);
+    Mods_SetAudioClips(add_sound, play_sound, free_sound);
+    script("local d, a = yfm.draw, yfm.sound\n"
+           "local p, w, h = d.load('a.png') assert(p and w == 2 and h == 1)\n"
+           "local none, why = d.load('a.wav') assert(none == nil and why:find('a.wav'))\n"
+           "assert(d.load('no.png') == nil and d.load('../events/a.png') == nil)\n"
+           "local s = a.load('a.wav') assert(s) none, why = a.load('b.wav') assert(none == nil and why == 'no sound this is')\n"
+           "none, why = a.load('no.wav') assert(none == nil and why:find('no file'))\n"
+           "assert(a.play(s, 100, -128) == true and a.play(99) == false and a.play(0) == false and a.play(-1) == false)\n"
+           "assert(not pcall(a.play, s, 256) and not pcall(a.play, s, 1, 200) and not pcall(d.picture, p, 0, 0, 1, 1, 256))\n"
+           "d.free(p) d.free(p) d.free(99) d.picture(p, 0, 0)\n"
+           "for i = 1, 256 do assert(d.load('a.png') == i) end assert(d.load('a.png') == nil)\n"
+           "local q = a.load('a.wav') a.free(q) a.free(q) assert(a.play(q) == false)");
+    if (Mods_Failed(mod)) fprintf(stderr, "%s\n", Mods_Status(mod));
+    assert(!Mods_Failed(mod) && sounds_added == 2 && sounds_freed == 1);
+    assert(sound_played == 1 && sound_volume == 100 && sound_pan == -128);
+    Mods_SetEnabled(find("reach"), 0); /* another script has none of its pictures and sounds */
+    write_file("mods/reach/a.png", png, sizeof(png)); /* every place is the other's, and stays so */
+    reach("assert(yfm.sound.play(1) == false and yfm.draw.load('a.png') == nil) yfm.draw.free(1) yfm.sound.free(1)\n"
+          "assert(yfm.draw.load('a.png') == nil)");
+    assert(!Mods_Failed(find("reach")) && sounds_freed == 1);
+    Mods_SetEnabled(find("reach"), 0);
+    script("assert(yfm.draw.load('a.png') == 1)"); /* all given back */
+    assert(!Mods_Failed(mod) && sounds_freed == 2);
+    Mods_SetOverlaySink(&sink);
+    script("local p = yfm.draw.load('a.png') function overlay() yfm.draw.picture(p, 0, 0) yfm.draw.free(p) end");
+    images_gone = 0; /* the script's before went as this one came */
+    one_overlay();
+    assert(!Mods_Failed(mod) && images_sunk == 1 && images_gone == 0);
+    one_overlay();
+    assert(images_sunk == 1 && images_gone == 1);
+    script("local p = yfm.draw.load('a.png') function overlay() yfm.draw.picture(p, 0, 0) error('ends here') end");
+    one_overlay();
+    assert(Mods_Failed(mod) && images_sunk == 2 && images_gone == 1);
+    one_overlay();
+    assert(images_sunk == 2 && images_gone == 2);
+    Mods_SetOverlaySink(NULL);
+    Mods_SetEnabled(mod, 0);
+    Mods_SetAudioDecoder(NULL);
+    Mods_SetAudioClips(NULL, NULL, NULL);
+}
+
 /* yfm.left: it goes down as a handler works, in a coroutine too, and a job that heeds it is never cut short. */
 static void script_left(void)
 {
@@ -355,13 +468,6 @@ static void script_left(void)
 }
 
 /* yfm.game.buffer: the script's own memory, zeros, apart from each other, given back when it ends. */
-static void reach(const char *text)
-{
-    const int mod = find("reach");
-    Mods_SetEnabled(mod, 0);
-    write_text("mods/reach/main.lua", text);
-    Mods_SetEnabled(mod, 1);
-}
 static void script_buffers(void)
 {
     const int mod = find("reach");
@@ -544,6 +650,7 @@ int main(void)
     script_moments();
     script_left();
     script_buffers();
+    script_media();
     Mods_Shutdown();
     printf("lua mods: ok\n");
     return 0;

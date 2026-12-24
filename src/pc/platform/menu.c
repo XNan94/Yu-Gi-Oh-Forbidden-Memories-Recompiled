@@ -1039,6 +1039,7 @@ void Menu_LoadSettingsWithoutMods(void)
     Mods_SetTexturePack(TexturePack_Load, TexturePack_Unload);
     Mods_SetAssets(TexturePack_LoadAssets, TexturePack_LoadAssetFolder);
     Mods_SetAudio(AudioReplace_Load, AudioReplace_Unload);
+    Mods_SetAudioDecoder(AudioReplace_Decode);
     Mods_SetAudioClips(AudioReplace_AddClip, AudioReplace_PlayClip, AudioReplace_FreeClip);
 #ifdef __ANDROID__
     {   /* a folder chosen in the system's picker that the last process did not live to read */
