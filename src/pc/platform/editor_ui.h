@@ -42,6 +42,7 @@ typedef struct EditorUiPicture {
     int see_through;          /* a PNG's mostly transparent parts are left out of it */
     uint32_t large[CARD_ART_WIDTH * CARD_ART_HEIGHT];
     uint32_t small[CARD_THUMB_WIDTH * CARD_THUMB_HEIGHT];
+    uint32_t face[PORTRAIT_SIDE * PORTRAIT_SIDE]; /* only of a source asked for as a face (see_through 2) */
     char why[128];            /* why it failed, "" when it did not */
 } EditorUiPicture;
 

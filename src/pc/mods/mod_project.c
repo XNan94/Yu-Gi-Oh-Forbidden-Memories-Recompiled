@@ -1083,15 +1083,28 @@ static int add_rituals(JsonText *out, int *first, const JsonValue *value, const 
 
 static int duelists_edited(const ModProject *project)
 {
-    return project->duelist_count > 0;
+    return project->duelist_count > 0 || project->face_count > 0;
 }
 
-/* One entry the editor changed: the file's entry, every member and its order, with "name" set (or
- * taken away) -- a name the entry already ends with is kept in its place, a new one goes last. */
-static void add_duelist_entry(JsonText *out, int *first, const JsonValue *entry, const ModProjectDuelist *edit)
+/* A text member an edit sets: in the place of the first one the entry has, or last. */
+static void set_text(JsonText *out, int *inner, const char *name, const char *text, int *written)
+{
+    if (!text || *written) return;
+    add_comma(out, inner);
+    JsonText_String(out, name);
+    JsonText_Add(out, ": ");
+    JsonText_String(out, text);
+    *written = 1;
+}
+
+/* One entry the editor changed: the file's entry, every member and its order, with "name" and "portrait" set
+ * or taken away as `edit` and `face` say; NULL leaves its own as it is. The game reads the first of a
+ * repeated member, so only that one is written. */
+static void add_duelist_entry(JsonText *out, int *first, const JsonValue *entry, const ModProjectDuelist *edit,
+                              const ModProjectFace *face)
 {
     const JsonValue *member;
-    int inner = 1, named = edit->name != NULL;
+    int inner = 1, named = 0, faced = 0;
     add_comma(out, first);
     if (Json_TypeOf(entry) != JSON_OBJECT) {
         /* read_one_duelist refuses it: it is kept exactly as it is, the metatable's nulls too. */
@@ -1101,22 +1114,12 @@ static void add_duelist_entry(JsonText *out, int *first, const JsonValue *entry,
     JsonText_Add(out, "{");
     for (member = Json_At(entry, 0); member; member = Json_Next(member)) {
         const char *name = Json_Name(member);
-        if (name && strcmp(name, "name") == 0) {
-            if (named) {
-                add_comma(out, &inner);
-                JsonText_Add(out, "\"name\": ");
-                JsonText_String(out, edit->name);
-                named = 0; /* a repeated "name": the game reads the first, so only it is written */
-            }
-            continue;
-        }
-        add_member(out, &inner, name ? name : "", member);
+        if (edit && name && strcmp(name, "name") == 0) set_text(out, &inner, name, edit->name, &named);
+        else if (face && name && strcmp(name, "portrait") == 0) set_text(out, &inner, name, face->portrait, &faced);
+        else add_member(out, &inner, name ? name : "", member);
     }
-    if (named) {
-        add_comma(out, &inner);
-        JsonText_Add(out, "\"name\": ");
-        JsonText_String(out, edit->name);
-    }
+    if (edit) set_text(out, &inner, "name", edit->name, &named);
+    if (face) set_text(out, &inner, "portrait", face->portrait, &faced);
     JsonText_Add(out, "}");
 }
 
@@ -1135,12 +1138,16 @@ static int add_duelists(JsonText *out, int *first, const JsonValue *value, const
     JsonText_Add(&text, "[");
     for (entry = Json_At(list, 0); entry; entry = Json_Next(entry)) {
         const ModProjectDuelist *edit = NULL;
+        const ModProjectFace *face = NULL;
         at++;
         for (i = 0; i < project->duelist_count; i++) {
             if (project->duelists[i].place == at) edit = &project->duelists[i];
         }
+        for (i = 0; i < project->face_count; i++) {
+            if (project->faces[i].place == at) face = &project->faces[i];
+        }
         if (edit && !edit->present) continue;
-        if (edit) add_duelist_entry(&text, &inner, entry, edit);
+        if (edit || face) add_duelist_entry(&text, &inner, entry, edit, face);
         else add_element(&text, &inner, entry);
         any = 1;
     }

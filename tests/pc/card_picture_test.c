@@ -90,6 +90,17 @@ int main(void)
         assert(CardPicture_FromRecord(exact, 1, small) && small[0] == 0);
         free(exact);
     }
+    {
+        /* A duelist's face: 48 by 48 indices, then its 64 colours. An index past them has none. */
+        static unsigned char face[PORTRAIT_RECORD];
+        static uint32_t drawn[PORTRAIT_SIDE * PORTRAIT_SIDE];
+        face[1] = 63;
+        face[PORTRAIT_PIXELS - 1] = 64;
+        face[PORTRAIT_PIXELS] = 0x1F; /* red */
+        face[PORTRAIT_PIXELS + 63 * 2 + 1] = 0x7C; /* blue */
+        CardPicture_FromPortrait(face, drawn);
+        assert(drawn[0] == 0xFFFF0000u && drawn[1] == 0xFF0000FFu && drawn[PORTRAIT_PIXELS - 1] == 0);
+    }
     puts("card picture: passed");
     return 0;
 }

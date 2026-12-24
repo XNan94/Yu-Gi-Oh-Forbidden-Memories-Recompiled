@@ -10,5 +10,7 @@
  * CARD_ART_WIDTH * CARD_ART_HEIGHT or CARD_THUMB_WIDTH * CARD_THUMB_HEIGHT
  * pixels. 1 on success, 0 when an argument is NULL. */
 int CardPicture_FromRecord(const unsigned char *record, int thumbnail, uint32_t *rgba);
+/* A duelist's face: a portrait record (PORTRAIT_RECORD bytes) as PORTRAIT_SIDE * PORTRAIT_SIDE such pixels. */
+void CardPicture_FromPortrait(const unsigned char *record, uint32_t *rgba);
 
 #endif

@@ -87,7 +87,9 @@ static int ui_text_width(lua_State *L)
 
 /* --- pictures ----------------------------------------------------------- */
 
-/* A card's number or a PNG's path into the slot's two pictures, once. */
+#define AS_FACE 2 /* a slot's see_through: a duelist's face, which has no such parts */
+
+/* A card's number or a PNG's path into the slot's two pictures, or its face, once. */
 static void read_picture(EditorUi *ui, EditorUiPicture *slot)
 {
     unsigned char record[CARD_ART_RECORD];
@@ -99,7 +101,7 @@ static void read_picture(EditorUi *ui, EditorUiPicture *slot)
         if (*at < '0' || *at > '9') card = 0;
     slot->ready = 1;
     if (card) {
-        if (!DiscCard_Record(atoi(source), record)) {
+        if (slot->see_through == AS_FACE || !DiscCard_Record(atoi(source), record)) {
             snprintf(slot->why, sizeof(slot->why), "no such card, or the disc cannot be read");
             return;
         }
@@ -112,13 +114,18 @@ static void read_picture(EditorUi *ui, EditorUiPicture *slot)
             snprintf(slot->why, sizeof(slot->why), "no mod's folder to find it in");
             return;
         }
-        if (!(slot->see_through ? CardArt_FromImageSeeThrough : CardArt_FromImage)(path, record, told, sizeof(told))) {
+        if (!(slot->see_through == AS_FACE ? CardArt_PortraitFromImage : slot->see_through ? CardArt_FromImageSeeThrough :
+              CardArt_FromImage)(path, record, told, sizeof(told))) {
             /* Its own words name the whole path, for the log: on a phone nothing else of them would fit. */
             FILE *file = fopen(path, "rb");
             if (file) fclose(file);
             snprintf(slot->why, sizeof(slot->why), "%s", file ? "not a PNG the game can read" : "no such file in the mod");
             return;
         }
+    }
+    if (slot->see_through == AS_FACE) {
+        CardPicture_FromPortrait(record, slot->face);
+        return;
     }
     CardPicture_FromRecord(record, 0, slot->large);
     CardPicture_FromRecord(record, 1, slot->small);
@@ -148,6 +155,7 @@ static int ui_picture(lua_State *L)
     int x = coordinate(L, 1), y = coordinate(L, 2), w = coordinate(L, 3), h = coordinate(L, 4);
     const char *source = luaL_checkstring(L, 5);
     int small = lua_toboolean(L, 6), see_through = lua_toboolean(L, 7);
+    int face = lua_type(L, 6) == LUA_TSTRING && strcmp(lua_tostring(L, 6), "face") == 0;
     EditorUiPicture *slot;
     MenuCanvas part;
     int left, top, sw, sh;
@@ -162,7 +170,7 @@ static int ui_picture(lua_State *L)
         lua_pushliteral(L, "the picture's path is too long");
         return 2;
     }
-    slot = picture_of(ui, source, see_through);
+    slot = picture_of(ui, source, face ? AS_FACE : see_through);
     if (slot->why[0]) {
         lua_pushnil(L);
         lua_pushstring(L, slot->why);
@@ -170,7 +178,10 @@ static int ui_picture(lua_State *L)
     }
     lua_pushboolean(L, 1);
     if (!clipped(ui, &part, &left, &top)) return 1;
-    if (small) {
+    if (face) {
+        pixels = slot->face;
+        sw = sh = PORTRAIT_SIDE;
+    } else if (small) {
         pixels = slot->small;
         sw = CARD_THUMB_WIDTH;
         sh = CARD_THUMB_HEIGHT;

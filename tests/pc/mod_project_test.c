@@ -1596,6 +1596,30 @@ int main(void)
                      "{\"card\": \"Six\", \"remove\": [7]}]\n}\n");
     }
     {
+        /* A duelist's face: "portrait" set in its place, last when there was none, or taken away; the name with it,
+         * or as it was; an entry that goes takes it along. */
+        static const ModProjectFace faces[] = {{1, "images/new.png"}, {2, "images/new.png"}, {3, NULL}, {4, "images/new.png"}, {5, "x.png"}};
+        static const ModProjectDuelist edits[] = {{4, 1, "Tea", NULL}, {5, 0, NULL, NULL}};
+        ModProject project = {.id = "mod", .duelists = edits, .duelist_count = 2, .faces = faces, .face_count = 5};
+        JsonText out = {0};
+        char why[256] = "";
+        const char *want = "{\"replace\": \"Jono\", \"portrait\": \"images/new.png\", \"name\": 7}";
+        if (!ModProject_Merge("{\"id\": \"m\", \"duelists\": [{\"replace\": \"Jono\", \"portrait\": \"old.png\", \"name\": 7, "
+                              "\"portrait\": \"twice.png\"}, {\"id\": \"b\", \"copy\": \"2\", \"name\": \"B\"}, "
+                              "{\"portrait\": \"c.png\", \"id\": \"c\", \"copy\": \"3\"}, {\"id\": \"d\", \"copy\": \"4\"}, "
+                              "{\"id\": \"e\", \"copy\": \"5\"}, {\"id\": \"f\", \"copy\": \"6\", \"portrait\": \"f.png\"}]}",
+                              &project, &out, why, sizeof why) ||
+            !strstr(out.text, want) || strstr(out.text, "twice") || strstr(out.text, "c.png") || strstr(out.text, "\"e\"") ||
+            !strstr(out.text, "{\"id\": \"b\", \"copy\": \"2\", \"name\": \"B\", \"portrait\": \"images/new.png\"}") ||
+            !strstr(out.text, "{\"id\": \"c\", \"copy\": \"3\"}") ||
+            !strstr(out.text, "{\"id\": \"d\", \"copy\": \"4\", \"name\": \"Tea\", \"portrait\": \"images/new.png\"}") ||
+            !strstr(out.text, "{\"id\": \"f\", \"copy\": \"6\", \"portrait\": \"f.png\"}")) {
+            printf("FAIL the duelists' faces: %s\n%s\n", why, out.text ? out.text : "(nothing)");
+            failures++;
+        }
+        JsonText_Free(&out);
+    }
+    {
         /* The duelists: the file's list, the editor's edits of it.
          *   - an entry it did not touch is the file's, byte for byte, a non-object and a refused one too;
          *   - a renamed entry keeps its members and their order, only "name" changed;
