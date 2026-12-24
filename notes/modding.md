@@ -3758,6 +3758,34 @@ gives the 16 BGR555 entries instead, for code that puts them somewhere itself.
 The ramps are made as the game starts, from the disc's white ramp, so turning
 a mod with `palette_ramps` on or off, or changing them, takes a restart.
 
+## The link between two devices (API 36)
+
+Mod API 36 gives a mod one TCP link to another copy of the game, for a mod that
+plays together over a network (a shared duel, a co-op mode). The game does the
+sockets; the mod keeps the protocol (what it sends, and when).
+
+`host->link_open(host, as_host, address, port)` starts it and returns 0, or -1
+when it cannot (a mod that is not loaded, a bad address). It does not block:
+
+- as host (`as_host` 1), the game listens on `port` (0 picks any free port;
+  `link_port` tells which) and takes the first guest that connects, then stops
+  listening;
+- as guest (`as_host` 0), the game connects to `address`:`port` and gives up
+  after 4 seconds.
+
+`link_state` is `LINK_CLOSED` (0), `LINK_WAITING` (1: listening or connecting)
+or `LINK_CONNECTED` (2). The link is polled by the mod's own calls, so a mod
+calls `link_state` or `link_recv` every frame.
+
+Messages are framed: `link_send(host, data, size)` returns 0 or -1, and each
+`link_recv(host, buffer, size)` returns the length of one whole message, or 0
+when there is none yet. A message is up to 4096 bytes (`LINK_MAX_MESSAGE`).
+`link_close` ends the link (the game also closes it when it shuts down).
+There is one link per game, and only a mod the game loaded may use it.
+
+There is no encryption and no authentication: the link is for a trusted network,
+and a mod that needs more has to add it in its messages.
+
 ## Old header paths still work
 
 The game's headers were merged and renamed over time, so a header a released SDK had (v0.1.2 to v0.3.1-preview.3) may no longer exist here under that name. The SDK keeps every old path as a small compatibility header: it includes the header that declares what the old one declared, so `#include "game/duel_rewards.h"` still compiles even where `Duel_SelectCardDrop` now lives in `game/duel_scene.h`.
