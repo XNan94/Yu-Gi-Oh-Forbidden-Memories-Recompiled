@@ -13,6 +13,8 @@ import re
 import sys
 from pathlib import Path
 
+from build_config import NOT_HOST_UNITS
+
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "src/pc/mods/script_functions.h"
 DEFINE = re.compile(r'^define (?P<head>[^@]*?)(?P<result>void|i\d+|ptr|\S+) @"?(?P<name>[\w.]+)"?\((?P<arguments>.*)\)', re.M)
@@ -23,9 +25,12 @@ MOST = 8
 
 
 def definitions() -> dict[str, tuple[str, list[str]]]:
-    """The C's result and parameters of each definition, for the signs of narrow ones."""
+    """The C's result and parameters of each definition, for the signs of narrow ones. Of the units the game is built from
+    only: another region's has functions of the same names."""
     found = {}
-    for path in [*ROOT.glob("src/game/*.c"), *ROOT.glob("src/overlays/**/*.c")]:
+    for path in sorted([*ROOT.glob("src/game/*.c"), *ROOT.glob("src/overlays/**/*.c")]):
+        if path.relative_to(ROOT).as_posix() in NOT_HOST_UNITS:
+            continue
         text = COMMENT.sub(" ", path.read_text(encoding="utf-8", errors="replace"))
         for result, name, arguments in re.findall(r"^([A-Za-z_][\w \*]*?[ \*])([A-Za-z_]\w+)\s*\(([^()]*)\)\s*\{", text, re.M):
             found.setdefault(name, (result, [one.strip() for one in arguments.split(",")]))
