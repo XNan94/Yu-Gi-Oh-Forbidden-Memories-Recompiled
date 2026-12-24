@@ -56,6 +56,8 @@ typedef struct MemoriesLuaHost {
     void (*draw_text)(void *context, int x, int middle, const char *text, unsigned long rgb, int scale);
     int (*text_width)(void *context, const char *text, int scale);
     void (*fill)(void *context, int x, int y, int w, int h, unsigned long rgb, unsigned alpha);
+    /* yfm.on and yfm.after: a handler (a registry reference) of an event (mod_types.h) in a phase. 0 when it is refused. */
+    int (*subscribe)(void *context, unsigned event, int phase, int priority, int handler);
 } MemoriesLuaHost;
 
 /* Create a state of `limit` bytes at most (0: MemoriesLua_DefaultLimit), open
@@ -87,6 +89,9 @@ int MemoriesLua_Call(MemoriesLua *lua, const char *name, long budget);
  * the stack and returns how many. *answer (may be NULL), when the script has
  * the function, is the integer it returned, or 1 and 0 for true and anything
  * else. The pushing is inside the protected call: it may run out of memory. */
+/* `body(context as a light userdata)` in protected mode, within the budget: 1, or 0 when it failed, the script ending
+ * with `what` in its reason, as MemoriesLua_Call's does. */
+int MemoriesLua_Run(MemoriesLua *lua, int (*body)(lua_State *L), void *context, const char *what, long budget);
 typedef int (*MemoriesLuaPush)(lua_State *L, void *context);
 int MemoriesLua_CallWith(MemoriesLua *lua, const char *name, MemoriesLuaPush push, void *context, long budget,
                          int *answer);

@@ -3527,12 +3527,13 @@ reaches the host only through `yfm`:
 
 | | |
 |---|---|
-| `yfm.version`, `yfm.api`, `yfm.id` | the Lua API's version (1), the game's C mod API, the mod's id |
+| `yfm.version`, `yfm.api`, `yfm.id` | the Lua API's version (2), the game's C mod API, the mod's id |
 | `yfm.log(fmt, ...)`, `yfm.log_enabled()` | a line in the log (`MEMORIES_LOG=mods`), as a C mod's `host->log`; the format is `string.format`'s |
 | `yfm.setting(key[, default])`, `yfm.set_setting(key, n)` | the mod's settings, as `host->setting` |
 | `yfm.save.read(name)`, `yfm.save.write(name, text)` | a file in the mod's own `mod-data/<id>/` folder, as `host->open_data` allows |
 | `yfm.input.pad([port])` | the buttons held, `host->pad` |
 | `yfm.draw.size()`, `.text(x, middle, text[, color[, scale]])`, `.text_width(text[, scale])`, `.fill(x, y, w, h[, color[, alpha]])` | the overlay, as `host->overlay_size` and friends (only inside `overlay()`) |
+| `yfm.on(event, fn[, priority])`, `yfm.after(event, fn[, priority])` | take part in the game's rules, below |
 | `yfm.random([low[, high]])` | the mods' random sequence, the one C mods get and a save state carries |
 
 The functions `init()`, `frame()`, `overlay()` and `reset()` are called if the
@@ -3553,6 +3554,36 @@ on. A script gets 8 MiB of memory at most
 (`MEMORIES_LUA_MEMORY_MB` overrides it), kept inside the mods' memory budget.
 
 `examples/mods/lua-hello` is the smallest one: a line of text, a frame count.
+
+### Changing the rules from a script
+
+`yfm.on(event, fn)` calls `fn(e)` as the game is about to do something. `e` has what is known of it, and `fn` may change
+the field marked * or **return** the outcome itself, which then stands; returning nothing leaves it to the game and to the
+other mods. `yfm.after(event, fn)` calls it when it is done, to look only.
+
+```lua
+-- Battle damage is doubled for the opponent.
+yfm.on("damage", function(e)
+    if e.side == 1 and e.kind == "battle" then e.amount = e.amount * 2 end
+end)
+```
+
+| event | `e` | what `fn` may return | `yfm.after` adds |
+|---|---|---|---|
+| `"damage"` | `side` (0 the player, 1 the opponent), `amount` *, `kind` (`"battle"` or `"effect"`), `life` before it | the life points left | `life`, what is left |
+| `"fusion"` | `first`, `second`: the cards | the card they make, `false` for none | `made` |
+| `"equip"` | `equip`, `monster` | `true` or `false`: whether it may be equipped | `fits` |
+| `"reward"` | `card` *: the card won | `false` for no card | |
+| `"starchip"` | `prize` * | `false` for none | `given` |
+| `"monster"` | `card`, `side`, `zone` (1 to 5, `nil` elsewhere), `what`: `"summon"`, `"flip"`, `"draw"`, `"combat"`, `"destroyed"`, `"destroy_opponent"` | `false`: its own effects are skipped this time | |
+
+They are the C mods' events ([API 3 guide](mod-api-3.md)) and take turns with them: the highest `priority` (0 if none is
+given) first, and the first that returns an outcome has the last word. `"fusion"` is also asked when nothing is fused, as
+the CPU looks for one: answer in `yfm.on`, count in `yfm.after`. `e` is the same table at the next call: copy out of it
+what is to be kept. A handler has a callback's budget; one that fails ends the script, and what it was asked about goes on
+as if it had not been.
+
+`examples/mods/lua-rules` is `gameplay-rules`, the C example beside it, as a script.
 
 ## Palette ramps
 

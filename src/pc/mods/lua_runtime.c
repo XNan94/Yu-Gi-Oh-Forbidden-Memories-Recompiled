@@ -316,6 +316,17 @@ int MemoriesLua_Call(MemoriesLua *lua, const char *name, long budget)
     return ran;
 }
 
+int MemoriesLua_Run(MemoriesLua *lua, int (*body)(lua_State *L), void *context, const char *what, long budget)
+{
+    char why[512];
+    if (lua->disabled) return 0;
+    lua_pushcfunction(lua->state, body); /* neither this nor the userdata allocates */
+    lua_pushlightuserdata(lua->state, context);
+    if (protect(lua, 1, 0, budget, why, sizeof(why))) return 1;
+    disable(lua, what, why);
+    return 0;
+}
+
 /* --- calls with arguments ---------------------------------------------- */
 
 typedef struct Request {
