@@ -514,9 +514,12 @@ static int pack_state(lua_State *L)
 
 static int unpack_state(lua_State *L)
 {
+    Packed *p = lua_touserdata(L, 1);
     lua_getglobal(L, "yfm");
     luaL_checktype(L, -1, LUA_TTABLE);
-    unpack_value(L, lua_touserdata(L, 1), 0);
+    if (!p->size) lua_pushnil(L); /* the script had taken it away */
+    else if (p->in[0] != TABLE) return luaL_error(L, "the state's yfm.state is damaged");
+    else unpack_value(L, p, 0);
     lua_setfield(L, 2, "state");
     return 0;
 }
@@ -542,12 +545,13 @@ int MemoriesLuaYfm_PackState(MemoriesLua *lua, unsigned char *buffer, size_t siz
     return 1;
 }
 
+int MemoriesLuaYfm_IsPacked(const unsigned char *buffer) { return !memcmp(buffer, "YFMS", 4); }
+
 int MemoriesLuaYfm_UnpackState(MemoriesLua *lua, const unsigned char *buffer, size_t size)
 {
     Packed p = {NULL, buffer + STATE_HEAD, 0, 0};
     uint32_t length;
     memcpy(&length, buffer + 4, sizeof(length));
-    if (memcmp(buffer, "YFMS", 4) || !length) return 1;
     p.size = length > size - STATE_HEAD ? size - STATE_HEAD : length;
     return MemoriesLua_Run(lua, unpack_state, &p, "yfm.state", MEMORIES_LUA_CALLBACK_BUDGET);
 }

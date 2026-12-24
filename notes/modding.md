@@ -3600,11 +3600,15 @@ end)
 ```
 
 It is a plain table: numbers, texts, `true` and `false`, and tables of those, up to 64 KiB in all and 16 deep. A function,
-or a table that holds itself, cannot be kept: the script ends with the reason, and the state is saved without it. After a
-load `yfm.state` is a new table, there before `reset()` is called, so read it from `yfm` each time rather than keep it in a
-variable; the order `pairs` goes through it may be another. It is no save file: it goes with save states and replays only,
-and `yfm.save` is for what lasts from one start to the next. A mod whose C library registers a state of its own has no
-`yfm.state`.
+or a table that holds itself, cannot be kept: the script ends with the reason, and the state is saved without the table.
+After a load `yfm.state` is a new table, there before `reset()` is called, so read it from `yfm` each time rather than keep
+it in a variable; a state without one (its script had ended) gives the table as it was declared. It is no save file: it
+goes with save states and replays only, and `yfm.save` is for what lasts from one start to the next. A mod whose C library
+registers a state of its own has no `yfm.state`.
+
+A replay needs the script to do the same each time. `pairs` goes through text and number keys in the same order in every
+run, but that order may be another after a load, and tables or functions used as keys have none to rely on: where the order
+changes what happens in the duel, use a list and `ipairs`.
 
 ## Palette ramps
 
