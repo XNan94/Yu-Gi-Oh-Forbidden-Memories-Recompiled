@@ -3536,6 +3536,7 @@ reaches the host only through `yfm`:
 | `yfm.on(event, fn[, priority])`, `yfm.after(event, fn[, priority])` | take part in the game's rules, below |
 | `yfm.state` | a table the script keeps in save states, below |
 | `yfm.cards`, `yfm.duel()` | the cards, and the duel as it is now, below |
+| `yfm.game` | the game's own functions and variables, for a mod that asks for them, below |
 | `yfm.random([low[, high]])` | the mods' random sequence, the one C mods get and a save state carries |
 
 The functions `init()`, `frame()`, `overlay()` and `reset()` are called if the
@@ -3622,6 +3623,43 @@ end
 These are copies: a change to them changes nothing in the game. They hold everything, the opponent's hand and the face-down
 cards too, as for a C mod: a script that shows them to the player looks at `face_down` first. The cards are built after the
 scripts are read, so at a script's top level and in `init()` these end it with an error: read them in `frame()` or an event.
+
+### Reaching into the game
+
+What the events and tables above do not cover, a script can take from the game itself, by the names of the decompilation, as
+a native mod does and with no compiler. It has to ask for it in its `mod.json`, and the player is told:
+
+```json
+"script": "main.lua",
+"script_game": true
+```
+
+```lua
+-- Every monster has 500 ATK more, for both sides.
+yfm.game.hook("Duel_CalcCardStats", function(original, card)
+    local stats = original(card) -- DEF in the high half, ATK in the low one
+    return (stats & 0xFFFF0000) | math.min((stats & 0xFFFF) + 500, 9999)
+end)
+```
+
+| call | what it does |
+|---|---|
+| `hook(name, fn)` | `fn(original, ...)` runs in the function's place, with its arguments and a function that calls the original; what it returns is the result. Hooks chain with other mods' |
+| `call(name, ...)` | calls the function: the result, or `nil` when it has none |
+| `read(at, type[, offset])`, `write(at, type, offset, value)` | a number at a variable's name, or at a pointer that a call or a read gave, `offset` bytes further. `type`: `"s8"`, `"u8"`, `"s16"`, `"u16"`, `"s32"`, `"u32"`, `"pointer"`, `"function"` |
+| `address(name)` | where it is, to compare with a pointer |
+
+The functions are those of `src/pc/mods/script_functions.h`, about 1,300, with what each takes; the names, structures and
+offsets are in `src/game`. The same script runs on every system. This is **experimental**, and it is less than a promise:
+
+- A wrong pointer or value can stop the game, as in a native mod. An error in the script itself ends the script with its
+  reason, and the function it had replaced goes on as the game's.
+- A function keeps its old name when the decompilation renames it, but what it does, its arguments and the structures are the
+  game's and may change. The events have no such risk: use one where there is one.
+- A function that the game calls from its VBlank stays the original there, and so does one called from inside its own hook.
+- A script may replace 128 functions in all, together with the other scripts, and a hook has a callback's budget.
+
+`examples/mods/lua-hand-camera` is the Hand camera mod that comes with the game, in C, as a script.
 
 ### What a script remembers in a save state
 

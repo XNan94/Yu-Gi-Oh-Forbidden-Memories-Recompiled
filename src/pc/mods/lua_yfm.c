@@ -4,6 +4,7 @@
  * error it can catch, never a crash. */
 #include "lua_yfm.h"
 #include "lua_view.h"
+#include "lua_game.h"
 #include "lua_runtime.h"
 #include "pc/third_party/lua/lauxlib.h"
 #include "pc/third_party/lua/lualib.h"
@@ -758,6 +759,7 @@ void MemoriesLuaYfm_Install(lua_State *L, MemoriesLua *lua, const MemoriesLuaHos
     open_table(L, "input", input_functions);
     open_table(L, "draw", draw_functions);
     open_table(L, "cards", card_functions);
+    open_table(L, "game", LuaGame_Functions);
     lua_setglobal(L, "yfm");
     lua_settop(L, 0);
     lua_newtable(L);

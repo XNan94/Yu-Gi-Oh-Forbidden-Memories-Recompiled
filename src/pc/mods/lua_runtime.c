@@ -36,6 +36,7 @@ struct MemoriesLua {
     long budget_total, budget_left;
     /* The overlay callback runs now (the drawing functions work only then). */
     int in_overlay;
+    int depth, doomed; /* calls running now, one inside another; freed once the last of them is back */
 };
 
 #define MEMORIES_LUA_MEMORY_DEFAULT (8u << 20)
@@ -126,32 +127,47 @@ static void disable(MemoriesLua *lua, const char *where, const char *why)
     else fprintf(stderr, "memories-pc: lua: %s\n", lua->status.why);
 }
 
+/* After a protected call: its failure is the script's end; one that was freed from inside it goes now. */
+static int finish(MemoriesLua *lua, int ran, const char *what, const char *why)
+{
+    if (lua->doomed) MemoriesLua_Free(lua); /* not yet, inside another call still */
+    else if (!ran) disable(lua, what, why);
+    return ran;
+}
+
 /* function(...) with `arguments` arguments, `results` results, `budget`
  * instructions at most: 1 when it ran, 0 when it failed (the reason in
  * `why`). The function and its arguments are at the top of the stack. */
 static int protect(MemoriesLua *lua, int arguments, int results, long budget, char *why, size_t why_size)
 {
-    jmp_buf jump;
+    jmp_buf jump, *const outer = lua->panic_jump; /* a call inside a call: a replaced function's original ran another */
+    const long outer_total = lua->budget_total, outer_left = lua->budget_left;
     lua_State *L = lua->state;
-    int status;
+    const int depth = lua->depth;
+    int status, spent;
     lua->panic_jump = &jump;
     lua->panic_message[0] = '\0';
     if (setjmp(jump)) {
-        lua->panic_jump = NULL;
+        lua->panic_jump = outer;
+        lua->depth = depth;
         snprintf(why, why_size, "%s", lua->panic_message);
         return 0;
     }
     lua->budget_total = budget;
     lua->budget_left = budget;
+    lua->depth++;
     status = lua_pcall(L, arguments, results, 0);   /* no message handler: the message as Lua wrote it */
-    lua->panic_jump = NULL;
+    lua->depth--;
+    lua->panic_jump = outer;
+    spent = lua->budget_left <= 0;
+    if (outer) lua->budget_total = outer_total, lua->budget_left = outer_left;
     if (status != LUA_OK) {
         const char *message = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "error object is not a string";
         snprintf(why, why_size, "%s", message);
         lua_pop(L, 1);
         return 0;
     }
-    if (lua->budget_left <= 0) { /* spent in a coroutine, and caught there */
+    if (spent) { /* spent in a coroutine, and caught there */
         lua_pop(L, results);
         snprintf(why, why_size, "script used more than %ld instructions", budget);
         return 0;
@@ -198,6 +214,10 @@ MemoriesLua *MemoriesLua_New(const MemoriesLuaHost *host, size_t limit)
 void MemoriesLua_Free(MemoriesLua *lua)
 {
     if (!lua) return;
+    if (lua->depth) { /* from inside one of its own calls: it runs nothing new, and goes when that is back */
+        lua->doomed = lua->disabled = 1;
+        return;
+    }
     if (lua->state) lua_close(lua->state);   /* every block through the allocator */
     lua->state = NULL;
     free(lua);
@@ -299,11 +319,7 @@ int MemoriesLua_Load(MemoriesLua *lua, const char *file, long budget)
         return 0;
     }
     free(text);
-    if (!protect(lua, 0, 0, budget, why, sizeof(why))) {
-        disable(lua, "", why);
-        return 0;
-    }
-    return 1;
+    return finish(lua, protect(lua, 0, 0, budget, why, sizeof(why)), "", why);
 }
 
 int MemoriesLua_Call(MemoriesLua *lua, const char *name, long budget)
@@ -315,8 +331,7 @@ int MemoriesLua_Call(MemoriesLua *lua, const char *name, long budget)
     lua->in_overlay = !strcmp(name, "overlay");
     ran = protect(lua, 0, 0, budget, why, sizeof(why));
     lua->in_overlay = 0;
-    if (!ran) disable(lua, name, why);
-    return ran;
+    return finish(lua, ran, name, why);
 }
 
 int MemoriesLua_Run(MemoriesLua *lua, int (*body)(lua_State *L), void *context, const char *what, long budget)
@@ -325,9 +340,7 @@ int MemoriesLua_Run(MemoriesLua *lua, int (*body)(lua_State *L), void *context, 
     if (lua->disabled) return 0;
     lua_pushcfunction(lua->state, body); /* neither this nor the userdata allocates */
     lua_pushlightuserdata(lua->state, context);
-    if (protect(lua, 1, 0, budget, why, sizeof(why))) return 1;
-    disable(lua, what, why);
-    return 0;
+    return finish(lua, protect(lua, 1, 0, budget, why, sizeof(why)), what, why);
 }
 
 /* --- calls with arguments ---------------------------------------------- */
@@ -360,10 +373,7 @@ int MemoriesLua_CallWith(MemoriesLua *lua, const char *name, MemoriesLuaPush pus
         lua_pop(lua->state, 2);
         return 1;
     }
-    if (!protect(lua, 2, 0, budget, why, sizeof(why))) {
-        disable(lua, name, why);
-        return 0;
-    }
+    if (!finish(lua, protect(lua, 2, 0, budget, why, sizeof(why)), name, why)) return 0;
     if (answer) *answer = request.answer;
     return 1;
 }
@@ -374,7 +384,5 @@ int MemoriesLua_Extend(MemoriesLua *lua, int (*install)(lua_State *L), void *con
     if (lua->disabled) return 0;
     lua_pushcfunction(lua->state, install);
     lua_pushlightuserdata(lua->state, context);
-    if (protect(lua, 1, 0, MEMORIES_LUA_LOAD_BUDGET, why, sizeof(why))) return 1;
-    disable(lua, "", why);
-    return 0;
+    return finish(lua, protect(lua, 1, 0, MEMORIES_LUA_LOAD_BUDGET, why, sizeof(why)), "", why);
 }
