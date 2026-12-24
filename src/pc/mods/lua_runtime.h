@@ -58,6 +58,7 @@ typedef struct MemoriesLuaHost {
     void (*fill)(void *context, int x, int y, int w, int h, unsigned long rgb, unsigned alpha);
     /* yfm.on and yfm.after: a handler (a registry reference) of an event (mod_types.h) in a phase. 0 when it is refused. */
     int (*subscribe)(void *context, unsigned event, int phase, int priority, int handler);
+    const struct MemoriesLuaView *const *view; /* what it reads of the game (lua_view.h), NULL there until the cards are built */
 } MemoriesLuaHost;
 
 /* Create a state of `limit` bytes at most (0: MemoriesLua_DefaultLimit), open

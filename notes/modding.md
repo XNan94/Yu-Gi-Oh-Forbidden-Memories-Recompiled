@@ -3535,6 +3535,7 @@ reaches the host only through `yfm`:
 | `yfm.draw.size()`, `.text(x, middle, text[, color[, scale]])`, `.text_width(text[, scale])`, `.fill(x, y, w, h[, color[, alpha]])` | the overlay, as `host->overlay_size` and friends (only inside `overlay()`) |
 | `yfm.on(event, fn[, priority])`, `yfm.after(event, fn[, priority])` | take part in the game's rules, below |
 | `yfm.state` | a table the script keeps in save states, below |
+| `yfm.cards`, `yfm.duel()` | the cards, and the duel as it is now, below |
 | `yfm.random([low[, high]])` | the mods' random sequence, the one C mods get and a save state carries |
 
 The functions `init()`, `frame()`, `overlay()` and `reset()` are called if the
@@ -3585,6 +3586,39 @@ what is to be kept. A handler has a callback's budget; one that fails ends the s
 as if it had not been.
 
 `examples/mods/lua-rules` is `gameplay-rules`, the C example beside it, as a script.
+
+### Reading the cards and the duel
+
+```lua
+local function strongest(side) -- the monster with the most ATK that the player can see
+    local best
+    local monsters = yfm.duel().sides[side].monsters
+    for place = 1, 5 do
+        local card = monsters[place]
+        if card and not card.face_down and (not best or card.attack > best.attack) then best = card end
+    end
+    return best
+end
+
+function overlay()
+    local card = yfm.duel() and strongest(1)
+    if card then yfm.draw.text(20, 90, yfm.cards.get(card.id).name .. " " .. card.attack, 0xFFFF00, 2) end
+end
+```
+
+- `yfm.duel()` is `nil` when no duel is on, else `turn` (the side whose turn it is), `field` (the field's number, 0 for none)
+  and `sides`: `sides[0]` the player and `sides[1]` the opponent, as in the events. A side has `life`, `deck` (the cards
+  left to draw), and `hand`, `monsters` and `spells`, whose places are 1 to 5 (an event's `zone`); an empty place is `nil`.
+- A card there has `id`, `face_down` and `used` (this turn). In the hand and among the monsters it has `attack` and `defense`
+  as the duel counts them at that moment, with equips, the field and effects, and a monster has `defending`.
+- `yfm.cards.get(id)` is a card as this run has it, a mod's among them: `id`, `name`, `kind` (`"monster"`, `"magic"`, `"trap"`,
+  `"ritual"` or `"equip"`), and for a monster `attack`, `defense`, `level`, `type`, `attribute` (the numbers `mod.json` uses) and
+  `stars`, one or two Guardian Stars. `nil` when there is no such card. `yfm.cards.count()` is the last number there is,
+  and `yfm.cards.find(name)` the number that a name means in `mod.json`, or `nil`.
+
+These are copies: a change to them changes nothing in the game. They hold everything, the opponent's hand and the face-down
+cards too, as for a C mod: a script that shows them to the player looks at `face_down` first. The cards are built after the
+scripts are read, so at a script's top level and in `init()` these end it with an error: read them in `frame()` or an event.
 
 ### What a script remembers in a save state
 
