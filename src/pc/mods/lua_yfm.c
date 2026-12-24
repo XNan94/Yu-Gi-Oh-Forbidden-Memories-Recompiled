@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define YFM_VERSION 1
+#define YFM_VERSION 2 /* 2: yfm.on, yfm.after */
 
 /* The host and the runtime, as upvalues of every function (lua_yfm.h). */
 static MemoriesLuaHost *host_of(lua_State *L) { return (MemoriesLuaHost *)lua_touserdata(L, lua_upvalueindex(1)); }
@@ -221,11 +221,168 @@ static int yfm_random_seed(lua_State *L)
     return luaL_error(L, "yfm.random_seed is not allowed: a fixed seed makes this script's draws differ from a replay's");
 }
 
+/* --- events ------------------------------------------------------------ */
+
+/* The gameplay events a script may take part in (notes/modding.md), with the names of their numbers a, b and c, the one
+ * it may edit first where there is one, and what an answer is. INPUT is no script's: it can come from an interrupt,
+ * where nothing may be allocated. */
+enum { ANSWER_LIFE, ANSWER_CARD, ANSWER_YES_NO, ANSWER_CANCEL };
+static const struct {
+    const char *name;
+    unsigned event;
+    const char *fields[3]; /* a, b, c */
+    int edited;            /* which a script may change, -1 none */
+    int answer;
+    const char *result;    /* what yfm.after finds it under */
+} events[] = {
+    {"damage", MEMORIES_EVENT_DAMAGE, {"side", "amount", NULL}, 1, ANSWER_LIFE, "life"},
+    {"fusion", MEMORIES_EVENT_FUSION, {"first", "second", NULL}, -1, ANSWER_CARD, "made"},
+    {"equip", MEMORIES_EVENT_EQUIP, {"equip", "monster", NULL}, -1, ANSWER_YES_NO, "fits"},
+    {"reward", MEMORIES_EVENT_REWARD, {"card", NULL, NULL}, 0, ANSWER_CANCEL, NULL},
+    {"starchip", MEMORIES_EVENT_STARCHIP, {"prize", NULL, NULL}, 0, ANSWER_CANCEL, "given"},
+    {"monster", MEMORIES_EVENT_MONSTER, {"card", NULL, NULL}, -1, ANSWER_CANCEL, NULL},
+};
+#define EVENTS ((int)(sizeof(events) / sizeof(events[0])))
+#define EVENT_KEY "yfm.events" /* the registry's: a table for each, used again at every call */
+static const char *const monster_words[] = {"summon", "flip", "draw", "combat", "destroyed", "destroy_opponent"};
+
+static int subscribe(lua_State *L, int phase)
+{
+    const MemoriesLuaHost *host = host_of(L);
+    const char *name = luaL_checkstring(L, 1);
+    const lua_Integer priority = luaL_optinteger(L, 3, 0);
+    int which;
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    luaL_argcheck(L, priority >= -1000000 && priority <= 1000000, 3, "a priority is -1000000 to 1000000");
+    for (which = 0; which < EVENTS && strcmp(events[which].name, name); which++) {}
+    if (which == EVENTS) return luaL_error(L, "there is no event \"%s\" for scripts", name);
+    lua_pushvalue(L, 2);
+    if (!host || !host->subscribe ||
+        !host->subscribe(host->context, events[which].event, phase, (int)priority, luaL_ref(L, LUA_REGISTRYINDEX)))
+        return luaL_error(L, "too many handlers of events");
+    return 0;
+}
+static int yfm_on(lua_State *L) { return subscribe(L, MEMORIES_BEFORE); }
+static int yfm_after(lua_State *L) { return subscribe(L, MEMORIES_AFTER); }
+
+static void number_field(lua_State *L, const char *name, int value)
+{
+    if (!name) return;
+    lua_pushinteger(L, value);
+    lua_setfield(L, -2, name);
+}
+
+/* The event's table, on the stack, with its fields as they are now. */
+static void push_event(lua_State *L, int which, const MemoriesModEvent *event)
+{
+    lua_getfield(L, LUA_REGISTRYINDEX, EVENT_KEY);
+    if (lua_rawgeti(L, -1, which + 1) != LUA_TTABLE) {
+        lua_pop(L, 1);
+        lua_createtable(L, 0, 6);
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, -3, which + 1);
+    }
+    lua_remove(L, -2);
+    if (events[which].result) { /* the last call's: before, there is none yet */
+        lua_pushnil(L);
+        lua_setfield(L, -2, events[which].result);
+    }
+    number_field(L, events[which].fields[0], event->a);
+    number_field(L, events[which].fields[1], event->b);
+    if (event->type == MEMORIES_EVENT_DAMAGE) {
+        lua_pushstring(L, event->c ? "effect" : "battle");
+        lua_setfield(L, -2, "kind");
+        number_field(L, "life", event->result); /* before: what there is; after: what is left */
+    } else if (event->type == MEMORIES_EVENT_MONSTER) {
+        const int zone = event->b % 15 - 4; /* 1 to 5 in the monster zones */
+        number_field(L, "side", event->b / 15);
+        if (zone >= 1 && zone <= 5) lua_pushinteger(L, zone);
+        else lua_pushnil(L);
+        lua_setfield(L, -2, "zone");
+        lua_pushstring(L, event->c >= 0 && event->c < (int)(sizeof(monster_words) / sizeof(*monster_words)) ?
+                              monster_words[event->c] : "other");
+        lua_setfield(L, -2, "what");
+    } else if (event->phase == MEMORIES_AFTER && events[which].answer == ANSWER_YES_NO) {
+        lua_pushboolean(L, event->result != 0);
+        lua_setfield(L, -2, events[which].result);
+    } else if (event->phase == MEMORIES_AFTER) {
+        number_field(L, events[which].result, event->result);
+    }
+}
+
+typedef struct {
+    int handler;
+    MemoriesModEvent *event;
+} EventCall;
+
+static int answered(lua_State *L, int answer, int *result)
+{
+    const int no = lua_isboolean(L, -1) && !lua_toboolean(L, -1);
+    switch (answer) {
+    case ANSWER_YES_NO:
+        if (!lua_isboolean(L, -1)) return luaL_error(L, "an \"equip\" handler returns true, false or nothing");
+        *result = lua_toboolean(L, -1);
+        return 1;
+    case ANSWER_CANCEL:
+        if (!no) return luaL_error(L, "this handler returns false, to leave it out, or nothing");
+        return 1;
+    case ANSWER_CARD:
+        if (no) {
+            *result = 0;
+            return 1;
+        }
+        break;
+    default:
+        break;
+    }
+    if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 0 || lua_tointeger(L, -1) > 65535)
+        return luaL_error(L, answer == ANSWER_CARD ? "a \"fusion\" handler returns a card's number, false or nothing" :
+                                                     "a \"damage\" handler returns the life points left, or nothing");
+    *result = (int)lua_tointeger(L, -1);
+    return 1;
+}
+
+/* function(call): the event is written last of all, so a handler that fails leaves it as it was. */
+static int call_handler(lua_State *L)
+{
+    const EventCall *call = lua_touserdata(L, 1);
+    MemoriesModEvent event = *call->event;
+    int which, edited, handled = 0;
+    for (which = 0; which < EVENTS && events[which].event != event.type; which++) {}
+    if (which == EVENTS) return 0;
+    push_event(L, which, &event);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, call->handler);
+    lua_pushvalue(L, 2);
+    lua_call(L, 1, 1);
+    if (event.phase != MEMORIES_BEFORE) return 0;
+    if (!lua_isnil(L, -1)) handled = answered(L, events[which].answer, &event.result);
+    edited = events[which].edited;
+    if (edited >= 0) {
+        lua_getfield(L, 2, events[which].fields[edited]);
+        if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 0 || lua_tointeger(L, -1) > 0x7FFFFFFF)
+            return luaL_error(L, "\"%s\" is a whole number, 0 or more", events[which].fields[edited]);
+        *(edited ? &event.b : &event.a) = (int)lua_tointeger(L, -1);
+    }
+    if (handled) event.handled = 1;
+    *call->event = event;
+    return 0;
+}
+
+int MemoriesLuaYfm_Event(MemoriesLua *lua, int handler, void *event)
+{
+    EventCall call = {handler, event};
+    int which;
+    for (which = 0; which < EVENTS && events[which].event != call.event->type; which++) {}
+    return MemoriesLua_Run(lua, call_handler, &call, which < EVENTS ? events[which].name : "event", MEMORIES_LUA_CALLBACK_BUDGET);
+}
+
 /* --- the table ------------------------------------------------------- */
 
 static const luaL_Reg yfm_functions[] = {
+    {"after", yfm_after},
     {"log_enabled", yfm_log_enabled},
     {"log", log_line},
+    {"on", yfm_on},
     {"random", yfm_random},
     {"random_seed", yfm_random_seed},
     {"set_setting", yfm_set_setting},
@@ -294,6 +451,8 @@ void MemoriesLuaYfm_Install(lua_State *L, MemoriesLua *lua, const MemoriesLuaHos
     open_table(L, "draw", draw_functions);
     lua_setglobal(L, "yfm");
     lua_settop(L, 0);
+    lua_newtable(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, EVENT_KEY);
     lua_getglobal(L, LUA_STRLIBNAME);
     lua_getfield(L, -1, "format");
     lua_setfield(L, LUA_REGISTRYINDEX, FORMAT_KEY);

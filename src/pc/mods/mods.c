@@ -34,6 +34,7 @@
 #include "hooks.h"
 #include "model_rows.h"
 #include "lua_runtime.h"
+#include "lua_yfm.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/settings.h"
 #include "pc/platform/platform.h"
@@ -6604,19 +6605,55 @@ static size_t script_limit(void)
     return left <= 0 ? 0 : left < (long long)want ? (size_t)left : want;
 }
 
+/* The handlers of the scripts' events (yfm.on, yfm.after): the context of each one's subscription. A free one has no token. */
+#define SCRIPT_HANDLERS 1024
+static struct ScriptHandler {
+    int mod, token, phase, handler;
+} script_handlers[SCRIPT_HANDLERS];
+static void lua_ended(int i);
+
+static void script_event(void *context, MemoriesModEvent *event)
+{
+    const struct ScriptHandler *one = context;
+    Mod *mod = &mods[one->mod];
+    if (!mod->lua || (int)event->phase != one->phase || MemoriesLuaYfm_Event(mod->lua, one->handler, event)) return;
+    lua_ended(one->mod);
+}
+
+static int script_subscribe(void *context, unsigned event, int phase, int priority, int handler)
+{
+    int k = 0;
+    while (k < SCRIPT_HANDLERS && script_handlers[k].token) k++;
+    if (k == SCRIPT_HANDLERS) return 0;
+    script_handlers[k] = (struct ScriptHandler){(int)(owner(HOST(context)) - mods), 0, phase, handler};
+    script_handlers[k].token = Mods_SubscribeWith(script_handlers[k].mod, event, priority, script_event, &script_handlers[k]);
+    return script_handlers[k].token != 0;
+}
+
 static void lua_release_script(int i)
 {
+    for (int k = 0; k < SCRIPT_HANDLERS; k++) {
+        if (!script_handlers[k].token || script_handlers[k].mod != i) continue;
+        Mods_Unsubscribe(i, script_handlers[k].token);
+        script_handlers[k].token = 0;
+    }
     MemoriesLua_Free(mods[i].lua);
     mods[i].lua = NULL;
+}
+
+/* The script failed: the reason is beside the mod, and it runs no more. */
+static void lua_ended(int i)
+{
+    mods[i].failed = 1;
+    note(&mods[i], "script error: %s", MemoriesLua_Status(mods[i].lua)->why);
+    lua_release_script(i);
 }
 
 static void lua_call_script(int i, const char *name)
 {
     Mod *mod = &mods[i];
     if (!mod->active || !mod->lua || MemoriesLua_Call(mod->lua, name, MEMORIES_LUA_CALLBACK_BUDGET)) return;
-    mod->failed = 1;
-    note(mod, "script error: %s", MemoriesLua_Status(mod->lua)->why);
-    lua_release_script(i);
+    lua_ended(i);
 }
 
 /* The script's bytes: a changed script is another mod to a save state and to a
@@ -6640,7 +6677,7 @@ static void lua_start_script(int i)
         .open_data = script_open_data, .close_data = script_close_data, .read_data = script_read_data,
         .write_data = script_write_data, .pad = script_pad, .rand = script_rand,
         .overlay_size = script_overlay_size, .draw_text = script_draw_text, .text_width = script_text_width,
-        .fill = script_fill,
+        .fill = script_fill, .subscribe = script_subscribe,
     };
     size_t limit;
     if (!mod->script[0] || mod->lua) return;

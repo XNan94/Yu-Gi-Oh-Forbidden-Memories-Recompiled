@@ -2,6 +2,9 @@
 #define MEMORIES_MOD_EVENTS_H
 #include "modapi.h"
 int Mods_Subscribe(int owner, unsigned event, int priority, MemoriesModCallback callback);
+/* The same for the port's own code on the mod's behalf (its script's handlers, mods.c), which gets `context` too. */
+typedef void (*ModsContextCallback)(void *context, MemoriesModEvent *event);
+int Mods_SubscribeWith(int owner, unsigned event, int priority, ModsContextCallback callback, void *context);
 void Mods_Unsubscribe(int owner, int token);
 void Mods_ClearHooks(int owner);
 int Mods_RegisterState(int owner, void *data, size_t size, unsigned version);

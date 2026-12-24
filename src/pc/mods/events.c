@@ -9,7 +9,9 @@
 typedef struct {
     int owner, token, priority;
     unsigned event;
-    MemoriesModCallback callback;
+    MemoriesModCallback callback; /* or, NULL, the next with its context */
+    ModsContextCallback with;
+    void *context;
 } Hook;
 typedef struct {
     void *data;
@@ -30,11 +32,12 @@ static unsigned dispatching;
 static struct { int owner; char name[64]; void *pointer; } provided[PROVIDED_MAX];
 static int provided_count;
 
-int Mods_Subscribe(int owner, unsigned event, int priority, MemoriesModCallback callback)
+static int subscribe(int owner, unsigned event, int priority, MemoriesModCallback callback, ModsContextCallback with,
+                     void *context)
 {
     int i;
     Hook hook;
-    if (owner < 0 || owner >= Mods_Count() || !callback || event >= MEMORIES_EVENT_COUNT || serial == 0x7fffffff)
+    if (owner < 0 || owner >= Mods_Count() || (!callback && !with) || event >= MEMORIES_EVENT_COUNT || serial == 0x7fffffff)
         return 0;
     if (count == HOOK_LIMIT)
         return 0;
@@ -43,6 +46,8 @@ int Mods_Subscribe(int owner, unsigned event, int priority, MemoriesModCallback 
     hook.event = event;
     hook.priority = priority;
     hook.callback = callback;
+    hook.with = with;
+    hook.context = context;
     hook.token = ++serial;
     for (i = count; i > 0 && hooks[i - 1].priority < priority; i--)
         hooks[i] = hooks[i - 1];
@@ -52,6 +57,14 @@ int Mods_Subscribe(int owner, unsigned event, int priority, MemoriesModCallback 
     __asm__ volatile("" ::: "memory");
     mutating = 0;
     return hook.token;
+}
+int Mods_Subscribe(int owner, unsigned event, int priority, MemoriesModCallback callback)
+{
+    return subscribe(owner, event, priority, callback, NULL, NULL);
+}
+int Mods_SubscribeWith(int owner, unsigned event, int priority, ModsContextCallback callback, void *context)
+{
+    return subscribe(owner, event, priority, NULL, callback, context);
 }
 void Mods_Unsubscribe(int owner, int token)
 {
@@ -155,7 +168,8 @@ void Mods_Dispatch(MemoriesModEvent *event)
                     break;
             if (j == count)
                 continue;
-            snapshot[i].callback(event);
+            if (snapshot[i].callback) snapshot[i].callback(event);
+            else snapshot[i].with(snapshot[i].context, event);
             event->type = before.type;
             event->phase = before.phase;
             if (before.phase == MEMORIES_AFTER)

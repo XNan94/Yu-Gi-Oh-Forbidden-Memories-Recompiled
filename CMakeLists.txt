@@ -917,7 +917,7 @@ if(BUILD_TESTING)
     if(NOT MSVC)
         target_compile_options(memories_lua_mods_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
-    add_test(NAME pc_lua_mods COMMAND memories_lua_mods_test)
+    add_test(NAME pc_lua_mods COMMAND memories_lua_mods_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}) # it reads examples/mods/lua-rules
     add_executable(memories_mods_refused_test tests/pc/mods_refused_test.c ${MOD_TEST_SOURCES})
     target_include_directories(memories_mods_refused_test PRIVATE src)
     target_compile_definitions(memories_mods_refused_test PRIVATE MEMORIES_PC)

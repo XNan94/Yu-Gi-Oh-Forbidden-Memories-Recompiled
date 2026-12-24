@@ -31,6 +31,9 @@
 /* Install the table as the global `yfm`, with `host` behind its functions
  * and the runtime `lua` (which the drawing functions check for the
  * overlay). */
+/* A handler of yfm.on or yfm.after called with `event`: what it changed or answered is in `event` after. 0 when it failed:
+ * the script has ended, and the event is as it was. */
+int MemoriesLuaYfm_Event(MemoriesLua *lua, int handler, void *event);
 void MemoriesLuaYfm_Install(lua_State *L, MemoriesLua *lua, const MemoriesLuaHost *host);
 
 #endif
