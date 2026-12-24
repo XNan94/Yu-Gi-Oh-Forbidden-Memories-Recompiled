@@ -36,6 +36,7 @@
 #include "lua_runtime.h"
 #include "lua_yfm.h"
 #include "lua_view.h"
+#include "lua_game.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/settings.h"
 #include "pc/platform/platform.h"
@@ -158,6 +159,7 @@ typedef struct {
     char script[PATH_MAX_];      /* "script": a Lua script, relative to the mod's directory (lua_runtime.h) */
     unsigned script_hash;        /* its bytes */
     MemoriesLua *lua;            /* its state, while the mod is applied and it had no error */
+    int script_game;             /* "script_game": it reaches the game's own functions and variables (yfm.game) */
     unsigned char *script_state; /* its yfm.state as a save state has it, then as it was declared; NULL: it has none */
     int sounds;                  /* its code added sounds of its own (host->sound_add) */
     unsigned hud_hidden;         /* MEMORIES_HUD_* parts it hides (host->hide_hud) */
@@ -3997,7 +3999,7 @@ static const char *const manifest_keys[] = {
     "settings", "fusions", "equips", "rituals", "drops", "decks", "duelists", "text", "font",
     "chest_overflow", "terrain_bonus", "trap_thresholds", "equip_bonus_default", "passwords", "starter",
     "starter_pools", "title", "menu", "limits", "guardian_stars", "attributes", "packs", "pack_shop",
-    "card_text_colors", "card_layout", "palette_ramps", "ui", "tower", "card_types", "fields", "models", "script",
+    "card_text_colors", "card_layout", "palette_ramps", "ui", "tower", "card_types", "fields", "models", "script", "script_game",
 };
 
 /* How many letters to add, remove or change to turn one word into the
@@ -4205,6 +4207,7 @@ static int read_manifest(Mod *mod, const char *directory, const char *origin)
                 note(mod, "\"script\": %s is outside the mod", name);
             } else {
                 copy_text(mod->script, sizeof(mod->script), name);
+                mod->script_game = Json_Bool(Json_Member(root, "script_game"), 0);
                 mod->script_hash = read_script_hash(mod);
             }
         }
@@ -6597,6 +6600,7 @@ static void script_fill(void *context, int x, int y, int w, int h, unsigned long
 }
 
 static const MemoriesLuaView *lua_view;
+static int starting_script;
 void MemoriesLuaView_Set(const MemoriesLuaView *view) { lua_view = view; }
 
 /* What a script may take: the limit of one script, or less where the mods'
@@ -6662,8 +6666,23 @@ static int script_keeps_state(int i)
     return 0;
 }
 
+static int script_mod(const MemoriesLua *lua)
+{
+    int i = 0;
+    while (i < mod_count && mods[i].lua != lua) i++;
+    return i < mod_count ? i : starting_script;
+}
+static int game_hook(MemoriesLua *lua, void *function, void *replacement, void **original)
+{ return Hooks_Add(script_mod(lua), function, replacement, original); }
+static void game_unhook(MemoriesLua *lua, int token) { Hooks_Remove(script_mod(lua), token); }
+
+static void lua_ended(int i);
+static int game_allowed(MemoriesLua *lua) { return mods[script_mod(lua)].script_game; }
+static void game_failed(MemoriesLua *lua) { lua_ended(script_mod(lua)); }
+
 static void lua_close_script(int i)
 {
+    LuaGame_Close(mods[i].lua);
     Mods_UnsubscribeWith(i, script_save);
     for (int k = 0; k < SCRIPT_HANDLERS; k++) {
         if (!script_handlers[k].token || script_handlers[k].mod != i) continue;
@@ -6686,6 +6705,7 @@ static void lua_release_script(int i)
  * it: a save state made from now on has to load once the script runs again. */
 static void lua_ended(int i)
 {
+    if (!mods[i].lua) return; /* it ended in a call inside this one */
     mods[i].failed = 1;
     note(&mods[i], "script error: %s", MemoriesLua_Status(mods[i].lua)->why);
     lua_close_script(i);
@@ -6732,6 +6752,11 @@ static void lua_start_script(int i)
         mod->failed = 1;
         note(mod, "no memory left for its script");
         return;
+    }
+    {
+        static const LuaGameHost game = {Mods_Lookup, game_hook, game_unhook, game_allowed, game_failed};
+        LuaGame_SetHost(&game);
+        starting_script = i;
     }
     if (!MemoriesLua_Load(mod->lua, mod->script, MEMORIES_LUA_LOAD_BUDGET)) {
         mod->failed = 1;
@@ -7182,6 +7207,7 @@ void Mods_ReplayDataNoteOpen(int index, const char *relative, const char *path, 
 
 void Mods_ReplayDataHook(void (*hook)(const char *id, int opt_out)) { replay_data_hook = hook; }
 
+int Mods_ScriptGame(int index) { return at(index) && mods[index].script[0] && mods[index].script_game; }
 int Mods_HasCode(int index) { return at(index) && Manifest_HasCode(Mods_Manifest(index)); }
 unsigned Mods_ScriptHash(int index) { return at(index) ? mods[index].script_hash : 0; }
 

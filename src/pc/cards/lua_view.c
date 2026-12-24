@@ -1,5 +1,6 @@
 /* The game's side of what a script reads (src/pc/mods/lua_view.h): copies of the cards and of the duel as they are now. */
 #include "pc/mods/lua_view.h"
+#include "pc/mods/lua_game.h"
 #include "cards.h"
 #include "fields.h"
 #include "game/card_constants.h"
@@ -72,8 +73,12 @@ static int read_duel(MemoriesLuaDuel *out)
     return 1;
 }
 
+int Memories_InTick(void); /* libetc.c */
+static int script_ready(void) { return !Memories_InTick(); }
+
 void MemoriesLuaView_Install(void)
 {
     static const MemoriesLuaView view = {card_count, read_card, Cards_Named, read_duel};
     MemoriesLuaView_Set(&view);
+    LuaGame_SetReady(script_ready);
 }

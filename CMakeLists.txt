@@ -777,7 +777,7 @@ if(BUILD_TESTING)
     file(GLOB MEMORIES_LUA_LIBRARY src/pc/third_party/lua/*.c)
     set_source_files_properties(${MEMORIES_LUA_LIBRARY} PROPERTIES COMPILE_OPTIONS "-w") # its warnings are not ours
     add_library(memories_lua OBJECT ${MEMORIES_LUA_LIBRARY} src/pc/mods/lua_runtime.c src/pc/mods/lua_sandbox.c
-        src/pc/mods/lua_yfm.c)
+        src/pc/mods/lua_yfm.c src/pc/mods/lua_game.c)
     target_include_directories(memories_lua PRIVATE src)
     # mod_libc.c lends mods the indirect-branch thunks (src/pc/guest/branch_thunks.c).
     add_executable(memories_mods_test tests/pc/mods_test.c $<TARGET_OBJECTS:memories_lua> src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/events.c src/pc/mods/hooks.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/mod_libc.c
