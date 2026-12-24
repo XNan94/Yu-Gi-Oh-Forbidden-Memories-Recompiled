@@ -4,6 +4,7 @@ return function(app)
     local ui, w = app.ui, app.w
     local Packs = ui.include("pack_rules.lua")
     local at, row, open, tier_name, chosen, adding, search, found, typed = 1, 1, nil, nil, nil, false, "", {}, nil
+    local asked = {} -- the pack a picture is being chosen for: {project =, id =, at =}
     local screen = {}
 
     local function entry() return Packs.list(app.project)[at] end
@@ -38,14 +39,16 @@ return function(app)
     local function lines()
         local out = {}
         if not entry() then return out end
-        for _, field in ipairs(Packs.FIELDS) do out[#out + 1] = {field = field} end
+        for _, field in ipairs(Packs.FIELDS) do
+            if not field.needs or type(entry()[field.needs]) == "string" then out[#out + 1] = {field = field} end
+        end
         for _, each in ipairs(Packs.tiers(app.project, entry())) do out[#out + 1] = {tier = each} end
         out[#out + 1] = {add = true}
         return out
     end
     local function said(field)
         local value, own = Packs.get(entry(), field)
-        if value == nil then return field.none or "None", own end
+        if value == nil or field.kind == "picture" and type(value) ~= "string" then return field.none or "None", false end
         for _, choice in ipairs(field.choices or {}) do if choice[1] == value then return choice[2], own end end
         return tostring(value), own
     end
@@ -63,6 +66,30 @@ return function(app)
         if field.kind == "number" then
             w:label(x, y + w.row + gap, room, string.format("%d to %d; empty for %s", field.low, field.high, tostring(field.game or field.none)), app.colors.muted)
         end
+    end
+
+    -- The pack's picture as a card's frame shows it, its file, and what changes it.
+    local function draw_image(x, y, room, height, gap)
+        local u = ui.unit
+        local done = ui.text_width("Done") + 24 * u
+        local path = entry().image
+        if type(path) ~= "string" then path = nil end
+        ui.folder(app.project.folder) -- where its picture is read, and a chosen one goes
+        w:label(x, y, room - done - gap, Packs.name(entry(), at))
+        w:button("pack_done", x + room - done, y, done, "Done")
+        y = y + w.row + gap
+        local side, why = x, nil
+        if path then
+            local wide = math.max(math.min(room * 2 // 5, (height - y - gap) * 102 // 96), 1)
+            local ok, wrong = ui.picture(x, y, wide, math.max(wide * 96 // 102, 1), path, false, false)
+            if not ok then why = wrong end
+            side = x + wide + gap
+        end
+        room = x + room - side
+        w:label(side, y, room, path or "A card's art", app.colors.muted)
+        w:button("pack_image_choose", side, y + w.row + gap // 2, room, "Choose...")
+        w:button("pack_image_none", side, y + 2 * (w.row + gap // 2), room, "Take out", {disabled = not path})
+        if why then w:label(side, y + 3 * (w.row + gap // 2), room, why) end
     end
 
     local function draw_tier(x, y, room, height, gap)
@@ -127,6 +154,7 @@ return function(app)
         if #list == 0 then return w:label(x, top, room, "The Password screen sells no packs of this mod", app.colors.muted) end
         if type(entry()) ~= "table" then return w:label(x, top, room, Packs.problem(app.project, entry(), at)) end
         if tier_name and tier() then return draw_tier(x, top, room, height, gap) end
+        if open and open.kind == "picture" then return draw_image(x, top, room, height, gap) end
         if open then return draw_line(x, top, room, gap, open) end
         local problem = Packs.problem(app.project, entry(), at)
         if problem then
@@ -161,6 +189,9 @@ return function(app)
         if line.add then
             tier_name = Packs.add_tier(app.project, at)
         elseif line.tier then tier_name = line.tier.name
+        elseif line.field.kind == "picture" then
+            open = line.field
+            ui.folder() -- the PNGs are read again: one may have been painted over since
         elseif line.field.kind == "choice" then -- a press takes the next one
             local value = Packs.get(entry(), line.field)
             local next_ = 1
@@ -217,6 +248,12 @@ return function(app)
             filter()
             focus("pack_search")
         elseif key == "pack_cancel" then adding = false
+        elseif key == "pack_image_none" then Packs.set(project, at, "image", nil)
+        elseif key == "pack_image_choose" then
+            -- The chooser's answer comes later, as an event (screen.picture): the pack is kept by its id until then.
+            local id = Packs.id(entry())
+            local ok, why = ui.choose_picture(("pack-" .. tostring(id)):gsub("[^%w_%-]", "-"):sub(1, 80))
+            if ok then asked, app.picture_to = {project = project, id = id, at = at}, "packs" else app.message = why end
         elseif key == "pack_search" then
             if typing then
                 search = action.text
@@ -231,6 +268,27 @@ return function(app)
             if not has then Packs.set_card(project, at, tier(), chosen, 1) end
             focus("pack_weight", true)
         end
+    end
+
+    -- The chooser's answer. The pack may have moved, or be gone, by now.
+    function screen.picture(e)
+        local project = asked.project
+        local place = project and project == app.project and Packs.at(project, asked.id, asked.at)
+        asked = {}
+        if not e.path then
+            if e.why then app.message = e.why end
+            return
+        end
+        ui.folder() -- the name may be one a dropped picture had: what was kept of it to draw is let go
+        if place then
+            app.copies[#app.copies + 1] = {path = e.path} -- in the mod's folder already: main.lua settle_copies
+            Packs.set(project, place, "image", e.path)
+            app.message = ""
+        else
+            ui.folder((project or app.project).folder)
+            ui.drop_picture(e.path)
+        end
+        ui.folder(app.project.folder)
     end
 
     return screen

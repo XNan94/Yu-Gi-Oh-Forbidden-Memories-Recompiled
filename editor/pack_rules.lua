@@ -1,6 +1,6 @@
 -- The card packs of the mod open ("packs"), as src/pc/cards/packs.c reads them: what each says of itself, and its cards, in one
 -- pool ("cards") or by rarity ("tiers"). A change gives the member of mod.json a new value, the rest of a pack (its slots,
--- unlock, picture, sounds...) as the file has it.
+-- unlock, sounds...) as the file has it.
 local Packs = {MOST = 255, TIERS = 16, WEIGHT = 1000000}
 
 local function is_object(value)
@@ -25,6 +25,9 @@ Packs.FIELDS = {
     {key = "description", title = "Description", kind = "text", max = 120},
     {key = "price", title = "Price in starchips", kind = "number", low = 0, high = 999999, game = 100},
     {key = "count", title = "Cards a pack", kind = "number", low = 1, high = 40, game = 5},
+    {key = "image", title = "Picture", kind = "picture", none = "A card's art"},
+    {key = "image_style", title = "Its picture is shown", kind = "choice", game = "card", needs = "image",
+     choices = {{"card", "In a card's frame"}, {"full", "Whole"}}},
     {key = "stock", title = "Times one save may buy it", kind = "number", low = 1, high = 999999, none = "No limit"},
     {key = "password", title = "Password that sells it", kind = "password", none = "None"},
     {key = "listed", title = "In the shop's list", kind = "choice", choices = YES},
@@ -81,8 +84,24 @@ function Packs.set(project, at, key, value)
     end
     if key == "price" and is_object(entry.cost) and entry.cost.starchips ~= nil then
         entry = with(entry, "cost", with(entry.cost, "starchips", value or 100))
+    elseif key == "image" and value == nil then entry = with(with(entry, "image", nil), "image_style", nil)
     else entry = with(entry, key, value) end
     put_entry(project, at, entry)
+end
+
+-- The place of a pack by its id, or nil: `was` when it is still that one's, as a file written by hand may have an id twice.
+function Packs.at(project, id, was)
+    local list = Packs.list(project)
+    if is_object(list[was]) and Packs.id(list[was]) == id then return was end
+    for i, entry in ipairs(list) do if is_object(entry) and Packs.id(entry) == id then return i end end
+end
+-- The files the packs name as their pictures, {[path] = true}.
+function Packs.images(project)
+    local out = {}
+    for _, entry in ipairs(Packs.list(project)) do
+        if is_object(entry) and type(entry.image) == "string" then out[entry.image] = true end
+    end
+    return out
 end
 
 -- The pools of a pack, commonest first: {{name =, only = it is the pack's "cards", odds =, cards =, label =}, ...}.

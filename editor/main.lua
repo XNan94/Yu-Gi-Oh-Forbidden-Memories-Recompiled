@@ -107,7 +107,7 @@ function app.save()
     end
     local incomplete = app.project:ritual_incomplete_text()
     if saved then
-        local named = {} -- the files the mod's cards name now, as the one written does
+        local named = {} -- the files the mod's cards and packs name now, as the one written does
         for _, pictures in pairs(app.project.card_pictures) do
             if pictures.art then named[pictures.art] = true end
             if pictures.thumbnail then named[pictures.thumbnail] = true end
@@ -117,6 +117,7 @@ function app.save()
             if item.given.art then named[item.given.art] = true end
             if item.given.thumbnail then named[item.given.thumbnail] = true end
         end
+        for path in pairs(ui.include("pack_rules.lua").images(app.project)) do named[path] = true end
         settle_copies(named)
     end
     if saved and incomplete then
@@ -372,9 +373,9 @@ local function act(action)
 end
 
 function event(e)
-    -- The picture chooser's answer, whatever screen is shown: it is about a card the Cards screen asked for.
+    -- The picture chooser's answer, whatever screen is shown: it is the screen's that asked for one.
     if e.type == "picture" then
-        if app.project then screens.cards.picture(e) end
+        if app.project then screens[app.picture_to or "cards"].picture(e) end
         return true
     end
     -- The on-screen keyboard hidden by the system (sdl.c's panel_after): not a key of the screen's. True only when

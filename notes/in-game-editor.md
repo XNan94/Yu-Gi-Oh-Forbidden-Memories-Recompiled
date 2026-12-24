@@ -77,8 +77,10 @@ each opens what the other saved.
   it is (`"starter"`, `"starter_pools"`, `editor/starters.lua`).
 - **Packs**: the card packs the Password screen sells. A pack has its name, description, price, how many cards it deals, its stock
   and password, and how it treats copies; its cards are in one pool by their weights, or in several by rarity, commonest first.
-  A new name keeps the pack's id, by which a save counts what it bought. One the game would leave out says why. Its picture,
-  slots, unlocking, guarantees and sounds are kept, and not changed here (`"packs"`, `editor/pack_rules.lua`).
+  A new name keeps the pack's id, by which a save counts what it bought. One the game would leave out says why.
+  **Picture** chooses the PNG the shop shows it with (`"image"`), copied into the mod as a card's is, and **Its picture is
+  shown** whether in a card's frame or whole (`"image_style"`); without one the shop shows a card's art. Its slots,
+  unlocking, guarantees and sounds are kept, and not changed here (`"packs"`, `editor/pack_rules.lua`).
 - **Tower**: the mod's tower and its floors, bottom first. The tower has its name, its button's words, when it opens, where a loss
   and leaving take the player, its card drops, and whether save states and cheats work in it; a floor its opponent, field, life
   points, rules, checkpoint, deck, and the starchips and cards of its first win. A floor without an opponent the game knows is
