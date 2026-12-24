@@ -16,6 +16,7 @@
 #include "pc/debug/log.h"
 #include "pc/debug/recorder.h"
 #include "pc/free_duel/duelists.h"
+#include "pc/cards/stars.h"
 #include "pc/mods/json.h"
 #include "pc/mods/json_write.h"
 #include "pc/mods/mod_project.h"
@@ -1786,8 +1787,10 @@ static int project_apply(lua_State *L)
     }
     /* What the screens already drawn show of their cards, before the tables change and after. */
     Cards_OnScreenHold();
+    Stars_Refresh(); /* before the cards, which may name one */
     if (!Cards_Refresh(why, sizeof(why))) {
         Mods_RereadUndo(found);
+        Stars_Refresh();
         Mods_ReapplyMapPatches(found);
         lua_pushnil(L);
         lua_pushstring(L, why);

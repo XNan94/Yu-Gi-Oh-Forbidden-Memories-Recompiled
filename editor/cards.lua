@@ -654,7 +654,7 @@ return function(app)
             if added then ok, why = ui.choose_picture(row_id.key) else ok, why = ui.choose_picture(id) end
             if ok then
                 asked = {project = app.project, item = added and row_id or nil, part = key == "art_choose" and "art" or "thumbnail"}
-                app.picture_to = "cards"
+                app.asked = nil -- the answer is this screen's (screen.picture), not a pane's
             else app.message = why end
         elseif key == "art_none" then
             if added then

@@ -27,6 +27,7 @@ local app = {
 }
 app.Project.Added = ui.include("added_cards.lua") -- the rules of the cards a mod adds (project.lua cannot include it)
 local drops = ui.include("drops.lua")
+app.pane = ui.include("picture_pane.lua")(app)
 local screens = {
     mods = ui.include("mods.lua")(app),
     cards = ui.include("cards.lua")(app),
@@ -107,7 +108,7 @@ function app.save()
     end
     local incomplete = app.project:ritual_incomplete_text()
     if saved then
-        local named = {} -- the files the mod's cards, packs and duelists name now, as the one written does
+        local named = {} -- the files the mod's cards, packs, duelists and stars name now, as the one written does
         for _, pictures in pairs(app.project.card_pictures) do
             if pictures.art then named[pictures.art] = true end
             if pictures.thumbnail then named[pictures.thumbnail] = true end
@@ -119,6 +120,7 @@ function app.save()
         end
         for path in pairs(ui.include("pack_rules.lua").images(app.project)) do named[path] = true end
         for path in pairs(app.project:faces()) do named[path] = true end
+        for path in pairs(ui.include("star_rules.lua").icons(app.project)) do named[path] = true end
         settle_copies(named)
     end
     if saved and incomplete then
@@ -376,7 +378,8 @@ end
 function event(e)
     -- The picture chooser's answer, whatever screen is shown: it is the screen's that asked for one.
     if e.type == "picture" then
-        if app.project then screens[app.picture_to or "cards"].picture(e) end
+        if app.project and app.asked then app.pane.answer(e)
+        elseif app.project then screens.cards.picture(e) end
         return true
     end
     -- The on-screen keyboard hidden by the system (sdl.c's panel_after): not a key of the screen's. True only when
