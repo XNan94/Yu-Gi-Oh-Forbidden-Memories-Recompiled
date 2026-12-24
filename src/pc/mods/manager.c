@@ -673,16 +673,16 @@ static int source_hook(int index, int *place, uint64_t *what, char *label, size_
 }
 static int source_event(int index, int *place, uint64_t *what, char *label, size_t size, void *context)
 {
-    static const char *const names[MEMORIES_EVENT_COUNT] = {
+    static const char *const names[MODS_EVENT_COUNT] = {
         "INPUT", "DAMAGE", "REWARD",   "FUSION", "EFFECT",    "AI",        "SCENE",    "SAVE",
-        "LOAD",  "SETTINGS", "EQUIP", "SLOT_SAVE", "SLOT_LOAD", "STARCHIP", "MENU", "MONSTER"};
+        "LOAD",  "SETTINGS", "EQUIP", "SLOT_SAVE", "SLOT_LOAD", "STARCHIP", "MENU", "MONSTER", "DROP", "TURN"};
     int owner;
     unsigned event;
     (void)context;
     if (!Mods_SubscriptionAt(index, &owner, &event)) return 0;
     *place = owner >= 0 && owner < MODS_MAX ? overlap_place[owner] : -1;
     *what = event;
-    snprintf(label, size, "%s", event < MEMORIES_EVENT_COUNT && names[event] ? names[event] : "?");
+    snprintf(label, size, "%s", event < MODS_EVENT_COUNT && names[event] ? names[event] : "?");
     return 1;
 }
 

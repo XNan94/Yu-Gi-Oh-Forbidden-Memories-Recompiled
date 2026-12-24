@@ -306,6 +306,41 @@ static void script_state(void)
     Mods_SetEnabled(mod, 0);
 }
 
+static void c_callback(MemoriesModEvent *event) { (void)event; }
+/* yfm.on("drop") and yfm.on("turn"): the pool or the card of a won duel's roll, and whose turn begins. */
+static int rolled;
+static int roll_drop(int pool) { rolled = pool; return 100 + pool; }
+static int drop_valid(int card) { return card >= 1 && card <= 722; }
+static void script_moments(void)
+{
+    const int mod = find("events");
+    script("yfm.on('drop', function(e) assert(e.card == nil) if e.pool == 1 then e.pool = 3 elseif e.pool == 2 then return 58 end end)\n"
+           "yfm.after('drop', function(e) last = e.card seen = (seen or 0) + 1 end)\n"
+           "yfm.on('turn', function(e) turn = e.side end)\n"
+           "yfm.on('damage', function(e) assert(last == e.amount and seen == e.side + 1 and turn == e.side) end)");
+    rolled = -1;
+    assert(Mods_RollDrop(0, roll_drop, drop_valid) == 102 && rolled == 2); /* another pool */
+    Mods_TurnBegan(0);
+    Mods_DamageLife(0, 8000, 102, 0);
+    rolled = -1;
+    assert(Mods_RollDrop(1, roll_drop, drop_valid) == 58 && rolled == -1); /* the card itself: nothing is rolled */
+    Mods_TurnBegan(1);
+    Mods_DamageLife(1, 8000, 58, 0);
+    assert(Mods_RollDrop(2, roll_drop, drop_valid) == 102);
+    assert(!Mods_Failed(mod));
+    script("yfm.on('drop', function(e) return 60000 end)"); /* no such card: the game's roll */
+    assert(Mods_RollDrop(1, roll_drop, drop_valid) == 101 && !Mods_Failed(mod));
+    script("yfm.on('drop', function(e) e.pool = 4 end)"); /* no such pool: said, and the game's */
+    assert(Mods_RollDrop(1, roll_drop, drop_valid) == 101 && Mods_Failed(mod) && strstr(Mods_Status(mod), "S/A-TEC"));
+    script("yfm.on('turn', function(e) return true end)");
+    Mods_TurnBegan(0);
+    assert(Mods_Failed(mod) && strstr(Mods_Status(mod), "returns nothing"));
+    Mods_SetEnabled(mod, 0);
+    assert(Mods_RollDrop(0, roll_drop, drop_valid) == 100);
+    /* A C mod's events end where its API's do. */
+    assert(!Mods_Subscribe(mod, MODS_EVENT_DROP, 0, c_callback) && !Mods_Subscribe(mod, MODS_EVENT_TURN, 0, c_callback));
+}
+
 /* yfm.cards and yfm.duel: what the game gives, as tables, and nothing of the game to change through them. */
 static int view_duels;
 static int view_count(void) { return 3; }
@@ -458,6 +493,7 @@ int main(void)
     events();
     script_state();
     script_reads();
+    script_moments();
     Mods_Shutdown();
     printf("lua mods: ok\n");
     return 0;

@@ -1,6 +1,13 @@
 #ifndef MEMORIES_MOD_EVENTS_H
 #define MEMORIES_MOD_EVENTS_H
 #include "modapi.h"
+/* The moments only scripts hear of (yfm.on, lua_yfm.c), numbered after mod_types.h's: no C mod sees these numbers, so
+ * they are no part of its API. */
+enum {
+    MODS_EVENT_DROP = MEMORIES_EVENT_COUNT, /* a the pool a won card is rolled from, 1 to 3; result the card */
+    MODS_EVENT_TURN,                        /* a the side whose turn begins */
+    MODS_EVENT_COUNT
+};
 int Mods_Subscribe(int owner, unsigned event, int priority, MemoriesModCallback callback);
 /* The same for the port's own code on the mod's behalf (its script's handlers, mods.c), which gets `context` too. */
 typedef void (*ModsContextCallback)(void *context, MemoriesModEvent *event);
