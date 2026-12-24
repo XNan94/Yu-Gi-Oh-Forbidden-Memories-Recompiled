@@ -3534,6 +3534,7 @@ reaches the host only through `yfm`:
 | `yfm.input.pad([port])` | the buttons held, `host->pad` |
 | `yfm.draw.size()`, `.text(x, middle, text[, color[, scale]])`, `.text_width(text[, scale])`, `.fill(x, y, w, h[, color[, alpha]])` | the overlay, as `host->overlay_size` and friends (only inside `overlay()`) |
 | `yfm.on(event, fn[, priority])`, `yfm.after(event, fn[, priority])` | take part in the game's rules, below |
+| `yfm.state` | a table the script keeps in save states, below |
 | `yfm.random([low[, high]])` | the mods' random sequence, the one C mods get and a save state carries |
 
 The functions `init()`, `frame()`, `overlay()` and `reset()` are called if the
@@ -3541,7 +3542,7 @@ script defines them, where a C mod's callbacks are: `init` when the mod is
 applied, `frame` once a frame, `overlay` when the overlay is drawn (maybe more
 than once a frame: count in `frame`, only draw there), and
 `reset` after a save state loads (the script's own values are not in the
-state: rebuild what depends on the game there). Each has a budget of
+state but for `yfm.state`, below: rebuild what depends on the game there). Each has a budget of
 instructions (200,000; 20,000,000 for the script's top level), after which it
 is stopped: an endless loop ends the script with an error, it does not hang
 the game. The budget is one count for the whole call, shared by every
@@ -3584,6 +3585,26 @@ what is to be kept. A handler has a callback's budget; one that fails ends the s
 as if it had not been.
 
 `examples/mods/lua-rules` is `gameplay-rules`, the C example beside it, as a script.
+
+### What a script remembers in a save state
+
+A script that counts or remembers something about the duel has to forget it again when the player loads an earlier save
+state, and when a replay jumps back. What it puts in `yfm.state` does that by itself:
+
+```lua
+yfm.state = { hits = 0 } -- declared at the top of the script, with what it starts as
+
+yfm.after("damage", function(e)
+    if e.side == 1 then yfm.state.hits = yfm.state.hits + 1 end
+end)
+```
+
+It is a plain table: numbers, texts, `true` and `false`, and tables of those, up to 64 KiB in all and 16 deep. A function,
+or a table that holds itself, cannot be kept: the script ends with the reason, and the state is saved without it. After a
+load `yfm.state` is a new table, there before `reset()` is called, so read it from `yfm` each time rather than keep it in a
+variable; the order `pairs` goes through it may be another. It is no save file: it goes with save states and replays only,
+and `yfm.save` is for what lasts from one start to the next. A mod whose C library registers a state of its own has no
+`yfm.state`.
 
 ## Palette ramps
 

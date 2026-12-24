@@ -36,6 +36,7 @@ struct MemoriesLua {
     long budget_total, budget_left;
     /* The overlay callback runs now (the drawing functions work only then). */
     int in_overlay;
+    unsigned char *buffer; /* MemoriesLua_Buffer */
 };
 
 #define MEMORIES_LUA_MEMORY_DEFAULT (8u << 20)
@@ -200,7 +201,14 @@ void MemoriesLua_Free(MemoriesLua *lua)
     if (!lua) return;
     if (lua->state) lua_close(lua->state);   /* every block through the allocator */
     lua->state = NULL;
+    free(lua->buffer);
     free(lua);
+}
+
+unsigned char *MemoriesLua_Buffer(MemoriesLua *lua, size_t size)
+{
+    if (!lua->buffer && size) lua->buffer = calloc(1, size);
+    return lua->buffer;
 }
 
 lua_State *MemoriesLua_State(MemoriesLua *lua) { return lua && !lua->disabled ? lua->state : NULL; }

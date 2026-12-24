@@ -6630,8 +6630,35 @@ static int script_subscribe(void *context, unsigned event, int phase, int priori
     return script_handlers[k].token != 0;
 }
 
+/* yfm.state: the table goes into the script's buffer, one of the registered states, as a save state is made. */
+static void script_save(void *context, MemoriesModEvent *event)
+{
+    const int i = (int)((Mod *)context - mods);
+    if (event->phase != MEMORIES_BEFORE || !mods[i].lua) return;
+    if (!MemoriesLuaYfm_PackState(mods[i].lua, MemoriesLua_Buffer(mods[i].lua, MEMORIES_LUA_STATE_SIZE), MEMORIES_LUA_STATE_SIZE))
+        lua_ended(i);
+}
+
+/* After its top level: a script that declared a yfm.state has a state from now on. 0 when it cannot. */
+static int script_keeps_state(int i)
+{
+    unsigned char *buffer;
+    if (!MemoriesLuaYfm_HasState(mods[i].lua)) return 1;
+    if (Mods_HasState(i)) {
+        note(&mods[i], "script error: the mod's library registers a state, so its script has no yfm.state");
+        return 0;
+    }
+    buffer = MemoriesLua_Buffer(mods[i].lua, MEMORIES_LUA_STATE_SIZE);
+    if (buffer && Mods_RegisterState(i, buffer, MEMORIES_LUA_STATE_SIZE, 1) &&
+        Mods_SubscribeWith(i, MEMORIES_EVENT_SAVE, 0, script_save, &mods[i]))
+        return 1;
+    note(&mods[i], "no memory left for its script's yfm.state");
+    return 0;
+}
+
 static void lua_release_script(int i)
 {
+    if (mods[i].lua) Mods_DropState(i, MemoriesLua_Buffer(mods[i].lua, 0), script_save);
     for (int k = 0; k < SCRIPT_HANDLERS; k++) {
         if (!script_handlers[k].token || script_handlers[k].mod != i) continue;
         Mods_Unsubscribe(i, script_handlers[k].token);
@@ -6696,6 +6723,11 @@ static void lua_start_script(int i)
         lua_release_script(i);
         return;
     }
+    if (!script_keeps_state(i)) {
+        mod->failed = 1;
+        lua_release_script(i);
+        return;
+    }
     lua_call_script(i, "init");
 }
 
@@ -6719,6 +6751,11 @@ void Mods_Reset(void)
     if (shut_down) return;
     for (i = 0; i < mod_count; i++) {
         if (mods[i].active && mods[i].initialized && mods[i].hooks.reset) mods[i].hooks.reset();
+        /* The table of the state just loaded, before the script hears of it. */
+        if (mods[i].active && mods[i].lua && Mods_HasState(i) && MemoriesLuaYfm_HasState(mods[i].lua) &&
+            !MemoriesLuaYfm_UnpackState(mods[i].lua, MemoriesLua_Buffer(mods[i].lua, MEMORIES_LUA_STATE_SIZE),
+                                        MEMORIES_LUA_STATE_SIZE))
+            lua_ended(i);
         lua_call_script(i, "reset");
     }
 }

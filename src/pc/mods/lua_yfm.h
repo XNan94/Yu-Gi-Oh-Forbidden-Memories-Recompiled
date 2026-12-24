@@ -33,6 +33,13 @@
  * overlay). */
 /* A handler of yfm.on or yfm.after called with `event`: what it changed or answered is in `event` after. 0 when it failed:
  * the script has ended, and the event is as it was. */
+/* yfm.state, the table a script keeps in save states: whether it declared one, and the table written into `buffer` or a
+ * new one read from it. 0 when the script failed (what cannot be kept, or too much of it) and has ended. A buffer with
+ * no table in it leaves the script's own. */
+#define MEMORIES_LUA_STATE_SIZE (64 * 1024)
+int MemoriesLuaYfm_HasState(MemoriesLua *lua);
+int MemoriesLuaYfm_PackState(MemoriesLua *lua, unsigned char *buffer, size_t size);
+int MemoriesLuaYfm_UnpackState(MemoriesLua *lua, const unsigned char *buffer, size_t size);
 int MemoriesLuaYfm_Event(MemoriesLua *lua, int handler, void *event);
 void MemoriesLuaYfm_Install(lua_State *L, MemoriesLua *lua, const MemoriesLuaHost *host);
 
