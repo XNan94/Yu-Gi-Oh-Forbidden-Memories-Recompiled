@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""src/pc/mods/script_functions.h: what each of the game's functions takes and gives, for yfm.game (lua_game.c).
+"""src/pc/mods/script_functions.inc: what each of the game's functions takes and gives, for yfm.game (lua_game.c).
 
   script_functions.py DIR [--check]   DIR: the arm64 build's raw IR (tmp/pc/a64/raw), whose "define" lines have the exact types
 
@@ -16,7 +16,7 @@ from pathlib import Path
 from build_config import NOT_HOST_UNITS
 
 ROOT = Path(__file__).resolve().parents[2]
-OUTPUT = ROOT / "src/pc/mods/script_functions.h"
+OUTPUT = ROOT / "src/pc/mods/script_functions.inc"
 DEFINE = re.compile(r'^define (?P<head>[^@]*?)(?P<result>void|i\d+|ptr|\S+) @"?(?P<name>[\w.]+)"?\((?P<arguments>.*)\)', re.M)
 WIDE = {"void": "v", "ptr": "p", "i32": "i"}
 NARROW = {"i16": "hH", "i8": "bB"}

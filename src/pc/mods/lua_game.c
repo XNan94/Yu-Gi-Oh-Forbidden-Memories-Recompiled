@@ -2,7 +2,7 @@
  * in its place (with the original to call), read and write a number at a name or a pointer. A replacement is one of
  * the functions made below, one set for each number of arguments: a callee may write over its arguments' places on the
  * stack, and past the ones it was given those are its caller's. What each takes and gives is in
- * script_functions.h, so a pointer keeps all its bits and a narrow number its sign. */
+ * script_functions.inc, so a pointer keeps all its bits and a narrow number its sign. */
 #include "lua_yfm.h"
 #include "lua_game.h"
 #include "pc/third_party/lua/lauxlib.h"
@@ -19,7 +19,7 @@ typedef uintptr_t Word;
 typedef Word (*Native)(Word, Word, Word, Word, Word, Word, Word, Word);
 
 static const struct Function { const char *name, *types; } functions[] = {
-#include "script_functions.h"
+#include "script_functions.inc"
 };
 
 static const char *types_of(const char *name)

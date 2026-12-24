@@ -3649,7 +3649,7 @@ end)
 | `read(at, type[, offset])`, `write(at, type, offset, value)` | a number at a variable's name, or at a pointer that a call or a read gave, `offset` bytes further. `type`: `"s8"`, `"u8"`, `"s16"`, `"u16"`, `"s32"`, `"u32"`, `"pointer"`, `"function"` |
 | `address(name)` | where it is, to compare with a pointer |
 
-The functions are those of `src/pc/mods/script_functions.h`, about 1,300, with what each takes; the names, structures and
+The functions are those of `src/pc/mods/script_functions.inc`, about 1,300, with what each takes; the names, structures and
 offsets are in `src/game`. The same script runs on every system. This is **experimental**, and it is less than a promise:
 
 - A wrong pointer or value can stop the game, as in a native mod. An error in the script itself ends the script with its

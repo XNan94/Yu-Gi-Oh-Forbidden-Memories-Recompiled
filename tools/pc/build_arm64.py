@@ -1060,7 +1060,7 @@ def main():
     # What scripts are told of the game's functions (yfm.game) has to be what this build gives them.
     wrong = script_functions.changed(build / "raw")
     if wrong:
-        raise SystemExit("src/pc/mods/script_functions.h is out of date: run tools/pc/script_functions.py "
+        raise SystemExit("src/pc/mods/script_functions.inc is out of date: run tools/pc/script_functions.py "
                          f"{build / 'raw'}\n  " + "\n  ".join(wrong))
     print(
         f"Emitted {len(jobs)} units ({len(ordinary)} ordinary runtime helpers)",
