@@ -35,6 +35,7 @@
 #include "model_rows.h"
 #include "lua_runtime.h"
 #include "lua_yfm.h"
+#include "lua_view.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/settings.h"
 #include "pc/platform/platform.h"
@@ -6595,6 +6596,9 @@ static void script_fill(void *context, int x, int y, int w, int h, unsigned long
     host_fill(HOST(context), x, y, w, h, (uint32_t)rgb, alpha);
 }
 
+static const MemoriesLuaView *lua_view;
+void MemoriesLuaView_Set(const MemoriesLuaView *view) { lua_view = view; }
+
 /* What a script may take: the limit of one script, or less where the mods'
  * budget (a phone's) has less left beside the other scripts. */
 static size_t script_limit(void)
@@ -6716,7 +6720,7 @@ static void lua_start_script(int i)
         .open_data = script_open_data, .close_data = script_close_data, .read_data = script_read_data,
         .write_data = script_write_data, .pad = script_pad, .rand = script_rand,
         .overlay_size = script_overlay_size, .draw_text = script_draw_text, .text_width = script_text_width,
-        .fill = script_fill, .subscribe = script_subscribe,
+        .fill = script_fill, .subscribe = script_subscribe, .view = &lua_view,
     };
     size_t limit;
     if (!mod->script[0] || mod->lua) return;

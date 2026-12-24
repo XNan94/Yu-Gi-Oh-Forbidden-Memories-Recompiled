@@ -7,6 +7,7 @@
 #undef main
 #include "pc/platform/menu.h"
 #include "pc/mods/lua_yfm.h"
+#include "pc/mods/lua_view.h"
 
 static char drawn_text[128];
 static void text_drawn(MenuCanvas *canvas, int x, int middle, const char *text, uint32_t rgb, int scale)
@@ -305,6 +306,69 @@ static void script_state(void)
     Mods_SetEnabled(mod, 0);
 }
 
+/* yfm.cards and yfm.duel: what the game gives, as tables, and nothing of the game to change through them. */
+static int view_duels;
+static int view_count(void) { return 3; }
+static int view_card(int id, MemoriesLuaCard *out)
+{
+    if (id < 1 || id > 3) return 0;
+    strcpy(out->name, id == 1 ? "Drag\xC3\xA3o" : id == 2 ? "Raigeki" : "One star");
+    out->kind = id == 2 ? "magic" : "monster";
+    out->attack = 3000, out->defense = 2500, out->level = 8, out->type = 1, out->attribute = 2;
+    out->stars[0] = id == 1 ? 3 : 0, out->stars[1] = 7;
+    return 1;
+}
+static int view_find(const char *name) { return strcmp(name, "Raigeki") ? -1 : 2; }
+static int view_duel(MemoriesLuaDuel *out)
+{
+    if (!view_duels) return 0;
+    out->turn = 1, out->field = 4;
+    out->sides[0].life = 7900, out->sides[0].deck = 35, out->sides[1].life = 8000, out->sides[1].deck = 34;
+    out->sides[0].hand[4] = (MemoriesLuaDuelCard){.id = 2, .attack = 1, .defense = 2};
+    out->sides[1].monsters[1] = (MemoriesLuaDuelCard){.id = 1, .attack = 3500, .defense = 3000, .face_down = 1, .defending = 1};
+    out->sides[1].spells[0] = (MemoriesLuaDuelCard){.id = 3, .attack = 9, .used = 1};
+    return 1;
+}
+static void script_reads(void)
+{
+    static const MemoriesLuaView view = {view_count, view_card, view_find, view_duel};
+    const int mod = find("events");
+    /* Before the cards are there a script is told so, and may look without ending. */
+    script("yfm.cards.count()");
+    assert(Mods_Failed(mod) && strstr(Mods_Status(mod), "not there yet"));
+    script("early = {pcall(yfm.cards.find, 'Raigeki')} assert(not early[1] and not pcall(yfm.duel))\n"
+           "yfm.on('damage', function(e)\n"
+           "  if e.amount == 1 then assert(yfm.duel() == nil) return end\n"
+           "  local c = yfm.cards\n"
+           "  assert(c.count() == 3 and c.find('Raigeki') == 2 and c.find('none') == nil)\n"
+           "  assert(c.get(0) == nil and c.get(4) == nil and c.get(-1) == nil and c.get((1 << 32) + 1) == nil and c.get(math.mininteger) == nil)\n"
+           "  local d = c.get(1)\n"
+           "  assert(d.id == 1 and d.name == 'Drag\xC3\xA3o' and d.kind == 'monster' and d.attack == 3000 and d.defense == 2500)\n"
+           "  assert(d.level == 8 and d.type == 1 and d.attribute == 2 and #d.stars == 2 and d.stars[1] == 3 and d.stars[2] == 7)\n"
+           "  d.attack = 5 assert(c.get(1).attack == 3000)\n"
+           "  local m = c.get(2) assert(m.kind == 'magic' and m.attack == nil and m.stars == nil and m.level == nil)\n"
+           "  assert(#c.get(3).stars == 1 and c.get(3).stars[1] == 7)\n"
+           "  assert(not pcall(c.get, 'x') and not pcall(c.get) and not pcall(c.find))\n"
+           "  local u = yfm.duel()\n"
+           "  assert(u.turn == 1 and u.field == 4 and u.sides[0].life == 7900 and u.sides[0].deck == 35)\n"
+           "  assert(u.sides[1].life == 8000 and u.sides[1].deck == 34 and u.sides[2] == nil)\n"
+           "  local h, x, s = u.sides[0].hand, u.sides[1].monsters, u.sides[1].spells\n"
+           "  assert(h[1] == nil and h[5].id == 2 and h[5].attack == 1 and h[5].defending == nil and h[5].face_down == false)\n"
+           "  assert(x[1] == nil and x[2].id == 1 and x[2].attack == 3500 and x[2].defense == 3000)\n"
+           "  assert(x[2].face_down == true and x[2].defending == true and x[2].used == false)\n"
+           "  assert(s[1].id == 3 and s[1].attack == nil and s[1].used == true and next(u.sides[0].spells) == nil) end)");
+    assert(!Mods_Failed(mod));
+    MemoriesLuaView_Set(&view);
+    view_duels = 0;
+    Mods_DamageLife(1, 8000, 1, 0);
+    view_duels = 1;
+    Mods_DamageLife(1, 8000, 2, 0);
+    if (Mods_Failed(mod)) fprintf(stderr, "%s\n", Mods_Status(mod));
+    assert(!Mods_Failed(mod));
+    MemoriesLuaView_Set(NULL);
+    Mods_SetEnabled(mod, 0);
+}
+
 int main(void)
 {
     char settings[1024], line[1024];
@@ -393,6 +457,7 @@ int main(void)
     assert(!strcmp(drawn_text, "anew"));
     events();
     script_state();
+    script_reads();
     Mods_Shutdown();
     printf("lua mods: ok\n");
     return 0;

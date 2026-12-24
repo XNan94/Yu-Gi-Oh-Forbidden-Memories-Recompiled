@@ -3,6 +3,7 @@
  * (luaL_check*) and every host entry for NULL: a script's mistake is a Lua
  * error it can catch, never a crash. */
 #include "lua_yfm.h"
+#include "lua_view.h"
 #include "lua_runtime.h"
 #include "pc/third_party/lua/lauxlib.h"
 #include "pc/third_party/lua/lualib.h"
@@ -13,7 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define YFM_VERSION 2 /* 2: yfm.on, yfm.after, yfm.state */
+#define YFM_VERSION 2 /* 2: yfm.on, yfm.after, yfm.state, yfm.cards, yfm.duel */
 
 /* The host and the runtime, as upvalues of every function (lua_yfm.h). */
 static MemoriesLuaHost *host_of(lua_State *L) { return (MemoriesLuaHost *)lua_touserdata(L, lua_upvalueindex(1)); }
@@ -556,9 +557,129 @@ int MemoriesLuaYfm_UnpackState(MemoriesLua *lua, const unsigned char *buffer, si
     return MemoriesLua_Run(lua, unpack_state, &p, "yfm.state", MEMORIES_LUA_CALLBACK_BUDGET);
 }
 
+/* --- cards ------------------------------------------------------------- */
+
+/* While the game starts, a script's top level and its init(), there are no cards yet: said, not answered with none. */
+static const MemoriesLuaView *view_of(lua_State *L)
+{
+    const MemoriesLuaHost *host = host_of(L);
+    if (!host || !host->view || !*host->view) luaL_error(L, "the cards are not there yet as the game starts: read them in frame() or an event");
+    return *host->view;
+}
+
+static int cards_count(lua_State *L)
+{
+    lua_pushinteger(L, view_of(L)->card_count());
+    return 1;
+}
+
+static int cards_get(lua_State *L)
+{
+    const MemoriesLuaView *view = view_of(L);
+    const lua_Integer id = luaL_checkinteger(L, 1);
+    MemoriesLuaCard card = {0};
+    int i, stars = 0;
+    if (id < 1 || id > 0x7FFFFFFF || !view->card((int)id, &card)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 9);
+    number_field(L, "id", (int)id);
+    lua_pushstring(L, card.name);
+    lua_setfield(L, -2, "name");
+    lua_pushstring(L, card.kind);
+    lua_setfield(L, -2, "kind");
+    if (!card.kind || strcmp(card.kind, "monster")) return 1;
+    number_field(L, "attack", card.attack);
+    number_field(L, "defense", card.defense);
+    number_field(L, "level", card.level);
+    number_field(L, "type", card.type);
+    number_field(L, "attribute", card.attribute);
+    lua_createtable(L, 2, 0);
+    for (i = 0; i < 2; i++) {
+        if (!card.stars[i]) continue;
+        lua_pushinteger(L, card.stars[i]);
+        lua_rawseti(L, -2, ++stars);
+    }
+    lua_setfield(L, -2, "stars");
+    return 1;
+}
+
+static int cards_find(lua_State *L)
+{
+    const int id = view_of(L)->card_find(luaL_checkstring(L, 1));
+    if (id > 0) lua_pushinteger(L, id);
+    else lua_pushnil(L);
+    return 1;
+}
+
+static const luaL_Reg card_functions[] = {
+    {"count", cards_count},
+    {"find", cards_find},
+    {"get", cards_get},
+    {NULL, NULL}
+};
+
+/* --- yfm.duel ---------------------------------------------------------- */
+
+enum { HAND, MONSTERS, SPELLS };
+
+/* The cards of five places at 1 to 5; an empty place has none. */
+static void push_cards(lua_State *L, const char *name, const MemoriesLuaDuelCard *cards, int where)
+{
+    int i;
+    lua_createtable(L, 5, 0);
+    for (i = 0; i < 5; i++) {
+        if (!cards[i].id) continue;
+        lua_createtable(L, 0, 6);
+        number_field(L, "id", cards[i].id);
+        lua_pushboolean(L, cards[i].face_down);
+        lua_setfield(L, -2, "face_down");
+        lua_pushboolean(L, cards[i].used);
+        lua_setfield(L, -2, "used");
+        if (where != SPELLS) {
+            number_field(L, "attack", cards[i].attack);
+            number_field(L, "defense", cards[i].defense);
+        }
+        if (where == MONSTERS) {
+            lua_pushboolean(L, cards[i].defending);
+            lua_setfield(L, -2, "defending");
+        }
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_setfield(L, -2, name);
+}
+
+static int yfm_duel(lua_State *L)
+{
+    const MemoriesLuaView *view = view_of(L);
+    MemoriesLuaDuel duel = {0};
+    int i;
+    if (!view->duel(&duel)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 3);
+    number_field(L, "turn", duel.turn);
+    number_field(L, "field", duel.field);
+    lua_createtable(L, 2, 0);
+    for (i = 0; i < 2; i++) {
+        lua_createtable(L, 0, 5);
+        number_field(L, "life", duel.sides[i].life);
+        number_field(L, "deck", duel.sides[i].deck);
+        push_cards(L, "hand", duel.sides[i].hand, HAND);
+        push_cards(L, "monsters", duel.sides[i].monsters, MONSTERS);
+        push_cards(L, "spells", duel.sides[i].spells, SPELLS);
+        lua_rawseti(L, -2, i);
+    }
+    lua_setfield(L, -2, "sides");
+    return 1;
+}
+
 /* --- the table ------------------------------------------------------- */
 
 static const luaL_Reg yfm_functions[] = {
+    {"duel", yfm_duel},
     {"after", yfm_after},
     {"log_enabled", yfm_log_enabled},
     {"log", log_line},
@@ -629,6 +750,7 @@ void MemoriesLuaYfm_Install(lua_State *L, MemoriesLua *lua, const MemoriesLuaHos
     open_table(L, "save", save_functions);
     open_table(L, "input", input_functions);
     open_table(L, "draw", draw_functions);
+    open_table(L, "cards", card_functions);
     lua_setglobal(L, "yfm");
     lua_settop(L, 0);
     lua_newtable(L);
