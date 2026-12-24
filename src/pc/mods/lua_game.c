@@ -58,7 +58,7 @@ void LuaGame_SetReady(int (*ready)(void)) { game_ready = ready; }
 static Word word(lua_State *L, int index, char type)
 {
     if (lua_isboolean(L, index)) return (Word)lua_toboolean(L, index);
-    if (type == 'p') return (Word)luaL_optinteger(L, index, 0);
+    if (type == 'p' || type == 'l') return (Word)luaL_optinteger(L, index, 0);
     return (Word)(uint32_t)luaL_optinteger(L, index, 0);
 }
 
@@ -66,6 +66,7 @@ static void push(lua_State *L, Word value, char type)
 {
     switch (type) {
     case 'p': lua_pushinteger(L, (lua_Integer)value); break;
+    case 'l': lua_pushinteger(L, (long)value); break;
     case 'i': lua_pushinteger(L, (int32_t)value); break;
     case 'h': lua_pushinteger(L, (int16_t)value); break;
     case 'H': lua_pushinteger(L, (uint16_t)value); break;
@@ -211,8 +212,9 @@ static int game_hook(lua_State *L)
     return 0;
 }
 
-/* A pointer the game keeps in memory is a word: its own low half, or a token where the memory is translated (port_ptr.h). */
-enum { POINTER = 6, FUNCTION };
+/* A pointer the game keeps in memory is a word: its own low half, or a token where the memory is translated (port_ptr.h).
+ * One that a function writes through a parameter is the machine's, whole. */
+enum { POINTER = 6, FUNCTION, WRITTEN };
 static uintptr_t from_word(uint32_t value, int type)
 {
 #ifdef MEMORIES_TRANSLATED
@@ -236,11 +238,11 @@ static uint32_t to_word(uintptr_t value)
 
 static unsigned char *place(lua_State *L, int *size, int *type)
 {
-    static const char *const types[] = {"s8", "u8", "s16", "u16", "s32", "u32", "pointer", "function", NULL};
+    static const char *const types[] = {"s8", "u8", "s16", "u16", "s32", "u32", "pointer", "function", "written", NULL};
     unsigned char *at;
     allowed(L);
     *type = luaL_checkoption(L, 2, NULL, types);
-    *size = *type < POINTER ? 1 << *type / 2 : 4;
+    *size = *type < POINTER ? 1 << *type / 2 : *type == WRITTEN ? (int)sizeof(uintptr_t) : 4;
     /* a name, or a pointer that a function or a read gave */
     at = lua_isinteger(L, 1) ? (unsigned char *)(uintptr_t)lua_tointeger(L, 1) : (unsigned char *)named(L, 1);
     if (!at) luaL_error(L, "a null pointer");
@@ -252,6 +254,12 @@ static int game_read(lua_State *L)
     int size, type;
     const unsigned char *at = place(L, &size, &type);
     uint32_t value = 0;
+    if (type == WRITTEN) {
+        uintptr_t whole;
+        memcpy(&whole, at, sizeof(whole));
+        lua_pushinteger(L, (lua_Integer)whole);
+        return 1;
+    }
     memcpy(&value, at, (size_t)size);
     if (type >= POINTER) lua_pushinteger(L, (lua_Integer)from_word(value, type));
     else if (type & 1) lua_pushinteger(L, (lua_Integer)value);
@@ -264,9 +272,40 @@ static int game_write(lua_State *L)
     int size, type;
     unsigned char *at = place(L, &size, &type);
     const lua_Integer given = luaL_checkinteger(L, 4);
-    const uint32_t value = type >= POINTER ? to_word((uintptr_t)given) : (uint32_t)given;
-    memcpy(at, &value, (size_t)size);
+    const uint32_t value = type == WRITTEN ? 0 : type >= POINTER ? to_word((uintptr_t)given) : (uint32_t)given;
+    if (type == WRITTEN) {
+        const uintptr_t whole = (uintptr_t)given;
+        memcpy(at, &whole, sizeof(whole));
+    } else {
+        memcpy(at, &value, (size_t)size);
+    }
     return 0;
+}
+
+/* Memory of the scripts' own, for what a function writes through a pointer. A fixed block: at an address that the game's
+ * memory can hold on every system, and in no save state. */
+#define POOL_SIZE (64 * 1024)
+#define POOL_UNIT 16
+static _Alignas(POOL_UNIT) unsigned char pool[POOL_SIZE];
+static struct { MemoriesLua *lua; int first, count; } blocks[SLOTS];
+
+static int game_buffer(lua_State *L)
+{
+    const lua_Integer size = luaL_checkinteger(L, 1);
+    int first = 0, free_block = -1, count, i;
+    allowed(L);
+    luaL_argcheck(L, size >= 1 && size <= POOL_SIZE, 1, "a buffer has 1 to 65536 bytes");
+    count = (int)((size + POOL_UNIT - 1) / POOL_UNIT);
+    for (i = 0; i < SLOTS; i++) if (!blocks[i].lua) free_block = i;
+    for (i = 0; i < SLOTS; i++) /* the first place that no block is in: past each one in the way, look again */
+        if (blocks[i].lua && first < blocks[i].first + blocks[i].count && blocks[i].first < first + count)
+            first = blocks[i].first + blocks[i].count, i = -1;
+    if (free_block < 0 || first + count > POOL_SIZE / POOL_UNIT) return luaL_error(L, "no room left for a buffer: the scripts have 64 KiB");
+    blocks[free_block].lua = *(MemoriesLua **)lua_getextraspace(L);
+    blocks[free_block].first = first, blocks[free_block].count = count;
+    memset(pool + first * POOL_UNIT, 0, (size_t)count * POOL_UNIT);
+    lua_pushinteger(L, (lua_Integer)(uintptr_t)(pool + first * POOL_UNIT));
+    return 1;
 }
 
 static int game_address(lua_State *L)
@@ -282,6 +321,7 @@ void LuaGame_Close(MemoriesLua *lua)
         game_host->unhook(lua, slots[k].token);
         memset(&slots[k], 0, sizeof(slots[k]));
     }
+    for (int k = 0; k < SLOTS; k++) if (lua && blocks[k].lua == lua) blocks[k].lua = NULL;
 }
 
-const luaL_Reg LuaGame_Functions[] = {{"address", game_address}, {"call", game_call}, {"hook", game_hook}, {"read", game_read}, {"write", game_write}, {NULL, NULL}};
+const luaL_Reg LuaGame_Functions[] = {{"address", game_address}, {"buffer", game_buffer}, {"call", game_call}, {"hook", game_hook}, {"read", game_read}, {"write", game_write}, {NULL, NULL}};

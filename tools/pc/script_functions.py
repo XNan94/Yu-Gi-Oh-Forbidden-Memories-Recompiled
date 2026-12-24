@@ -3,7 +3,7 @@
 
   script_functions.py DIR [--check]   DIR: the arm64 build's raw IR (tmp/pc/a64/raw), whose "define" lines have the exact types
 
-A signature is the result, then each argument: v nothing, p a pointer, i 32 bits, h/H 16 bits signed/unsigned, b/B 8 bits.
+A signature is the result, then each argument: v nothing, p a pointer, l a C long, i 32 bits, h/H 16 bits signed/unsigned, b/B 8 bits.
 The IR does not say whether a narrow value is signed: the C's own definition does. A function with a type of another kind,
 with more than eight arguments, or variadic, is left out: a script is told that it cannot be reached."""
 from __future__ import annotations
@@ -22,6 +22,12 @@ WIDE = {"void": "v", "ptr": "p", "i32": "i"}
 NARROW = {"i16": "hH", "i8": "bB"}
 COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 MOST = 8
+# The port's own that a script may call beside the game's: what C mods already lean on to read cards, effects and tables.
+PORT = {
+    "Cards_AiId", "Cards_EffectId", "Cards_MonsterEffects", "Cards_MonsterEffectsEx", "Cards_Valid", "Fields_Active",
+    "MonsterEffects_AiBattleEdge", "MonsterEffects_BattleImmunity", "MonsterEffects_DestroysBoth",
+    "MonsterEffects_HasPiercingDamage", "Tables_TerrainBonus", "Tables_Value",
+}
 
 
 def definitions() -> dict[str, tuple[str, list[str]]]:
@@ -44,10 +50,11 @@ def unsigned(text: str) -> bool:
 def signatures(raw: Path) -> dict[str, str]:
     known, found, left = definitions(), {}, []
     for path in sorted(raw.glob("*.ll")):
-        if not path.name.startswith(("src_game_", "src_overlays_")):
+        port = path.name.startswith("src_pc_") and not path.name.startswith("src_pc_game_")
+        if not port and not path.name.startswith(("src_game_", "src_overlays_")):
             continue
         for match in DEFINE.finditer(path.read_text(encoding="utf-8", errors="replace")):
-            if "internal" in match["head"].split() or match["name"].startswith("__"):
+            if "internal" in match["head"].split() or match["name"].startswith("__") or port and match["name"] not in PORT:
                 continue
             types = [match["result"], *(one.split()[0] for one in match["arguments"].split(",") if one.strip())]
             source = known.get(match["name"], ("", []))
@@ -57,7 +64,8 @@ def signatures(raw: Path) -> dict[str, str]:
                 if one in NARROW:
                     code += NARROW[one][index < len(texts) and unsigned(texts[index])]
                 else:
-                    code += WIDE.get(one, "?")
+                    # a long of the port's; the game's i64 are small structures passed by value
+                    code += "l" if port and one == "i64" else WIDE.get(one, "?")
             if "?" in code or "v" in code[1:] or len(code) > MOST + 1:
                 left.append(match["name"])
             elif found.setdefault(match["name"], code) != code:

@@ -341,6 +341,51 @@ static void script_moments(void)
     assert(!Mods_Subscribe(mod, MODS_EVENT_DROP, 0, c_callback) && !Mods_Subscribe(mod, MODS_EVENT_TURN, 0, c_callback));
 }
 
+/* yfm.left: it goes down as a handler works, in a coroutine too, and a job that heeds it is never cut short. */
+static void script_left(void)
+{
+    const int mod = find("events");
+    script("local job = coroutine.wrap(function() local n = 0 while true do n = n + 1 if yfm.left() < 20000 then coroutine.yield(n) end end end)\n"
+           "yfm.on('damage', function(e) local a = yfm.left() assert(a > 100000 and a <= 200000) local n = job()\n"
+           "  assert(n > (last or 0) + 1000 and yfm.left() < 20000 and yfm.left() > 0) last = n end)");
+    for (int i = 0; i < 20; i++) Mods_DamageLife(1, 8000, 1, 0);
+    if (Mods_Failed(mod)) fprintf(stderr, "%s\n", Mods_Status(mod));
+    assert(!Mods_Failed(mod));
+    Mods_SetEnabled(mod, 0);
+}
+
+/* yfm.game.buffer: the script's own memory, zeros, apart from each other, given back when it ends. */
+static void reach(const char *text)
+{
+    const int mod = find("reach");
+    Mods_SetEnabled(mod, 0);
+    write_text("mods/reach/main.lua", text);
+    Mods_SetEnabled(mod, 1);
+}
+static void script_buffers(void)
+{
+    const int mod = find("reach");
+    int i;
+    script("yfm.game.buffer(8)"); /* a mod that did not ask to reach the game */
+    assert(Mods_Failed(find("events")) && strstr(Mods_Status(find("events")), "script_game"));
+    Mods_SetEnabled(find("events"), 0);
+    for (i = 0; i < 40; i++) { /* more than there is room for, were it not given back */
+        reach("local g = yfm.game local a, b, c = g.buffer(20000), g.buffer(1), g.buffer(30000)\n"
+              "assert(a ~= b and b ~= c and a % 16 == 0 and b % 16 == 0)\n"
+              "assert(g.read(a, 'u32', 19996) == 0 and g.read(c, 'u8', 29999) == 0)\n"
+              "for k = 0, 19999 do g.write(a, 'u8', k, 255) end for k = 0, 29999 do g.write(c, 'u8', k, 255) end\n"
+              "assert(g.read(b, 'u32') == 0 and g.read(b, 'u32', 12) == 0)\n"
+              "g.write(b, 's16', 2, -7) assert(g.read(b, 's16', 2) == -7 and g.read(b, 'u16', 2) == 65529 and g.read(b, 'u8') == 0)\n"
+              "g.write(b, 'pointer', 4, a) assert(a >= 1 << 32 or g.read(b, 'pointer', 4) == a and g.read(g.read(b, 'pointer', 4), 'u8') == 255)\n"
+              "g.write(b, 'written', 8, a) assert(g.read(b, 'written', 8) == a)\n"
+              "assert(not pcall(g.buffer, 20000) and not pcall(g.buffer, 0) and not pcall(g.buffer, 65537) and not pcall(g.buffer))\n"
+              "assert(not pcall(g.read, 0, 'u8') and not pcall(g.read, a, 'u64') and not pcall(g.read, 'No_Such', 'u8'))");
+        if (Mods_Failed(mod)) fprintf(stderr, "%s\n", Mods_Status(mod));
+        assert(!Mods_Failed(mod));
+    }
+    Mods_SetEnabled(mod, 0);
+}
+
 /* yfm.cards and yfm.duel: what the game gives, as tables, and nothing of the game to change through them. */
 static int view_duels;
 static int view_count(void) { return 3; }
@@ -445,6 +490,9 @@ int main(void)
     write_text("mods/plain/mod.json", "{ \"id\": \"plain\", \"enabled\": true }");
     make_dir("mods/events");
     write_text("mods/events/mod.json", "{ \"id\": \"events\", \"enabled\": true, \"script\": \"main.lua\" }");
+    make_dir("mods/reach");
+    write_text("mods/reach/mod.json", "{ \"id\": \"reach\", \"enabled\": true, \"script\": \"main.lua\", \"script_game\": true }");
+    write_text("mods/reach/main.lua", "");
     write_text("mods/events/main.lua", "");
     /* The example as it ships. */
     make_dir("mods/lua-rules");
@@ -494,6 +542,8 @@ int main(void)
     script_state();
     script_reads();
     script_moments();
+    script_left();
+    script_buffers();
     Mods_Shutdown();
     printf("lua mods: ok\n");
     return 0;
