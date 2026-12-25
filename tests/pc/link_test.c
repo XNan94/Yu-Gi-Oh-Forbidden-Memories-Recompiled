@@ -20,7 +20,16 @@ static int would_block(void)
     int error = WSAGetLastError();
     return error == WSAEWOULDBLOCK || error == WSAENOTCONN;
 }
-static void pause_ms(void) { Sleep(1); }
+static void pause_ms(void) /* Sleep(1) is 15 ms, the timer's own step, and there are thousands of these */
+{
+    LARGE_INTEGER rate, from, to;
+    QueryPerformanceFrequency(&rate);
+    QueryPerformanceCounter(&from);
+    do {
+        Sleep(0);
+        QueryPerformanceCounter(&to);
+    } while ((to.QuadPart - from.QuadPart) * 1000 < rate.QuadPart);
+}
 #else
 #include <arpa/inet.h>
 #include <errno.h>
