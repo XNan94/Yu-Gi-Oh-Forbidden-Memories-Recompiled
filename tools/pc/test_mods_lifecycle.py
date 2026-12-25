@@ -89,7 +89,7 @@ def main():
                 if wide else []
             compile_cmd = ["x86_64-w64-mingw32-clang" if wide else "i686-w64-mingw32-clang", *flags,
                            "-I" + os.path.join(deps, "include"), *SOURCES, "-static", *below_4gb,
-                           "-L" + os.path.join(deps, "lib"), "-lpng", "-lzs", "-lshell32", "-lole32", "-lwinpthread", "-o",
+                           "-L" + os.path.join(deps, "lib"), "-lpng", "-lzs", "-lshell32", "-lole32", "-lws2_32", "-lwinpthread", "-o",
                            str(program)]
             launch = [str(program)]
             if sys.platform != "win32":
